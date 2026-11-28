@@ -21,19 +21,20 @@ const VIEWS: { id: ViewId; label: string; hint: string }[] = [
 
 // [v1.1.31] 设置不再作为独立聚合页: 拆成横向 tab 直接挂在工具箱下;
 // 「订阅」只保留原有的 subs(SubsPanel), 设置里同名分区已去重删除。
+// [v1.1.32] 按估计使用频次从高到低排列; 服务与端口改动最少, 按需求固定在最后。
 const TOOLS: { id: ToolId; label: string }[] = [
-  { id: "rules", label: "规则" },
-  { id: "rewrite", label: "断点改包" },
-  { id: "subs", label: "订阅" },
-  { id: "rest", label: "编写" },
   { id: "explorer", label: "浏览" },
-  { id: "scripts", label: "脚本" },
-  { id: "service", label: "服务与端口" },
-  { id: "help", label: "使用说明" },
+  { id: "rules", label: "规则" },
+  { id: "subs", label: "订阅" },
   { id: "devices", label: "观测设备" },
-  { id: "network", label: "网络范围" },
+  { id: "rewrite", label: "断点改包" },
+  { id: "rest", label: "编写" },
   { id: "decrypt", label: "解密范围" },
   { id: "record", label: "记录范围" },
+  { id: "network", label: "网络范围" },
+  { id: "scripts", label: "脚本" },
+  { id: "help", label: "使用说明" },
+  { id: "service", label: "服务与端口" },
 ]
 
 function BrandMark() {
