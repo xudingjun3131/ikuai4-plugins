@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -535,7 +536,62 @@ func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
-	a.forward(w, "PATCH", "/configs", bytes.NewReader(b), 8*time.Second)
+	// [BUG-1] 不再用 a.forward(它把 204 空 body 直接透传): 先拿内核响应状态码,
+	// 2xx 成功时把 PATCH 里的 mode / log-level 同步回 config.yaml, 让 /api/status.config
+	// (读文件) 与 Mihomo 运行时一致, 避免刷新后模式回退 rule。
+	resp, code, err := a.Core.clashReq("PATCH", "/configs", bytes.NewReader(b), 8*time.Second)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "内核 API 不可达: "+err.Error())
+		return
+	}
+	if code >= 200 && code < 300 {
+		var patch map[string]any
+		if json.Unmarshal(b, &patch) == nil {
+			if e := syncPatchToConfigFile(a.Core.ConfigPath, patch); e != nil {
+				// 同步失败不阻断: 运行时已生效, 仅记服务端日志, 前端仍能靠乐观更新显示
+				fmt.Fprintf(os.Stderr, "openclash: sync PATCH /configs to config.yaml: %v\n", e)
+			}
+		}
+	}
+	if len(resp) > 0 && (json.Valid(resp) || strings.Contains(string(resp), "{")) {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
+	w.WriteHeader(code)
+	_, _ = w.Write(resp)
+}
+
+// syncPatchToConfigFile 把 PATCH /configs 里的 mode / log-level 两个键写回 config.yaml,
+// 只改这两键、保留 secret/端口/订阅等其余字段; 不 reload(运行时已由 PATCH 改好)。
+// 供 /api/status.config 读取, 解决「PATCH 只改运行时、刷新回退」的状态不一致。
+func syncPatchToConfigFile(cfgPath string, patch map[string]any) error {
+	keys := []string{"mode", "log-level"}
+	updates := map[string]any{}
+	for _, k := range keys {
+		if v, ok := patch[k]; ok {
+			updates[k] = v
+		}
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	b, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return err
+	}
+	var m map[string]any
+	if yaml.Unmarshal(b, &m) != nil || m == nil {
+		return fmt.Errorf("config.yaml 不是合法 YAML map")
+	}
+	for k, v := range updates {
+		m[k] = v
+	}
+	out, err := yaml.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(cfgPath, out, 0o644)
 }
 func (a *App) hClashRaw(w http.ResponseWriter, r *http.Request) {
 	rest := r.PathValue("path")

@@ -1,19 +1,19 @@
 {
-  "name": "openclash",
-  "alias": "OpenClash",
-  "manufacturer": "iKuai",
-  "version": "1.0.0",
-  "type": "external",
-  "upgradetype": "upgrade",
-  "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与双 Dashboard(MetaCubeXD / YACD), 提供订阅管理、配置编辑与校验、模式切换、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新。管理口只绑本机回环, 页面经固件同源代理访问。",
-  "releasenotes": "首个版本: Mihomo 内核 + MetaCubeXD/YACD 双面板同源代理免配置直连, 订阅导入与合并(保留本地端口与DNS设置), 配置校验用内核 -t 实跑, 支持订阅转换模板与定时更新, 配置备份恢复。",
-  "arch": [
-    "x86_64"
-  ],
-  "bin": {
-    "x86_64": {
-      "bins/openclash-x86_64": "bin/openclashd",
-      "bins/mihomo-x86_64": "bin/mihomo"
+    "name": "openclash",
+    "alias": "OpenClash",
+    "manufacturer": "iKuai",
+    "version": "1.0.1",
+    "type": "external",
+    "upgradetype": "upgrade",
+    "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与双 Dashboard(MetaCubeXD / YACD), 提供订阅管理、配置编辑与校验、模式切换、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新。管理口只绑本机回环, 页面经固件同源代理访问。",
+    "releasenotes": "v1.0.1 修复管理页三个动作(setMode 模式切换 / setLogLevel 日志等级 / selectProxy 代理组选节点)点击后误报切换失败: 这三类动作透传 Mihomo RESTful 的 204 空响应体, 旧版前端 jpost 无条件 r.json() 解析空 body 抛 Unexpected end of JSON input 走失败分支, 乐观更新不执行, 页面仍显示旧值。前端 jpost 改为对 204 及空 body 容错返回空对象, 非空非法 JSON 仍抛错; 三个动作成功后回读状态。后端 PATCH /api/configs 成功后把 mode 与 log-level 同步写回 config.yaml, 仅改这两键、保留 secret 端口等其余字段、不 reload, 解决 /api/status.config 读静态文件与运行时不一致、刷新回退 rule 的问题。真 Chromium 复跑 jpost 对 204 空 200JSON 非法JSON 的行为并做旧逻辑对照; Go 回归 集成 race vet 静态门禁全绿。升级走保留配置分支, 订阅与配置不丢。",
+    "arch": [
+        "x86_64"
+    ],
+    "bin": {
+        "x86_64": {
+            "bins/openclash-x86_64": "bin/openclashd",
+            "bins/mihomo-x86_64": "bin/mihomo"
+        }
     }
-  }
 }

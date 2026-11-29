@@ -316,8 +316,16 @@ new Vue({
       });
     },
     jget(path){ return this.api(path).then(function(r){ return r.json(); }); },
+    // [BUG-1] 部分动作(setMode/setLogLevel/selectProxy)透传 Mihomo RESTful 的 204 空 body,
+    // 旧版无条件 r.json() 会抛 "Unexpected end of JSON input" 走 .catch 误报失败。
+    // 这里对 204 / 空 body 容错返回 {}, 非空 body 仍按 JSON 解析(非法仍 reject)。
     jpost(path,body,method){
-      return this.api(path,{method:method||'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(function(r){return r.json();});
+      return this.api(path,{method:method||'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(function(r){
+        return r.text().then(function(t){
+          if(r.status===204 || !t || !t.trim()){ return {}; }
+          return JSON.parse(t);
+        });
+      });
     },
     call(action,param,cb){
       var self=this;
@@ -350,8 +358,8 @@ new Vue({
       var self=this;
       this.call(act,{},function(res){ self.note('已下发 '+act); setTimeout(()=>self.loadStatus(),1200); });
     },
-    setMode(m){ var self=this; this.jpost('/api/configs',{mode:m},'PATCH').then(()=>{self.cfg.mode=m;self.note('模式已切换为 '+m)}).catch(e=>self.note('切换失败: '+e,false)); },
-    setLogLevel(l){ var self=this; this.jpost('/api/configs',{'log-level':l},'PATCH').then(()=>{self.cfg.log_level=l;self.note('日志等级已切换为 '+l)}).catch(e=>self.note('切换失败: '+e,false)); },
+    setMode(m){ var self=this; this.jpost('/api/configs',{mode:m},'PATCH').then(()=>{self.cfg.mode=m;self.note('模式已切换为 '+m);self.loadStatus()}).catch(e=>self.note('切换失败: '+e,false)); },
+    setLogLevel(l){ var self=this; this.jpost('/api/configs',{'log-level':l},'PATCH').then(()=>{self.cfg.log_level=l;self.note('日志等级已切换为 '+l);self.loadStatus()}).catch(e=>self.note('切换失败: '+e,false)); },
     loadSubs(){ var self=this; this.jget('/api/subscriptions').then(d=>{self.subs=(d&&d.items)||[]}).catch(e=>self.note('订阅读取失败: '+e,false)); },
     addSub(){
       var self=this;
