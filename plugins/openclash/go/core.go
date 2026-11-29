@@ -1,0 +1,416 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Core 管理 Mihomo(Clash.Meta) 子进程。
+// 关键: -ext-ctl 与 -secret 用命令行覆盖配置文件, 这样用户改配置也不会让
+// 控制面与 RESTful API 失联(否则代理指向端口会静默失效)。
+type Core struct {
+	Bin        string
+	DataDir    string
+	ConfigPath string
+	CorePort   int
+	CtrlAddr   string
+	Secret     string
+	Log        *log.Logger
+
+	mu      sync.Mutex
+	cfgMu   sync.RWMutex
+	cmd     *exec.Cmd
+	logFile *os.File
+	started time.Time
+}
+
+func NewCore(bin, dataDir string, port int, logger *log.Logger) *Core {
+	return &Core{
+		Bin:        bin,
+		DataDir:    dataDir,
+		ConfigPath: filepath.Join(dataDir, "config.yaml"),
+		CorePort:   port,
+		CtrlAddr:   fmt.Sprintf("127.0.0.1:%d", port),
+		Log:        logger,
+	}
+}
+
+func randSecret() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("oc%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+func defaultConfig(port int, secret string) string {
+	return fmt.Sprintf(`# OpenClash 默认配置 · 由引擎首次启动生成, 可在本插件「配置」页修改
+mixed-port: 7890
+socks-port: 7891
+redir-port: 7892
+allow-lan: true
+bind-address: '*'
+mode: rule
+log-level: info
+ipv6: false
+unified-delay: true
+tcp-concurrent: true
+find-process-mode: strict
+external-controller: 127.0.0.1:%d
+secret: %s
+profile:
+  store-selected: true
+  store-fake-ip: false
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+sniffer:
+  enable: true
+  sniff:
+    TLS:
+      ports: [443]
+    HTTP:
+      ports: [80, 8080-8880]
+proxies: []
+rules:
+  - MATCH,DIRECT
+`, port, secret)
+}
+
+// EnsureConfig 保证 config.yaml 存在且 secret 已固定(重启不变)。
+func (c *Core) EnsureConfig() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ensureConfigLocked()
+}
+
+func (c *Core) ensureConfigLocked() error {
+	b, err := os.ReadFile(c.ConfigPath)
+	if os.IsNotExist(err) {
+		secret := randSecret()
+		c.setSecret(secret)
+		return os.WriteFile(c.ConfigPath, []byte(defaultConfig(c.CorePort, secret)), 0o644)
+	}
+	if err != nil {
+		return err
+	}
+	var m map[string]any
+	if err := yaml.Unmarshal(b, &m); err != nil {
+		return fmt.Errorf("config.yaml 解析失败: %w", err)
+	}
+	if m == nil {
+		m = map[string]any{}
+	}
+	s, _ := m["secret"].(string)
+	if s == "" {
+		s = randSecret()
+		m["secret"] = s
+		out, err := yaml.Marshal(m)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(c.ConfigPath, out, 0o644); err != nil {
+			return err
+		}
+	}
+	c.setSecret(s)
+	return nil
+}
+
+func (c *Core) setSecret(s string) {
+	c.cfgMu.Lock()
+	c.Secret = s
+	c.cfgMu.Unlock()
+}
+
+func (c *Core) BearerSecret() string {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.Secret
+}
+
+// TestConfigText 用内核 -t 实跑校验(不是自己猜 YAML), 返回内核输出。
+func (c *Core) TestConfigText(text string) (string, error) {
+	tmp := filepath.Join(c.DataDir, fmt.Sprintf(".config_test_%d.yaml", time.Now().UnixNano()))
+	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp)
+	return c.testFile(tmp)
+}
+
+func (c *Core) testFile(path string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.Bin, "-t", "-d", c.DataDir, "-f", path)
+	out, err := cmd.CombinedOutput()
+	s := strings.TrimSpace(string(out))
+	if ctx.Err() == context.DeadlineExceeded {
+		return s, fmt.Errorf("配置校验超时(25s)")
+	}
+	if err != nil {
+		return s, fmt.Errorf("配置校验失败: %w", err)
+	}
+	return s, nil
+}
+
+// Start 启动内核并等 RESTful API 真正就绪。
+func (c *Core) Start() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ensureConfigLocked(); err != nil {
+		return err
+	}
+	if c.isRunningLocked() {
+		return nil
+	}
+	if out, err := c.testFile(c.ConfigPath); err != nil {
+		return fmt.Errorf("%v\n%s", err, out)
+	}
+	lf, err := os.OpenFile(filepath.Join(c.DataDir, "logs", "core.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	// -ext-ctl/-secret 覆盖配置, 保证控制面地址恒定
+	cmd := exec.Command(c.Bin, "-d", c.DataDir, "-f", c.ConfigPath,
+		"-ext-ctl", c.CtrlAddr, "-secret", c.Secret)
+	cmd.Stdout = lf
+	cmd.Stderr = lf
+	if err := cmd.Start(); err != nil {
+		lf.Close()
+		return fmt.Errorf("启动内核失败: %w", err)
+	}
+	c.cmd = cmd
+	c.logFile = lf
+	c.started = time.Now()
+	c.Log.Printf("mihomo pid=%d ctrl=%s", cmd.Process.Pid, c.CtrlAddr)
+
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, _, err := c.clashReq("GET", "/version", nil, 2*time.Second); err == nil {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	tail := c.logTailLocked(30)
+	_ = c.stopLocked()
+	return fmt.Errorf("内核已起但 RESTful API 15s 未就绪, 日志尾部:\n%s", tail)
+}
+
+func (c *Core) isRunningLocked() bool {
+	if c.cmd == nil || c.cmd.Process == nil {
+		return false
+	}
+	if c.cmd.ProcessState != nil {
+		return false
+	}
+	return c.cmd.Process.Signal(syscall.Signal(0)) == nil
+}
+
+func (c *Core) Running() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.isRunningLocked()
+}
+
+func (c *Core) StartedAt() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.started
+}
+
+func (c *Core) Stop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_ = c.stopLocked()
+}
+
+func (c *Core) stopLocked() error {
+	if c.cmd == nil {
+		return nil
+	}
+	if c.cmd.ProcessState == nil && c.cmd.Process != nil {
+		_ = c.cmd.Process.Signal(syscall.SIGTERM)
+		done := make(chan struct{})
+		go func() { _ = c.cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			_ = c.cmd.Process.Kill()
+			<-done
+		}
+	}
+	if c.logFile != nil {
+		_ = c.logFile.Close()
+		c.logFile = nil
+	}
+	c.cmd = nil
+	return nil
+}
+
+func (c *Core) Restart() error {
+	c.Stop()
+	return c.Start()
+}
+
+// Reload 热重载配置文件(PUT /configs); 失败则重启兜底。
+func (c *Core) Reload() error {
+	body, _ := json.Marshal(map[string]string{"path": c.ConfigPath})
+	_, code, err := c.clashReq("PUT", "/configs?force=true", bytes.NewReader(body), 8*time.Second)
+	if err == nil && code >= 200 && code < 300 {
+		return nil
+	}
+	if !c.Running() {
+		return c.Start()
+	}
+	return c.Restart()
+}
+
+// SaveConfig 校验 -> 备份 -> 落盘 -> 重载。
+func (c *Core) SaveConfig(text string, reload bool) error {
+	out, err := c.TestConfigText(text)
+	if err != nil {
+		return fmt.Errorf("%v\n%s", err, out)
+	}
+	if old, err := os.ReadFile(c.ConfigPath); err == nil {
+		_ = os.WriteFile(c.ConfigPath+".bak", old, 0o644)
+	}
+	if err := os.WriteFile(c.ConfigPath, []byte(text), 0o644); err != nil {
+		return err
+	}
+	if reload {
+		if err := c.Reload(); err != nil {
+			return fmt.Errorf("配置已保存但重载失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// clashReq 调 Mihomo RESTful API, 自动带 Bearer。
+func (c *Core) clashReq(method, path string, body io.Reader, timeout time.Duration) ([]byte, int, error) {
+	c.cfgMu.RLock()
+	addr, secret := c.CtrlAddr, c.Secret
+	c.cfgMu.RUnlock()
+	url := "http://" + addr + path
+	req, err := http.NewRequest(method, url, body)
+	if err != nil {
+		return nil, 0, err
+	}
+	if secret != "" {
+		req.Header.Set("Authorization", "Bearer "+secret)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	cl := &http.Client{Timeout: timeout}
+	resp, err := cl.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return b, resp.StatusCode, nil
+}
+
+func (c *Core) CoreVersion() string {
+	b, code, err := c.clashReq("GET", "/version", nil, 3*time.Second)
+	if err != nil || code != 200 {
+		return ""
+	}
+	var v struct {
+		Version string `json:"version"`
+		Meta    bool   `json:"meta"`
+	}
+	if json.Unmarshal(b, &v) == nil && v.Version != "" {
+		return v.Version
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func (c *Core) logTailLocked(n int) string {
+	b, err := os.ReadFile(filepath.Join(c.DataDir, "logs", "core.log"))
+	if err != nil {
+		return ""
+	}
+	return tailLines(string(b), n)
+}
+
+func tailLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ConfigSummary 给管理页概览用(只读)。
+func (c *Core) ConfigSummary() map[string]any {
+	b, err := os.ReadFile(c.ConfigPath)
+	if err != nil {
+		return map[string]any{}
+	}
+	var m map[string]any
+	if yaml.Unmarshal(b, &m) != nil || m == nil {
+		return map[string]any{}
+	}
+	count := func(k string) int {
+		if v, ok := m[k].([]any); ok {
+			return len(v)
+		}
+		return 0
+	}
+	groups := []string{}
+	if v, ok := m["proxy-groups"].([]any); ok {
+		for _, g := range v {
+			if gm, ok := g.(map[string]any); ok {
+				if n, ok := gm["name"].(string); ok {
+					groups = append(groups, n)
+				}
+			}
+		}
+	}
+	return map[string]any{
+		"mode":           m["mode"],
+		"log_level":      m["log-level"],
+		"mixed_port":     m["mixed-port"],
+		"socks_port":     m["socks-port"],
+		"redir_port":     m["redir-port"],
+		"allow_lan":      m["allow-lan"],
+		"proxies":        count("proxies"),
+		"proxy_groups":   count("proxy-groups"),
+		"group_names":    groups,
+		"rules":          count("rules"),
+		"dns_enable":     nestedBool(m, "dns", "enable"),
+		"sniffer_enable": nestedBool(m, "sniffer", "enable"),
+		"tun_enable":     nestedBool(m, "tun", "enable"),
+		"external_ctrl":  m["external-controller"],
+	}
+}
+
+func nestedBool(m map[string]any, key, sub string) bool {
+	if v, ok := m[key].(map[string]any); ok {
+		b, _ := v[sub].(bool)
+		return b
+	}
+	return false
+}

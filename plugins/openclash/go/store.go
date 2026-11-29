@@ -1,0 +1,386 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Subscription struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Enabled     bool   `json:"enabled"`
+	ConvertURL  string `json:"convert_url"`
+	UpdatedAt   string `json:"updated_at"`
+	LastError   string `json:"last_error"`
+	ProxyCount  int    `json:"proxy_count"`
+	GroupCount  int    `json:"group_count"`
+	RuleCount   int    `json:"rule_count"`
+}
+
+type Settings struct {
+	AutoUpdateMinutes int    `json:"auto_update_minutes"`
+	ConvertURL        string `json:"convert_url"`
+	Dashboard         string `json:"dashboard"`
+	UserAgent         string `json:"user_agent"`
+}
+
+func defaultSettings() Settings {
+	return Settings{AutoUpdateMinutes: 720, Dashboard: "metacubexd", UserAgent: "clash-verge/v1.7.0"}
+}
+
+type Store struct {
+	subsPath     string
+	settingsPath string
+	mu           sync.Mutex
+	Subs         []Subscription
+	Settings     Settings
+	lastAutoRun  time.Time
+}
+
+func NewStore(subsPath, settingsPath string) *Store {
+	return &Store{subsPath: subsPath, settingsPath: settingsPath, Settings: defaultSettings()}
+}
+
+func writeJSONAtomic(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (s *Store) Load() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b, err := os.ReadFile(s.subsPath); err == nil {
+		if json.Unmarshal(b, &s.Subs) != nil {
+			s.Subs = []Subscription{}
+		}
+	} else {
+		s.Subs = []Subscription{}
+	}
+	if b, err := os.ReadFile(s.settingsPath); err == nil {
+		var st Settings
+		if json.Unmarshal(b, &st) == nil {
+			s.Settings = st
+		}
+	}
+	if s.Settings.AutoUpdateMinutes <= 0 {
+		s.Settings.AutoUpdateMinutes = 720
+	}
+	if s.Settings.UserAgent == "" {
+		s.Settings.UserAgent = "clash-verge/v1.7.0"
+	}
+	if s.Settings.Dashboard == "" {
+		s.Settings.Dashboard = "metacubexd"
+	}
+	return nil
+}
+
+func (s *Store) Save() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saveLocked()
+}
+
+func (s *Store) saveLocked() error {
+	if err := writeJSONAtomic(s.subsPath, s.Subs); err != nil {
+		return err
+	}
+	return writeJSONAtomic(s.settingsPath, s.Settings)
+}
+
+func (s *Store) Snapshot() ([]Subscription, Settings) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	subs := append([]Subscription{}, s.Subs...)
+	return subs, s.Settings
+}
+
+func (s *Store) Add(sub Subscription) (Subscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sub.ID == "" {
+		sub.ID = fmt.Sprintf("sub%d", time.Now().UnixNano())
+	}
+	if sub.UpdatedAt == "" {
+		sub.UpdatedAt = time.Now().Format(time.RFC3339)
+	}
+	s.Subs = append(s.Subs, sub)
+	return sub, s.saveLocked()
+}
+
+func (s *Store) Replace(sub Subscription) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.Subs {
+		if s.Subs[i].ID == sub.ID {
+			s.Subs[i] = sub
+			return s.saveLocked()
+		}
+	}
+	return fmt.Errorf("订阅不存在: %s", sub.ID)
+}
+
+func (s *Store) Delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.Subs[:0]
+	found := false
+	for _, v := range s.Subs {
+		if v.ID == id {
+			found = true
+			continue
+		}
+		out = append(out, v)
+	}
+	if !found {
+		return fmt.Errorf("订阅不存在: %s", id)
+	}
+	s.Subs = out
+	return s.saveLocked()
+}
+
+func (s *Store) Get(id string) (Subscription, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, v := range s.Subs {
+		if v.ID == id {
+			return v, true
+		}
+	}
+	return Subscription{}, false
+}
+
+func (s *Store) setResult(id string, errMsg string, proxies, groups, rules int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.Subs {
+		if s.Subs[i].ID == id {
+			s.Subs[i].UpdatedAt = time.Now().Format(time.RFC3339)
+			s.Subs[i].LastError = errMsg
+			s.Subs[i].ProxyCount = proxies
+			s.Subs[i].GroupCount = groups
+			s.Subs[i].RuleCount = rules
+			break
+		}
+	}
+	_ = s.saveLocked()
+}
+
+// fetchSubscription 下载订阅源并解析成 YAML map。
+// 支持: 直接 YAML / base64 包裹的 YAML; 纯分享链接需要订阅转换模板。
+func fetchSubscription(sub Subscription, st Settings) (map[string]any, error) {
+	target := sub.URL
+	tpl := sub.ConvertURL
+	if tpl == "" {
+		tpl = st.ConvertURL
+	}
+	if tpl != "" {
+		target = strings.ReplaceAll(tpl, "{url}", url.QueryEscape(sub.URL))
+	}
+	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
+		return nil, fmt.Errorf("订阅地址必须以 http 或 https 开头")
+	}
+	cl := &http.Client{Timeout: 30 * time.Second}
+	req, err := http.NewRequest("GET", target, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", st.UserAgent)
+	req.Header.Set("Accept", "*/*")
+	resp, err := cl.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("下载失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("订阅源返回 HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	text := strings.TrimSpace(string(raw))
+	// 常见机场订阅是 base64 包裹的 YAML 或分享链接
+	if !strings.Contains(text, "proxies:") && !strings.Contains(text, "proxy-groups:") {
+		if dec, e := base64.StdEncoding.DecodeString(strings.ReplaceAll(strings.ReplaceAll(text, "\n", ""), "\r", "")); e == nil {
+			d := strings.TrimSpace(string(dec))
+			if strings.Contains(d, "proxies:") || strings.Contains(d, "proxy-groups:") {
+				text = d
+			} else if strings.Contains(d, "://") {
+				return nil, fmt.Errorf("订阅内容是分享链接(非 Clash YAML), 请在订阅里填订阅转换模板")
+			}
+		}
+	}
+	if !strings.Contains(text, "proxies:") && !strings.Contains(text, "proxy-groups:") {
+		return nil, fmt.Errorf("订阅内容不是 Clash YAML(缺 proxies 或 proxy-groups), 需要订阅转换服务")
+	}
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(text), &m); err != nil {
+		return nil, fmt.Errorf("订阅 YAML 解析失败: %w", err)
+	}
+	if m == nil {
+		return nil, fmt.Errorf("订阅内容为空")
+	}
+	return m, nil
+}
+
+// mergeConfig 把订阅的节点/组/规则并入本地配置, 保留本地端口/DNS/内核等设置。
+func mergeConfig(baseText string, sub map[string]any) (string, map[string]int, error) {
+	var base map[string]any
+	if err := yaml.Unmarshal([]byte(baseText), &base); err != nil || base == nil {
+		base = map[string]any{}
+	}
+	carry := []string{"proxies", "proxy-groups", "rules", "rule-providers", "proxy-providers", "sub-rules"}
+	for _, k := range carry {
+		if v, ok := sub[k]; ok {
+			base[k] = v
+		}
+	}
+	// 本地控制项绝不从订阅覆盖
+	if _, ok := base["external-controller"]; !ok {
+		base["external-controller"] = "127.0.0.1:9090"
+	}
+	proxies := toAnySlice(base["proxies"])
+	names := []any{}
+	for _, p := range proxies {
+		if pm, ok := p.(map[string]any); ok {
+			if n, ok := pm["name"].(string); ok {
+				names = append(names, n)
+			}
+		}
+	}
+	if _, ok := base["proxy-groups"]; !ok || len(toAnySlice(base["proxy-groups"])) == 0 {
+		base["proxy-groups"] = []any{map[string]any{"name": "PROXY", "type": "select", "proxies": names}}
+	}
+	if _, ok := sub["rules"]; !ok {
+		if len(names) > 0 {
+			base["rules"] = []any{"MATCH,PROXY"}
+		}
+	}
+	out, err := yaml.Marshal(base)
+	if err != nil {
+		return "", nil, err
+	}
+	counts := map[string]int{
+		"proxies": len(toAnySlice(base["proxies"])),
+		"groups":  len(toAnySlice(base["proxy-groups"])),
+		"rules":   len(toAnySlice(base["rules"])),
+	}
+	return string(out), counts, nil
+}
+
+func toAnySlice(v any) []any {
+	if s, ok := v.([]any); ok {
+		return s
+	}
+	return nil
+}
+
+// UpdateSubscription 下载 -> 合并 -> 内核 -t 校验 -> 落盘 -> 热重载。
+func (a *App) UpdateSubscription(id string) (map[string]any, error) {
+	sub, ok := a.Store.Get(id)
+	if !ok {
+		return nil, fmt.Errorf("订阅不存在: %s", id)
+	}
+	_, st := a.Store.Snapshot()
+	remote, err := fetchSubscription(sub, st)
+	if err != nil {
+		a.Store.setResult(id, err.Error(), 0, 0, 0)
+		return map[string]any{"id": id, "ok": false, "error": err.Error()}, err
+	}
+	baseText, err := os.ReadFile(a.Core.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	merged, counts, err := mergeConfig(string(baseText), remote)
+	if err != nil {
+		a.Store.setResult(id, err.Error(), 0, 0, 0)
+		return map[string]any{"id": id, "ok": false, "error": err.Error()}, err
+	}
+	if err := a.Core.SaveConfig(merged, true); err != nil {
+		a.Store.setResult(id, err.Error(), 0, 0, 0)
+		return map[string]any{"id": id, "ok": false, "error": err.Error()}, err
+	}
+	a.Store.setResult(id, "", counts["proxies"], counts["groups"], counts["rules"])
+	return map[string]any{"id": id, "ok": true, "name": sub.Name, "proxies": counts["proxies"], "groups": counts["groups"], "rules": counts["rules"]}, nil
+}
+
+func (a *App) UpdateAll() map[string]any {
+	subs, _ := a.Store.Snapshot()
+	res := map[string]any{"total": len(subs), "results": []any{}}
+	list := []any{}
+	for _, s := range subs {
+		if !s.Enabled {
+			continue
+		}
+		r, err := a.UpdateSubscription(s.ID)
+		if err != nil {
+			list = append(list, map[string]any{"id": s.ID, "name": s.Name, "ok": false, "error": err.Error()})
+		} else {
+			list = append(list, r)
+		}
+	}
+	res["results"] = list
+	a.Log.Printf("订阅全量更新完成: %d 条", len(list))
+	return res
+}
+
+func (a *App) autoUpdateLoop() {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for range tick.C {
+		_, st := a.Store.Snapshot()
+		if st.AutoUpdateMinutes <= 0 {
+			continue
+		}
+		a.Store.mu.Lock()
+		due := time.Since(a.Store.lastAutoRun) >= time.Duration(st.AutoUpdateMinutes)*time.Minute
+		if due {
+			a.Store.lastAutoRun = time.Now()
+		}
+		a.Store.mu.Unlock()
+		if !due {
+			continue
+		}
+		subs, _ := a.Store.Snapshot()
+		if len(subs) == 0 {
+			continue
+		}
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("auto update panic: %v", r)
+				}
+			}()
+			a.UpdateAll()
+		}()
+	}
+}
+
+// ensureDir 仅用于备份/恢复的路径检查
+func safeDataFile(dir, name string) (string, error) {
+	clean := filepath.Base(name)
+	if clean != name || clean == "." || clean == ".." {
+		return "", fmt.Errorf("非法文件名: %s", name)
+	}
+	return filepath.Join(dir, clean), nil
+}

@@ -1,0 +1,19 @@
+{
+  "name": "openclash",
+  "alias": "OpenClash",
+  "manufacturer": "iKuai",
+  "version": "1.0.0",
+  "type": "external",
+  "upgradetype": "upgrade",
+  "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与双 Dashboard(MetaCubeXD / YACD), 提供订阅管理、配置编辑与校验、模式切换、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新。管理口只绑本机回环, 页面经固件同源代理访问。",
+  "releasenotes": "首个版本: Mihomo 内核 + MetaCubeXD/YACD 双面板同源代理免配置直连, 订阅导入与合并(保留本地端口与DNS设置), 配置校验用内核 -t 实跑, 支持订阅转换模板与定时更新, 配置备份恢复。",
+  "arch": [
+    "x86_64"
+  ],
+  "bin": {
+    "x86_64": {
+      "bins/openclash-x86_64": "bin/openclashd",
+      "bins/mihomo-x86_64": "bin/mihomo"
+    }
+  }
+}

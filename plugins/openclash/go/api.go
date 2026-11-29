@@ -1,0 +1,547 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": msg, "code": code})
+}
+
+func bodyBytes(r *http.Request) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(r.Body, 8<<20))
+}
+
+func bodyText(r *http.Request) (string, error) {
+	b, err := bodyBytes(r)
+	if err != nil {
+		return "", err
+	}
+	s := strings.TrimSpace(string(b))
+	// 兼容 JSON 包装 {"yaml": "..."}
+	if strings.HasPrefix(s, "{") {
+		var wrap struct {
+			YAML string `json:"yaml"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(b, &wrap) == nil {
+			if wrap.YAML != "" {
+				return wrap.YAML, nil
+			}
+			if wrap.Text != "" {
+				return wrap.Text, nil
+			}
+		}
+	}
+	return s, nil
+}
+
+func decodeJSON(r *http.Request, v any) error {
+	b, err := bodyBytes(r)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+func (a *App) buildAPIMux() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /api/health", a.hHealth)
+	m.HandleFunc("GET /api/status", a.hStatus)
+	m.HandleFunc("GET /api/version", a.hVersion)
+	m.HandleFunc("GET /api/dashboards", a.hDashboards)
+
+	m.HandleFunc("GET /api/config/raw", a.hConfigRawGet)
+	m.HandleFunc("PUT /api/config/raw", a.hConfigRawPut)
+	m.HandleFunc("POST /api/config/test", a.hConfigTest)
+	m.HandleFunc("GET /api/config", a.hConfigGet)
+	m.HandleFunc("PUT /api/config", a.hConfigPut)
+
+	m.HandleFunc("GET /api/settings", a.hSettingsGet)
+	m.HandleFunc("PUT /api/settings", a.hSettingsPut)
+
+	m.HandleFunc("GET /api/subscriptions", a.hSubsList)
+	m.HandleFunc("POST /api/subscriptions", a.hSubsAdd)
+	m.HandleFunc("GET /api/subscriptions/update-all", a.hSubsUpdateAll)
+	m.HandleFunc("POST /api/subscriptions/update-all", a.hSubsUpdateAll)
+	m.HandleFunc("PUT /api/subscriptions/{id}", a.hSubsReplace)
+	m.HandleFunc("DELETE /api/subscriptions/{id}", a.hSubsDelete)
+	m.HandleFunc("GET /api/subscriptions/{id}/update", a.hSubsUpdate)
+	m.HandleFunc("POST /api/subscriptions/{id}/update", a.hSubsUpdate)
+
+	m.HandleFunc("POST /api/core/{action}", a.hCoreAction)
+
+	m.HandleFunc("GET /api/logs", a.hLogs)
+	m.HandleFunc("GET /api/backup", a.hBackup)
+	m.HandleFunc("POST /api/restore", a.hRestore)
+
+	m.HandleFunc("GET /api/proxies", a.hProxies)
+	m.HandleFunc("GET /api/rules", a.hRules)
+	m.HandleFunc("GET /api/connections", a.hConnections)
+	m.HandleFunc("DELETE /api/connections", a.hCloseAllConns)
+	m.HandleFunc("DELETE /api/connections/{id}", a.hCloseConn)
+	m.HandleFunc("GET /api/providers", a.hProviders)
+	m.HandleFunc("PUT /api/providers/{name}", a.hProviderUpdate)
+	m.HandleFunc("PUT /api/groups/{name}", a.hGroupSelect)
+	m.HandleFunc("GET /api/groups/{name}/delay", a.hGroupDelay)
+	m.HandleFunc("GET /api/proxies/{name}/delay", a.hProxyDelay)
+	m.HandleFunc("PATCH /api/configs", a.hPatchConfigs)
+
+	// 兜底: 未显式封装的 Mihomo RESTful 端点一律转发
+	m.HandleFunc("/api/clash/{path...}", a.hClashRaw)
+	return m
+}
+
+func (a *App) forward(w http.ResponseWriter, method, path string, body io.Reader, timeout time.Duration) {
+	b, code, err := a.Core.clashReq(method, path, body, timeout)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "内核 API 不可达: "+err.Error())
+		return
+	}
+	if len(b) > 0 && (json.Valid(b) || strings.Contains(string(b), "{")) {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
+	w.WriteHeader(code)
+	_, _ = w.Write(b)
+}
+
+// ---------------------------------------------------------------- 概览
+
+func (a *App) hHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{
+		"ok":            true,
+		"version":       Version,
+		"core_running":  a.Core.Running(),
+		"core_version":  a.Core.CoreVersion(),
+		"core_started":  a.Core.StartedAt().Format(time.RFC3339),
+		"engine_uptime": int(time.Since(a.Started).Seconds()),
+		"core_port":     a.CorePort,
+		"dashboards":    []string{"metacubexd", "yacd"},
+		"time":          time.Now().Format(time.RFC3339),
+	})
+}
+
+func (a *App) hStatus(w http.ResponseWriter, r *http.Request) {
+	subs, st := a.Store.Snapshot()
+	writeJSON(w, map[string]any{
+		"health": map[string]any{
+			"version":      Version,
+			"core_running": a.Core.Running(),
+			"core_version": a.Core.CoreVersion(),
+			"core_started": a.Core.StartedAt().Format(time.RFC3339),
+		},
+		"config":        a.Core.ConfigSummary(),
+		"subscriptions": len(subs),
+		"settings":      st,
+	})
+}
+
+func (a *App) hVersion(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"engine": Version, "core": a.Core.CoreVersion()})
+}
+
+func (a *App) hDashboards(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{
+		"default": a.Store.Settings.Dashboard,
+		"items": []map[string]string{
+			{"id": "metacubexd", "name": "MetaCubeXD", "url": proxyPrefix + "/ui/"},
+			{"id": "yacd", "name": "YACD", "url": proxyPrefix + "/yacd/"},
+		},
+	})
+}
+
+// ---------------------------------------------------------------- 配置
+
+func (a *App) hConfigRawGet(w http.ResponseWriter, r *http.Request) {
+	b, err := os.ReadFile(a.Core.ConfigPath)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write(b)
+}
+
+func (a *App) hConfigRawPut(w http.ResponseWriter, r *http.Request) {
+	text, err := bodyText(r)
+	if err != nil || text == "" {
+		fail(w, 400, "配置内容为空")
+		return
+	}
+	if err := a.Core.SaveConfig(text, true); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "message": "配置已校验、保存并重载"})
+}
+
+func (a *App) hConfigTest(w http.ResponseWriter, r *http.Request) {
+	text, err := bodyText(r)
+	if err != nil || text == "" {
+		fail(w, 400, "配置内容为空")
+		return
+	}
+	out, err := a.Core.TestConfigText(text)
+	if err != nil {
+		writeJSON(w, map[string]any{"ok": false, "error": err.Error(), "output": out})
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "output": out})
+}
+
+func (a *App) hConfigGet(w http.ResponseWriter, r *http.Request) {
+	b, err := os.ReadFile(a.Core.ConfigPath)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	var m map[string]any
+	if yaml.Unmarshal(b, &m) != nil {
+		fail(w, 500, "config.yaml 不是合法 YAML map")
+		return
+	}
+	writeJSON(w, m)
+}
+
+func (a *App) hConfigPut(w http.ResponseWriter, r *http.Request) {
+	var m map[string]any
+	if err := decodeJSON(r, &m); err != nil {
+		fail(w, 400, "请求体不是 JSON 对象: "+err.Error())
+		return
+	}
+	out, err := yaml.Marshal(m)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if err := a.Core.SaveConfig(string(out), true); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "message": "配置已校验、保存并重载"})
+}
+
+// ---------------------------------------------------------------- 设置
+
+func (a *App) hSettingsGet(w http.ResponseWriter, r *http.Request) {
+	_, st := a.Store.Snapshot()
+	writeJSON(w, st)
+}
+
+func (a *App) hSettingsPut(w http.ResponseWriter, r *http.Request) {
+	var st Settings
+	if err := decodeJSON(r, &st); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if st.AutoUpdateMinutes < 0 {
+		st.AutoUpdateMinutes = 0
+	}
+	if st.UserAgent == "" {
+		st.UserAgent = "clash-verge/v1.7.0"
+	}
+	if st.Dashboard == "" {
+		st.Dashboard = "metacubexd"
+	}
+	a.Store.mu.Lock()
+	a.Store.Settings = st
+	err := a.Store.saveLocked()
+	a.Store.mu.Unlock()
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "settings": st})
+}
+
+// ---------------------------------------------------------------- 订阅
+
+func (a *App) hSubsList(w http.ResponseWriter, r *http.Request) {
+	subs, _ := a.Store.Snapshot()
+	writeJSON(w, map[string]any{"items": subs, "total": len(subs)})
+}
+
+func (a *App) hSubsAdd(w http.ResponseWriter, r *http.Request) {
+	var sub Subscription
+	if err := decodeJSON(r, &sub); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if strings.TrimSpace(sub.URL) == "" {
+		fail(w, 400, "订阅地址不能为空")
+		return
+	}
+	if sub.Name == "" {
+		sub.Name = "订阅 " + strconv.Itoa(time.Now().Second())
+	}
+	sub.Enabled = true
+	created, err := a.Store.Add(sub)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "item": created})
+}
+
+func (a *App) hSubsReplace(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	old, ok := a.Store.Get(id)
+	if !ok {
+		fail(w, 404, "订阅不存在")
+		return
+	}
+	var sub Subscription
+	if err := decodeJSON(r, &sub); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	sub.ID = id
+	if sub.URL == "" {
+		sub.URL = old.URL
+	}
+	if sub.Name == "" {
+		sub.Name = old.Name
+	}
+	if err := a.Store.Replace(sub); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "item": sub})
+}
+
+func (a *App) hSubsDelete(w http.ResponseWriter, r *http.Request) {
+	if err := a.Store.Delete(r.PathValue("id")); err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func (a *App) hSubsUpdate(w http.ResponseWriter, r *http.Request) {
+	res, err := a.UpdateSubscription(r.PathValue("id"))
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, res)
+}
+
+func (a *App) hSubsUpdateAll(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, a.UpdateAll())
+}
+
+// ---------------------------------------------------------------- 内核动作
+
+func (a *App) hCoreAction(w http.ResponseWriter, r *http.Request) {
+	switch r.PathValue("action") {
+	case "start":
+		err := a.Core.Start()
+		if err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+	case "stop":
+		a.Core.Stop()
+	case "restart":
+		if err := a.Core.Restart(); err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+	case "reload":
+		if err := a.Core.Reload(); err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+	default:
+		fail(w, 400, "未知动作: "+r.PathValue("action"))
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "core_running": a.Core.Running()})
+}
+
+// ---------------------------------------------------------------- 日志 / 备份
+
+func (a *App) hLogs(w http.ResponseWriter, r *http.Request) {
+	n, _ := strconv.Atoi(r.URL.Query().Get("lines"))
+	if n <= 0 || n > 2000 {
+		n = 200
+	}
+	src := r.URL.Query().Get("source")
+	if src == "" {
+		src = "core"
+	}
+	name := "core.log"
+	if src == "engine" {
+		name = "engine.log"
+	}
+	b, err := os.ReadFile(filepath.Join(a.DataDir, "logs", name))
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, tailLines(string(b), n))
+}
+
+var backupFiles = []string{"config.yaml", "config.yaml.bak", "subscriptions.json", "settings.json"}
+
+func (a *App) hBackup(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", "attachment; filename=openclash-backup.tar.gz")
+	gz := gzip.NewWriter(w)
+	tw := tar.NewWriter(gz)
+	for _, name := range backupFiles {
+		b, err := os.ReadFile(filepath.Join(a.DataDir, name))
+		if err != nil {
+			continue
+		}
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(b)), ModTime: time.Now()})
+		_, _ = tw.Write(b)
+	}
+	_ = tw.Close()
+	_ = gz.Close()
+}
+
+func (a *App) hRestore(w http.ResponseWriter, r *http.Request) {
+	b, err := bodyBytes(r)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		fail(w, 400, "不是合法 gzip 备份: "+err.Error())
+		return
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	allowed := map[string]bool{}
+	for _, n := range backupFiles {
+		allowed[n] = true
+	}
+	restored := []string{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		name := filepath.Base(h.Name)
+		if !allowed[name] || h.Size > 8<<20 {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, h.Size))
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		if err := os.WriteFile(filepath.Join(a.DataDir, name), data, 0o644); err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+		restored = append(restored, name)
+	}
+	_ = a.Store.Load()
+	if _, err := os.Stat(a.Core.ConfigPath); err == nil {
+		if err := a.Core.Reload(); err != nil {
+			a.Log.Printf("restore reload: %v", err)
+		}
+	}
+	writeJSON(w, map[string]any{"ok": true, "restored": restored})
+}
+
+// ---------------------------------------------------------------- Mihomo 转发
+
+func (a *App) hProxies(w http.ResponseWriter, r *http.Request) {
+	a.forward(w, "GET", "/proxies", nil, 8*time.Second)
+}
+func (a *App) hRules(w http.ResponseWriter, r *http.Request) {
+	a.forward(w, "GET", "/rules", nil, 8*time.Second)
+}
+func (a *App) hConnections(w http.ResponseWriter, r *http.Request) {
+	a.forward(w, "GET", "/connections", nil, 8*time.Second)
+}
+func (a *App) hCloseAllConns(w http.ResponseWriter, r *http.Request) {
+	a.forward(w, "DELETE", "/connections", nil, 8*time.Second)
+}
+func (a *App) hCloseConn(w http.ResponseWriter, r *http.Request) {
+	a.forward(w, "DELETE", "/connections/"+r.PathValue("id"), nil, 8*time.Second)
+}
+func (a *App) hProviders(w http.ResponseWriter, r *http.Request) {
+	a.forward(w, "GET", "/providers/proxies", nil, 8*time.Second)
+}
+func (a *App) hProviderUpdate(w http.ResponseWriter, r *http.Request) {
+	a.forward(w, "PUT", "/providers/proxies/"+url.PathEscape(r.PathValue("name")), nil, 20*time.Second)
+}
+func (a *App) hGroupSelect(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &b); err != nil || b.Name == "" {
+		fail(w, 400, "需要 name 字段")
+		return
+	}
+	payload, _ := json.Marshal(map[string]string{"name": b.Name})
+	a.forward(w, "PUT", "/proxies/"+url.PathEscape(r.PathValue("name")), bytes.NewReader(payload), 8*time.Second)
+}
+func (a *App) hGroupDelay(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	testURL := q.Get("url")
+	if testURL == "" {
+		testURL = "http://www.gstatic.com/generate_204"
+	}
+	path := "/group/" + url.PathEscape(r.PathValue("name")) + "/delay?url=" + url.QueryEscape(testURL) + "&timeout=5000"
+	a.forward(w, "GET", path, nil, 20*time.Second)
+}
+func (a *App) hProxyDelay(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	testURL := q.Get("url")
+	if testURL == "" {
+		testURL = "http://www.gstatic.com/generate_204"
+	}
+	path := "/proxies/" + url.PathEscape(r.PathValue("name")) + "/delay?url=" + url.QueryEscape(testURL) + "&timeout=5000"
+	a.forward(w, "GET", path, nil, 20*time.Second)
+}
+func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
+	b, err := bodyBytes(r)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	a.forward(w, "PATCH", "/configs", bytes.NewReader(b), 8*time.Second)
+}
+func (a *App) hClashRaw(w http.ResponseWriter, r *http.Request) {
+	rest := r.PathValue("path")
+	path := "/" + rest
+	if r.URL.RawQuery != "" {
+		path += "?" + r.URL.RawQuery
+	}
+	a.forward(w, r.Method, path, r.Body, 20*time.Second)
+}

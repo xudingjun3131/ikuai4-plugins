@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<script src="../../static/js/vue.js"></script>
+<script src="../../static/js/plugin.js"></script>
+<script src="../../static/js/element.js"></script>
+<link rel="stylesheet" href="../../static/css/plugin.css" type="text/css">
+<link rel="stylesheet" href="../../static/css/element.css">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<title>OpenClash</title>
+<style>
+  body{padding:0 20px 30px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:#1f2937}
+  .oc-wrap{max-width:1180px;margin:0 auto}
+  .oc-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:18px 0 14px;border-bottom:1px solid #e5e7eb}
+  .oc-head h1{font-size:22px;margin:0}
+  .oc-head .meta{color:#6b7280;font-size:12px}
+  .oc-badge{display:inline-block;padding:2px 9px;border-radius:10px;font-size:12px}
+  .ok{background:#e8f5e9;color:#1b7f3a}.bad{background:#fdecea;color:#b3261e}.warn{background:#fff4e5;color:#a15c00}
+  .oc-nav{display:flex;gap:4px;flex-wrap:wrap;margin:14px 0 18px;border-bottom:1px solid #e5e7eb}
+  .oc-nav button{border:0;background:transparent;padding:9px 15px;cursor:pointer;color:#4b5563;border-bottom:2px solid transparent;font-size:14px}
+  .oc-nav button.on{color:#2563eb;border-bottom-color:#2563eb;font-weight:600}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:9px;padding:18px;margin-bottom:16px}
+  .card h2{font-size:16px;margin:0 0 14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+  .kv{background:#f8fafc;border-radius:7px;padding:10px 12px}
+  .kv .k{color:#6b7280;font-size:12px}.kv .v{font-size:16px;font-weight:600;margin-top:3px;word-break:break-all}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+  button.btn{border:1px solid #d1d5db;background:#fff;border-radius:6px;padding:7px 14px;cursor:pointer;font-size:13px;color:#1f2937}
+  button.btn:hover{border-color:#2563eb;color:#2563eb}
+  button.btn.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+  button.btn.danger{color:#b3261e;border-color:#f0c2bd}
+  button.btn:disabled{opacity:.5;cursor:not-allowed}
+  input.in,select.in,textarea.in{border:1px solid #d1d5db;border-radius:6px;padding:7px 10px;font-size:13px;font-family:inherit}
+  input.in:focus,textarea.in:focus{outline:2px solid #bfdbfe;border-color:#2563eb}
+  label.lb{display:inline-block;min-width:96px;color:#4b5563;font-size:13px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #eef0f3;vertical-align:top}
+  th{color:#6b7280;font-weight:600;background:#f9fafb}
+  td .u{display:block;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#6b7280;font-size:12px}
+  textarea.code{width:100%;height:360px;font:12px/1.55 Consolas,Monaco,monospace;border:1px solid #d1d5db;border-radius:6px;padding:12px;white-space:pre;overflow:auto}
+  pre.log{background:#111827;color:#d1d5db;padding:14px;border-radius:7px;max-height:460px;overflow:auto;font:12px/1.55 Consolas,monospace;white-space:pre-wrap}
+  .msg{margin:10px 0;padding:9px 12px;border-radius:6px;font-size:13px;white-space:pre-wrap;word-break:break-all}
+  .msg.ok{background:#e8f5e9;color:#1b7f3a}.msg.bad{background:#fdecea;color:#b3261e}
+  .hint{color:#6b7280;font-size:12px;margin:8px 0}
+  .dash{display:flex;gap:12px;flex-wrap:wrap;margin-top:6px}
+  .dash a{flex:1;min-width:220px;text-decoration:none;color:#1f2937;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;padding:14px}
+  .dash a:hover{border-color:#2563eb;background:#f0f6ff}
+  .dash b{font-size:15px}.dash span{display:block;color:#6b7280;font-size:12px;margin-top:4px}
+  .pill{display:inline-block;background:#eef2ff;color:#3730a3;border-radius:5px;padding:1px 7px;font-size:12px;margin-right:5px}
+</style>
+</head>
+<body>
+<div id="app" class="oc-wrap">
+  <div class="oc-head">
+    <h1>OpenClash</h1>
+    <span class="oc-badge" :class="coreRunning?'ok':'bad'">{{ coreRunning ? '内核运行中' : '内核未运行' }}</span>
+    <span class="oc-badge" :class="apiUp?'ok':'bad'">{{ apiUp ? '控制面在线' : '控制面不可达' }}</span>
+    <span class="meta">引擎 {{ version }} · 内核 {{ coreVersion || '-' }} · 管理口 {{ apiPort }} · RESTful {{ corePort }}</span>
+  </div>
+
+  <div class="oc-nav">
+    <button v-for="t in tabs" :key="t.id" :class="{on:tab===t.id}" @click="tab=t.id">{{ t.name }}</button>
+  </div>
+
+  <div v-if="msg" class="msg" :class="msgOk?'ok':'bad'">{{ msg }}</div>
+
+  <!-- 概览 -->
+  <div v-show="tab==='home'">
+    <div class="card">
+      <h2>运行状态</h2>
+      <div class="grid">
+        <div class="kv"><div class="k">插件进程</div><div class="v">{{ status ? '运行中' : '已停止' }}</div></div>
+        <div class="kv"><div class="k">Mihomo 内核</div><div class="v">{{ coreRunning ? '运行中' : '已停止' }}</div></div>
+        <div class="kv"><div class="k">开机自启动</div><div class="v">{{ autostart ? '开启' : '关闭' }}</div></div>
+        <div class="kv"><div class="k">配置模式</div><div class="v">{{ cfg.mode || '-' }}</div></div>
+        <div class="kv"><div class="k">节点 / 组 / 规则</div><div class="v">{{ cfg.proxies||0 }} / {{ cfg.proxy_groups||0 }} / {{ cfg.rules||0 }}</div></div>
+        <div class="kv"><div class="k">订阅数</div><div class="v">{{ subs.length }}</div></div>
+        <div class="kv"><div class="k">混合代理端口</div><div class="v">{{ cfg.mixed_port || '-' }}</div></div>
+        <div class="kv"><div class="k">引擎已运行</div><div class="v">{{ uptime }} 秒</div></div>
+      </div>
+      <div class="row" style="margin-top:16px">
+        <label class="lb">开机自启动</label>
+        <button class="btn" :class="{primary:autostart}" @click="toggleAuto">{{ autostart ? '已开启' : '已关闭' }}</button>
+        <span style="flex:1"></span>
+        <button class="btn primary" @click="coreAct('start')">启动</button>
+        <button class="btn" @click="coreAct('stop')">停止</button>
+        <button class="btn" @click="coreAct('restart')">重启</button>
+        <button class="btn" @click="coreAct('reload')">重载配置</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Dashboard（已预置后端地址与密钥，直接打开即用）</h2>
+      <div class="dash">
+        <a :href="dashMxd" target="_blank" rel="noopener"><b>MetaCubeXD</b><span>代理 / 规则 / 连接 / 日志 / 配置 / 规则提供者，功能最全</span></a>
+        <a :href="dashYacd" target="_blank" rel="noopener"><b>YACD</b><span>轻量经典面板，节点切换与延迟测试</span></a>
+        <a :href="apiBase + '/'" target="_blank" rel="noopener"><b>面板入口页</b><span>两个面板与插件管理页的跳转入口</span></a>
+      </div>
+      <p class="hint">同源代理路径 <code>/plugin_proxy/openclash/</code>；旧固件无同源代理时，页面会自动回退直连引擎端口 {{ apiPort }}。</p>
+    </div>
+    <div class="card">
+      <h2>快速切换</h2>
+      <div class="row">
+        <label class="lb">运行模式</label>
+        <button class="btn" v-for="m in ['rule','global','direct']" :key="m" :class="{primary:cfg.mode===m}" @click="setMode(m)">{{ m }}</button>
+        <label class="lb" style="margin-left:20px">日志等级</label>
+        <button class="btn" v-for="l in ['debug','info','warning','error','silent']" :key="l" :class="{primary:cfg.log_level===l}" @click="setLogLevel(l)">{{ l }}</button>
+      </div>
+      <p class="hint">切换即时生效，不写入 config.yaml；需要持久保存请在「配置」页编辑后保存。</p>
+    </div>
+  </div>
+
+  <!-- 订阅 -->
+  <div v-show="tab==='subs'">
+    <div class="card">
+      <h2>新增订阅</h2>
+      <div class="row"><label class="lb">名称</label><input class="in" style="width:220px" v-model.trim="subForm.name" placeholder="例如：主机场"></div>
+      <div class="row"><label class="lb">订阅地址</label><input class="in" style="width:620px" v-model.trim="subForm.url" placeholder="https://... 或 Clash YAML 直链"></div>
+      <div class="row"><label class="lb">转换模板</label><input class="in" style="width:620px" v-model.trim="subForm.convert_url" placeholder="可选，{url} 为占位符，例如 https://sub.x/?target=clash&url={url}"></div>
+      <div class="row">
+        <button class="btn primary" @click="addSub">添加并立即导入</button>
+        <button class="btn" @click="updateAll">更新全部订阅</button>
+        <button class="btn" @click="loadSubs">刷新</button>
+      </div>
+      <p class="hint">订阅内容必须是 Clash YAML（含 proxies / proxy-groups）；纯分享链接请在上方填订阅转换服务。导入时会保留本地端口、DNS、TUN 与控制口设置，只合并节点 / 组 / 规则。</p>
+    </div>
+    <div class="card">
+      <h2>订阅列表（{{ subs.length }}）</h2>
+      <table>
+        <thead><tr><th>名称</th><th>地址 / 转换</th><th>启用</th><th>节点/组/规则</th><th>上次更新</th><th>状态</th><th style="width:200px">操作</th></tr></thead>
+        <tbody>
+          <tr v-for="s in subs" :key="s.id">
+            <td><b>{{ s.name }}</b></td>
+            <td><span class="u" :title="s.url">{{ s.url }}</span><span class="u" v-if="s.convert_url" :title="s.convert_url">模板: {{ s.convert_url }}</span></td>
+            <td><button class="btn" :class="{primary:s.enabled}" @click="toggleSub(s)">{{ s.enabled?'开':'关' }}</button></td>
+            <td>{{ s.proxy_count }} / {{ s.group_count }} / {{ s.rule_count }}</td>
+            <td>{{ s.updated_at || '-' }}</td>
+            <td><span v-if="s.last_error" class="oc-badge bad" :title="s.last_error">失败</span><span v-else class="oc-badge ok">正常</span></td>
+            <td>
+              <button class="btn" @click="updateSub(s.id)">更新</button>
+              <button class="btn" @click="editSub(s)">编辑</button>
+              <button class="btn danger" @click="delSub(s)">删除</button>
+            </td>
+          </tr>
+          <tr v-if="!subs.length"><td colspan="7" style="color:#9ca3af">暂无订阅</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card" v-if="editing">
+      <h2>编辑订阅</h2>
+      <div class="row"><label class="lb">名称</label><input class="in" style="width:260px" v-model.trim="editForm.name"></div>
+      <div class="row"><label class="lb">订阅地址</label><input class="in" style="width:620px" v-model.trim="editForm.url"></div>
+      <div class="row"><label class="lb">转换模板</label><input class="in" style="width:620px" v-model.trim="editForm.convert_url"></div>
+      <div class="row"><button class="btn primary" @click="saveEdit">保存</button><button class="btn" @click="editing=false">取消</button></div>
+    </div>
+  </div>
+
+  <!-- 配置 -->
+  <div v-show="tab==='config'">
+    <div class="card">
+      <h2>config.yaml（编辑后先校验再保存）</h2>
+      <textarea class="in code" v-model="configText" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" @click="loadConfigRaw">重新载入</button>
+        <button class="btn" @click="testConfig">仅校验</button>
+        <button class="btn primary" @click="saveConfig">校验并保存 + 热重载</button>
+        <span class="hint" style="margin:0">校验调用内核 -t 实跑，通过后自动备份旧配置为 config.yaml.bak。</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>常用设置（写入 config.yaml）</h2>
+      <div class="row">
+        <label class="lb">混合端口</label><input class="in" style="width:110px" v-model.number="qf.mixed_port">
+        <label class="lb">SOCKS 端口</label><input class="in" style="width:110px" v-model.number="qf.socks_port">
+        <label class="lb">重定向端口</label><input class="in" style="width:110px" v-model.number="qf.redir_port">
+        <label class="lb">允许局域网</label><input type="checkbox" v-model="qf.allow_lan">
+        <button class="btn primary" @click="applyQuick">应用并保存</button>
+      </div>
+      <p class="hint">修改 ports.conf 里的「管理口 / 内核控制口」请到「高级」页，改后会重启引擎与内核。</p>
+    </div>
+  </div>
+
+  <!-- 代理 -->
+  <div v-show="tab==='proxies'">
+    <div class="card">
+      <h2>代理组与节点</h2>
+      <div class="row"><button class="btn" @click="loadProxies">刷新</button><span class="hint" style="margin:0">点击节点名切换到该组；延迟测试走 <code>generate_204</code>。</span></div>
+      <table>
+        <thead><tr><th>组 / 类型</th><th>当前选中</th><th>节点</th><th>操作</th></tr></thead>
+        <tbody>
+          <tr v-for="(g,name) in groups" :key="name">
+            <td><b>{{ name }}</b><br><span class="pill">{{ g.type }}</span></td>
+            <td>{{ g.now || '-' }}</td>
+            <td>
+              <button class="btn" style="margin:2px" v-for="p in g.all" :key="p" :class="{primary:g.now===p}" @click="selectProxy(name,p)">{{ p }}</button>
+            </td>
+            <td><button class="btn" @click="testDelay('group',name)">组延迟测试</button></td>
+          </tr>
+          <tr v-if="!Object.keys(groups).length"><td colspan="4" style="color:#9ca3af">内核未返回代理数据（可能未运行或配置无节点）</td></tr>
+        </tbody>
+      </table>
+      <div v-if="delayResult" class="msg" :class="delayResult.ok?'ok':'bad'">{{ delayResult.text }}</div>
+    </div>
+  </div>
+
+  <!-- 连接/规则 -->
+  <div v-show="tab==='conn'">
+    <div class="card">
+      <h2>连接（{{ conns.length }}）</h2>
+      <div class="row"><button class="btn" @click="loadConns">刷新</button><button class="btn danger" @click="closeAll">断开全部连接</button></div>
+      <table>
+        <thead><tr><th>ID</th><th>源</th><th>目标</th><th>规则 / 链</th><th>上下行</th></tr></thead>
+        <tbody>
+          <tr v-for="c in conns.slice(0,100)" :key="c.id">
+            <td><button class="btn" @click="closeConn(c.id)" title="断开">×</button> {{ c.id }}</td>
+            <td>{{ (c.metadata && c.metadata.sourceIP) || '-' }}:{{ (c.metadata&&c.metadata.sourcePort)||'-' }}</td>
+            <td>{{ (c.metadata && (c.metadata.host || c.metadata.destinationIP)) || '-' }}:{{ (c.metadata&&c.metadata.destinationPort)||'-' }}</td>
+            <td>{{ c.rule }} / {{ (c.chains||[]).slice(-1)[0] || '-' }}</td>
+            <td>{{ fmtBytes(c.upload) }} / {{ fmtBytes(c.download) }}</td>
+          </tr>
+          <tr v-if="!conns.length"><td colspan="5" style="color:#9ca3af">暂无活动连接</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>规则（{{ rules.length }}）</h2>
+      <div class="row"><button class="btn" @click="loadRules">刷新</button></div>
+      <table><thead><tr><th>#</th><th>类型</th><th>载荷</th><th>代理</th></tr></thead>
+        <tbody><tr v-for="(r,i) in rules.slice(0,200)" :key="i"><td>{{ i+1 }}</td><td>{{ r.type }}</td><td>{{ r.payload }}</td><td>{{ r.proxy }}</td></tr>
+        <tr v-if="!rules.length"><td colspan="4" style="color:#9ca3af">暂无规则</td></tr></tbody></table>
+    </div>
+  </div>
+
+  <!-- 日志 -->
+  <div v-show="tab==='logs'">
+    <div class="card">
+      <h2>日志</h2>
+      <div class="row">
+        <label class="lb">来源</label>
+        <select class="in" v-model="logSource"><option value="core">Mihomo 内核</option><option value="engine">OpenClash 引擎</option></select>
+        <label class="lb">行数</label><input class="in" style="width:90px" v-model.number="logLines">
+        <button class="btn" @click="loadLogs">刷新</button>
+      </div>
+      <pre class="log">{{ logText || '（无日志）' }}</pre>
+    </div>
+  </div>
+
+  <!-- 备份 -->
+  <div v-show="tab==='backup'">
+    <div class="card">
+      <h2>备份与恢复</h2>
+      <p class="hint">备份包含 config.yaml、config.yaml.bak、subscriptions.json、settings.json（不含内核二进制与面板文件）。恢复后自动热重载内核。</p>
+      <div class="row">
+        <button class="btn primary" @click="doBackup">下载备份（tar.gz）</button>
+        <input type="file" accept=".gz,.tar.gz,application/gzip" @change="onRestore">
+        <button class="btn" @click="refreshAll">刷新状态</button>
+      </div>
+      <div class="row"><a class="btn" :href="apiBase + '/api/backup'" download="openclash-backup.tar.gz">直链下载（带 Content-Disposition）</a></div>
+    </div>
+  </div>
+
+  <!-- 高级 -->
+  <div v-show="tab==='adv'">
+    <div class="card">
+      <h2>订阅与面板设置</h2>
+      <div class="row"><label class="lb">自动更新(分钟)</label><input class="in" style="width:110px" v-model.number="settings.auto_update_minutes"><span class="hint" style="margin:0">0 = 关闭定时更新；也可由 crontab 调 refresh_sub。</span></div>
+      <div class="row"><label class="lb">默认面板</label><select class="in" v-model="settings.dashboard"><option value="metacubexd">MetaCubeXD</option><option value="yacd">YACD</option></select></div>
+      <div class="row"><label class="lb">全局转换模板</label><input class="in" style="width:560px" v-model.trim="settings.convert_url" placeholder="订阅未单独填模板时使用，{url} 为占位符"></div>
+      <div class="row"><label class="lb">请求 UA</label><input class="in" style="width:360px" v-model.trim="settings.user_agent"></div>
+      <div class="row"><button class="btn primary" @click="saveSettings">保存设置</button></div>
+    </div>
+    <div class="card">
+      <h2>端口设置（修改后重启引擎与内核）</h2>
+      <div class="row"><label class="lb">管理口</label><input class="in" style="width:110px" v-model.number="ports.apiPort"><label class="lb">内核控制口</label><input class="in" style="width:110px" v-model.number="ports.corePort"><button class="btn primary" @click="setPorts">应用并重启</button></div>
+      <p class="hint">管理口只绑定回环，由固件 /plugin_proxy/openclash/ 转发；内核控制口是面板 API 的后端，不要与系统已用端口冲突。</p>
+    </div>
+    <div class="card">
+      <h2>订阅更新触发</h2>
+      <div class="row"><button class="btn" @click="refreshSub">调用插件 refresh_sub（供 crontab 使用）</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+new Vue({
+  el:'#app',
+  data(){
+    return {
+      tabs:[{id:'home',name:'概览'},{id:'subs',name:'订阅'},{id:'config',name:'配置'},{id:'proxies',name:'代理/节点'},
+            {id:'conn',name:'连接/规则'},{id:'logs',name:'日志'},{id:'backup',name:'备份'},{id:'adv',name:'高级'}],
+      tab:'home', msg:'', msgOk:true,
+      status:0, autostart:false, apiUp:false, coreRunning:false, version:'-', coreVersion:'-',
+      apiPort:19091, corePort:9090, uptime:0, subs:[], cfg:{}, settings:{auto_update_minutes:720,dashboard:'metacubexd',convert_url:'',user_agent:'clash-verge/v1.7.0'},
+      ports:{apiPort:19091,corePort:9090},
+      subForm:{name:'',url:'',convert_url:''}, editing:false, editForm:{id:'',name:'',url:'',convert_url:'',enabled:true},
+      configText:'', qf:{mixed_port:7890,socks_port:7891,redir_port:7892,allow_lan:true},
+      groups:{}, conns:[], rules:[], delayResult:null,
+      logSource:'core', logLines:200, logText:'', timer:null
+    }
+  },
+  computed:{
+    apiBase(){ return '/plugin_proxy/openclash'; },
+    dashMxd(){ return this.apiBase + '/ui/'; },
+    dashYacd(){ return this.apiBase + '/yacd/'; }
+  },
+  mounted(){ this.refreshAll(); this.timer=setInterval(()=>this.loadStatus(),15000); },
+  beforeDestroy(){ clearInterval(this.timer); },
+  methods:{
+    note(t,ok){ this.msg=t; this.msgOk=ok!==false; setTimeout(()=>{if(this.msg===t)this.msg=''},8000); },
+    api(path,opt){
+      var self=this;
+      opt=opt||{};
+      opt.headers=opt.headers||{};
+      opt.headers['Accept']='application/json, text/plain, */*';
+      return fetch(this.apiBase+path,opt).catch(function(){
+        return fetch('http://'+window.location.hostname+':'+self.apiPort+path,opt);
+      });
+    },
+    jget(path){ return this.api(path).then(function(r){ return r.json(); }); },
+    jpost(path,body,method){
+      return this.api(path,{method:method||'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(function(r){return r.json();});
+    },
+    call(action,param,cb){
+      var self=this;
+      AjaxPost('/Action/call',{func_name:'plugin_openclash',action:action,param:param||{}},function(res){
+        cb && cb(res,self);
+      });
+    },
+    refreshAll(){ this.loadStatus(); this.loadSubs(); this.loadConfigRaw(); this.loadSettings(); this.loadProxies(); this.loadConns(); this.loadRules(); this.loadLogs(); },
+    loadStatus(){
+      var self=this;
+      this.call('show',{TYPE:'data'},function(res){
+        var d=(res&&(res.Data||res.results))||{};
+        if(typeof d==='string'){ try{d=JSON.parse(d)}catch(e){d={}} }
+        self.status=d.status||0; self.autostart=!!d.autostart; self.apiUp=!!d.apiUp; self.coreRunning=!!d.coreRunning;
+        self.version=d.version||'-'; self.coreVersion=d.coreVersion||'-';
+        if(d.apiPort)self.apiPort=d.apiPort; if(d.corePort)self.corePort=d.corePort;
+        self.ports.apiPort=self.apiPort; self.ports.corePort=self.corePort;
+      });
+      this.jget('/api/status').then(function(d){
+        if(d&&d.health){ self.coreVersion=d.health.core_version||self.coreVersion; self.uptime=d.health.engine_uptime||0; }
+        if(d&&d.config)self.cfg=d.config;
+        if(d&&d.settings)self.settings=Object.assign({},self.settings,d.settings);
+      }).catch(function(){});
+    },
+    toggleAuto(){
+      var v=!this.autostart; this.autostart=v;
+      this.call('set_auto_start',{enabled:v?1:0},()=>this.note('开机自启动已'+(v?'开启':'关闭')));
+    },
+    coreAct(act){
+      var self=this;
+      this.call(act,{},function(res){ self.note('已下发 '+act); setTimeout(()=>self.loadStatus(),1200); });
+    },
+    setMode(m){ var self=this; this.jpost('/api/configs',{mode:m},'PATCH').then(()=>{self.cfg.mode=m;self.note('模式已切换为 '+m)}).catch(e=>self.note('切换失败: '+e,false)); },
+    setLogLevel(l){ var self=this; this.jpost('/api/configs',{'log-level':l},'PATCH').then(()=>{self.cfg.log_level=l;self.note('日志等级已切换为 '+l)}).catch(e=>self.note('切换失败: '+e,false)); },
+    loadSubs(){ var self=this; this.jget('/api/subscriptions').then(d=>{self.subs=(d&&d.items)||[]}).catch(e=>self.note('订阅读取失败: '+e,false)); },
+    addSub(){
+      var self=this;
+      if(!this.subForm.url){this.note('请填订阅地址',false);return}
+      this.jpost('/api/subscriptions',this.subForm).then(function(d){
+        if(!d||!d.ok){self.note('添加失败: '+((d&&d.error)||'未知'),false);return}
+        self.note('已添加，正在导入…'); self.subForm={name:'',url:'',convert_url:''};
+        self.updateSub(d.item.id); self.loadSubs();
+      }).catch(e=>self.note('添加失败: '+e,false));
+    },
+    updateSub(id){
+      var self=this;
+      this.jget('/api/subscriptions/'+id+'/update').then(function(d){
+        self.note(d.ok?('导入成功：节点 '+d.proxies+' / 组 '+d.groups+' / 规则 '+d.rules):('导入失败: '+d.error),d.ok);
+        self.loadSubs(); self.loadConfigRaw(); self.loadProxies(); self.loadStatus();
+      }).catch(e=>self.note('导入失败: '+e,false));
+    },
+    updateAll(){
+      var self=this;
+      this.jget('/api/subscriptions/update-all').then(function(d){
+        var ok=(d.results||[]).filter(x=>x.ok).length;
+        self.note('全量更新完成：'+(d.results||[]).length+' 条，成功 '+ok+' 条');
+        self.loadSubs(); self.loadConfigRaw(); self.loadProxies();
+      }).catch(e=>self.note('更新失败: '+e,false));
+    },
+    toggleSub(s){
+      var self=this;
+      this.jpost('/api/subscriptions/'+s.id,{id:s.id,name:s.name,url:s.url,convert_url:s.convert_url,enabled:!s.enabled},'PUT')
+        .then(()=>{self.loadSubs()}).catch(e=>self.note('修改失败: '+e,false));
+    },
+    editSub(s){ this.editForm=Object.assign({},s); this.editing=true; },
+    saveEdit(){
+      var self=this;
+      this.jpost('/api/subscriptions/'+this.editForm.id,this.editForm,'PUT').then(function(d){
+        self.editing=false; self.loadSubs(); self.note('已保存');
+      }).catch(e=>self.note('保存失败: '+e,false));
+    },
+    delSub(s){
+      var self=this; if(!window.confirm('删除订阅「'+s.name+'」？'))return;
+      this.api('/api/subscriptions/'+s.id,{method:'DELETE'}).then(()=>{self.loadSubs();self.note('已删除')}).catch(e=>self.note('删除失败: '+e,false));
+    },
+    loadConfigRaw(){
+      var self=this;
+      this.api('/api/config/raw').then(r=>r.text()).then(function(t){
+        self.configText=t;
+        try{
+          var q=self.qf, lines=t.split('\n');
+          lines.forEach(function(l){
+            var m=l.match(/^\s*(mixed-port|socks-port|redir-port):\s*(\d+)/); if(m)q[m[1].replace('-','_')]=parseInt(m[2]);
+            if(/^allow-lan:\s*true/.test(l))q.allow_lan=true; if(/^allow-lan:\s*false/.test(l))q.allow_lan=false;
+          });
+        }catch(e){}
+      }).catch(function(){});
+    },
+    testConfig(){
+      var self=this;
+      this.jpost('/api/config/test',{yaml:this.configText}).then(function(d){
+        self.note(d.ok?('校验通过：'+(d.output||'内核 -t 返回 0')):('校验失败：'+(d.error||'')+'\n'+(d.output||'')),d.ok);
+      }).catch(e=>self.note('校验请求失败: '+e,false));
+    },
+    saveConfig(){
+      var self=this;
+      this.api('/api/config/raw',{method:'PUT',headers:{'Content-Type':'text/plain'},body:this.configText})
+        .then(r=>r.json()).then(function(d){
+          self.note(d.ok?'配置已保存并热重载':('保存失败: '+(d.error||'')),d.ok);
+          self.loadConfigRaw(); self.loadStatus();
+        }).catch(e=>self.note('保存失败: '+e,false));
+    },
+    applyQuick(){
+      var self=this, t=this.configText;
+      function rep(k,v){ var re=new RegExp('^\\s*'+k+':.*$','m'); return re.test(t)?t.replace(re,k+': '+v):t+'\n'+k+': '+v; }
+      t=rep('mixed-port',this.qf.mixed_port); t=rep('socks-port',this.qf.socks_port); t=rep('redir-port',this.qf.redir_port);
+      t=rep('allow-lan',this.qf.allow_lan?'true':'false'); this.configText=t; this.saveConfig();
+    },
+    loadProxies(){
+      var self=this;
+      this.jget('/api/proxies').then(function(d){
+        var g={}; Object.keys(d.proxies||{}).forEach(function(k){
+          var p=d.proxies[k]; if(p&&p.all&&(p.type==='Selector'||p.type==='Fallback'||p.type==='URLTest'||p.type==='LoadBalance'||p.type==='Relay')){
+            g[k]={type:p.type,now:p.now,all:p.all};
+          }
+        });
+        self.groups=g;
+      }).catch(function(){self.groups={}});
+    },
+    selectProxy(group,name){
+      var self=this;
+      this.jpost('/api/groups/'+encodeURIComponent(group),{name:name},'PUT').then(function(){self.note('已切换 '+group+' → '+name);self.loadProxies()}).catch(e=>self.note('切换失败: '+e,false));
+    },
+    testDelay(kind,name){
+      var self=this;
+      this.jget('/api/'+(kind==='group'?'groups':'proxies')+'/'+encodeURIComponent(name)+'/delay').then(function(d){
+        var items=Object.keys(d||{}).map(k=>k+': '+(d[k]>=0?d[k]+'ms':'超时')).join('  ');
+        self.delayResult={ok:true,text:items||'无结果'};
+      }).catch(e=>{self.delayResult={ok:false,text:'延迟测试失败: '+e}});
+    },
+    loadConns(){
+      var self=this;
+      this.jget('/api/connections').then(d=>{self.conns=(d&&d.connections)||[]}).catch(()=>{self.conns=[]});
+    },
+    closeAll(){ var self=this; this.api('/api/connections',{method:'DELETE'}).then(()=>{self.loadConns();self.note('已断开全部连接')}).catch(e=>self.note('失败: '+e,false)); },
+    closeConn(id){ var self=this; this.api('/api/connections/'+encodeURIComponent(id),{method:'DELETE'}).then(()=>self.loadConns()).catch(e=>self.note('失败: '+e,false)); },
+    loadRules(){ var self=this; this.jget('/api/rules').then(d=>{self.rules=(d&&d.rules)||[]}).catch(()=>{self.rules=[]}); },
+    loadLogs(){
+      var self=this;
+      this.api('/api/logs?source='+this.logSource+'&lines='+this.logLines).then(r=>r.text()).then(t=>{self.logText=t}).catch(()=>{self.logText=''});
+    },
+    doBackup(){
+      var self=this;
+      this.api('/api/backup').then(function(r){
+        var cd=r.headers.get('Content-Disposition')||''; self.note('备份已生成'+(cd?'（服务端 Content-Disposition: '+cd+'）':''));
+        return r.blob();
+      }).then(function(b){
+        var u=URL.createObjectURL(b),a=document.createElement('a'); a.href=u;a.download='openclash-backup.tar.gz';
+        document.body.appendChild(a);a.click();document.body.removeChild(a);setTimeout(()=>URL.revokeObjectURL(u),3000);
+      }).catch(e=>self.note('备份失败: '+e,false));
+    },
+    onRestore(e){
+      var f=e.target.files[0]; if(!f)return; var self=this;
+      var rd=new FileReader();
+      rd.onload=function(){
+        self.api('/api/restore',{method:'POST',headers:{'Content-Type':'application/gzip'},body:rd.result}).then(r=>r.json()).then(function(d){
+          self.note(d.ok?('恢复成功：'+(d.restored||[]).join(', ')):('恢复失败: '+d.error),d.ok); self.refreshAll();
+        }).catch(err=>self.note('恢复失败: '+err,false));
+      };
+      rd.readAsArrayBuffer(f); e.target.value='';
+    },
+    loadSettings(){ var self=this; this.jget('/api/settings').then(d=>{if(d)self.settings=Object.assign({},self.settings,d)}).catch(()=>{}); },
+    saveSettings(){
+      var self=this;
+      this.jpost('/api/settings',this.settings,'PUT').then(function(d){self.note(d.ok?'设置已保存':'保存失败',d.ok)}).catch(e=>self.note('保存失败: '+e,false));
+    },
+    setPorts(){
+      var self=this;
+      this.call('set_ports',{apiPort:this.ports.apiPort,corePort:this.ports.corePort},function(){
+        self.note('端口已写入并重启，2 秒后刷新'); setTimeout(()=>{self.loadStatus();self.loadSubs()},2000);
+      });
+    },
+    refreshSub(){ var self=this; this.call('refresh_sub',{},()=>self.note('已触发 refresh_sub')); },
+    fmtBytes(n){ if(!n)return '0 B'; var u=['B','KB','MB','GB'],i=0; while(n>=1024&&i<3){n/=1024;i++} return n.toFixed(1)+' '+u[i]; }
+  }
+});
+</script>
+</body>
+</html>

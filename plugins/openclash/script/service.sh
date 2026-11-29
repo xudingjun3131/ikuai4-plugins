@@ -1,0 +1,203 @@
+#!/bin/bash /etc/ikcommon
+# OpenClash · 插件服务脚本
+# 契约: 经 /usr/ikuai/function/plugin_openclash 软链被 ikcommon 调用;
+# 动作函数由框架 Command 分发, 参数以局部变量形式注入。
+# 管理口只绑回环(新固件) / 直连(旧固件), 端口文件供 OpenResty 同源代理转发。
+# 数据与日志全部落存储卷 $EXT_PLUGIN_CONFIG_DIR/openclash。
+PLUGIN_NAME="openclash"
+. /usr/ikuai/script/plugin_env.sh 2>/dev/null || . /etc/mnt/plugins/configs/config.sh 2>/dev/null
+
+# [self-locate] 框架经软链调用, $0 可能是软链路径; 解析后回推插件目录与安装根
+__slf="$0"
+if [ -L "$__slf" ]; then
+    __t=$(readlink "$__slf" 2>/dev/null)
+    if [ -n "$__t" ]; then
+        case "$__t" in
+            /*) __slf="$__t" ;;
+            *)  __slf="$(dirname "$0")/$__t" ;;
+        esac
+    fi
+fi
+[ -n "$__slf" ] || __slf="$0"
+__slfdir=$(cd "$(dirname "$__slf")" 2>/dev/null && pwd)
+__pdir=$(cd "$__slfdir/.." 2>/dev/null && pwd)
+__idir=$(cd "$__slfdir/../.." 2>/dev/null && pwd)
+if [ -n "$__pdir" ] && [ -f "$__pdir/bin/openclashd" ]; then
+    [ -n "$__idir" ] && [ "$__idir" != "$EXT_PLUGIN_INSTALL_DIR" ] && EXT_PLUGIN_INSTALL_DIR="$__idir"
+fi
+INSTALL_DIR="$__pdir"
+unset __slf __t __slfdir __pdir __idir
+
+BIN=""
+for __cand in \
+    "$INSTALL_DIR/bin/openclashd" \
+    "$EXT_PLUGIN_INSTALL_DIR/$PLUGIN_NAME/bin/openclashd" \
+    "$(dirname "$0")/../bin/openclashd"; do
+    if [ -f "$__cand" ]; then BIN="$__cand"; break; fi
+done
+[ -n "$BIN" ] || BIN="$INSTALL_DIR/bin/openclashd"
+CORE_BIN="$INSTALL_DIR/bin/mihomo"
+[ -f "$CORE_BIN" ] || CORE_BIN="$EXT_PLUGIN_INSTALL_DIR/$PLUGIN_NAME/bin/mihomo"
+unset __cand
+
+[ -n "$EXT_PLUGIN_CONFIG_DIR" ] || EXT_PLUGIN_CONFIG_DIR="$INSTALL_DIR/../.openclash_config"
+[ -n "$EXT_PLUGIN_LOG_DIR" ] || EXT_PLUGIN_LOG_DIR="$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME"
+DATA_DIR="$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME"
+PIDFILE="$DATA_DIR/openclashd.pid"
+LOGFILE="$EXT_PLUGIN_LOG_DIR/$PLUGIN_NAME.log"
+PORTS_CONF="$DATA_DIR/ports.conf"
+API_PORT=19091
+CORE_PORT=9090
+[ -f "$PORTS_CONF" ] && . "$PORTS_CONF"
+
+# [plugin-proxy] 固件 OpenResty 按插件名查此文件找本地端口
+PP_PORT_FILE=/tmp/iktmp/plugin_web/$PLUGIN_NAME
+__PROXY_MIN_BUILD=202611181800
+__web_bind_addr()
+{
+    local __bd
+    __bd=$(grep '^BUILD_DATE=' /etc/release 2>/dev/null | cut -d= -f2)
+    case "$__bd" in ''|*[!0-9]*) echo 0.0.0.0; return ;; esac
+    if [ "$__bd" -ge "$__PROXY_MIN_BUILD" ]; then echo 127.0.0.1; else echo 0.0.0.0; fi
+}
+__write_port_file()
+{
+    mkdir -p "$(dirname "$PP_PORT_FILE")" 2>/dev/null
+    echo "$API_PORT" > "$PP_PORT_FILE" 2>/dev/null
+}
+
+__alive() {
+    [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+}
+
+# [diag-to-stdout] 非 show 动作成功时 stdout 被框架丢弃, 失败才原样回传;
+# 失败原因必须 echo 到 stdout(stderr 被吞)。
+__bin_check() {
+    if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
+        echo "引擎二进制缺失或不可执行: $BIN (argv0=$0)" >&1
+        return 1
+    fi
+    if [ ! -f "$CORE_BIN" ] || [ ! -x "$CORE_BIN" ]; then
+        echo "Mihomo 内核缺失或不可执行: $CORE_BIN" >&1
+        return 1
+    fi
+    return 0
+}
+
+mkdir -p "$DATA_DIR/logs" "$(dirname "$PP_PORT_FILE")" 2>/dev/null
+
+start()
+{
+    __bin_check || return 1
+    if __alive; then
+        __write_port_file
+        return 0
+    fi
+    local __web_bind
+    __web_bind=$(__web_bind_addr)
+    "$BIN" -data-dir "$DATA_DIR" -install-dir "$INSTALL_DIR" \
+        -api "$__web_bind:$API_PORT" -core-port "$CORE_PORT" \
+        -core-bin "$CORE_BIN" -port-file "$PP_PORT_FILE" \
+        >>"$LOGFILE" 2>&1 </dev/null &
+    echo $! > "$PIDFILE"
+    __write_port_file
+    local i=0
+    while [ $i -lt 25 ]; do
+        if __alive; then break; fi
+        i=$((i+1)); sleep 0.2
+    done
+    if ! __alive; then
+        echo "引擎启动失败: 进程未存活, 详见 $LOGFILE" >&1
+        rm -f "$PP_PORT_FILE"
+        return 1
+    fi
+    return 0
+}
+
+stop()
+{
+    rm -f "$PP_PORT_FILE"
+    if [ -f "$PIDFILE" ]; then
+        kill "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+    fi
+    local i=0
+    while [ $i -lt 25 ] && __alive; do
+        i=$((i+1)); sleep 0.2
+    done
+    __alive && kill -9 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+    rm -f "$PIDFILE"
+    return 0
+}
+
+restart() { stop; start; }
+
+# SIGHUP: 引擎收到后热重载 Mihomo 配置, 不重启进程
+reload()
+{
+    if [ -f "$PIDFILE" ]; then
+        kill -HUP "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+    fi
+    return 0
+}
+
+set_auto_start()
+{
+    local on="${enabled:-${autostart:-0}}"
+    if [ "$on" = "1" ] || [ "$on" = "true" ]; then
+        echo 1 > "$DATA_DIR/autostart"
+    else
+        rm -f "$DATA_DIR/autostart"
+    fi
+    return 0
+}
+
+# 页面「高级」里改端口: 写 ports.conf 后重启引擎使新端口生效
+set_ports()
+{
+    [ -n "$apiPort" ] && API_PORT="$apiPort"
+    [ -n "$corePort" ] && CORE_PORT="$corePort"
+    printf 'API_PORT=%s\nCORE_PORT=%s\n' "$API_PORT" "$CORE_PORT" > "$PORTS_CONF"
+    . "$PORTS_CONF"
+    restart
+    return 0
+}
+
+# 页面/定时任务调用: 触发引擎侧全部订阅更新
+refresh_sub()
+{
+    wget -q -O /dev/null -T3 "http://127.0.0.1:$API_PORT/plugin_proxy/openclash/api/subscriptions/update-all" 2>/dev/null
+    return 0
+}
+
+__json_escape() {
+    printf '%s' "$1" | tr -d '\n\r' | sed 's/\\/_/g; s/"/_/g'
+}
+
+__show_data()
+{
+    local status=0 autostart=0 configReady=0 apiUp=0 coreRunning=0 subs=0
+    __alive && status=1
+    [ -f "$DATA_DIR/autostart" ] && autostart=1
+    [ -f "$DATA_DIR/config.yaml" ] && configReady=1
+    [ -f "$DATA_DIR/subscriptions.json" ] && subs=$(grep -o '"id"' "$DATA_DIR/subscriptions.json" | wc -l)
+    local version
+    version=$("$BIN" -version 2>/dev/null | head -1)
+    [ -z "$version" ] && version="unknown"
+    local coreVersion="-"
+    local health
+    health=$(wget -q -O - -T2 "http://127.0.0.1:$API_PORT/plugin_proxy/openclash/api/health" 2>/dev/null)
+    if [ -n "$health" ]; then
+        apiUp=1
+        printf '%s' "$health" | grep -q '"core_running":true' && coreRunning=1
+        coreVersion=$(printf '%s' "$health" | sed -n 's/.*"core_version":"\([^"]*\)".*/\1/p')
+    fi
+    local v cv
+    v=$(__json_escape "$version"); cv=$(__json_escape "$coreVersion")
+    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"configReady\":$configReady,\"apiPort\":$API_PORT,\"corePort\":$CORE_PORT,\"version\":\"$v\",\"coreVersion\":\"$cv\",\"apiUp\":$apiUp,\"coreRunning\":$coreRunning,\"subscriptions\":$subs,\"dashboard\":\"/plugin_proxy/openclash/ui/\"}"
+    return 0
+}
+
+show()
+{
+    Show __json_result__
+}
