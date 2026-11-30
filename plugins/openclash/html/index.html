@@ -10,7 +10,7 @@
 <title>OpenClash</title>
 <style>
   body{padding:0 20px 30px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:#1f2937}
-  .oc-wrap{max-width:1180px;margin:0 auto}
+  .oc-wrap{max-width:none;width:100%;margin:0}
   .oc-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:18px 0 14px;border-bottom:1px solid #e5e7eb}
   .oc-head h1{font-size:22px;margin:0}
   .oc-head .meta{color:#6b7280;font-size:12px}
@@ -47,6 +47,23 @@
   .dash a:hover{border-color:#2563eb;background:#f0f6ff}
   .dash b{font-size:15px}.dash span{display:block;color:#6b7280;font-size:12px;margin-top:4px}
   .pill{display:inline-block;background:#eef2ff;color:#3730a3;border-radius:5px;padding:1px 7px;font-size:12px;margin-right:5px}
+  /* [OPS] 表格操作列按钮保持同一行, 不换行 */
+  td button.btn{white-space:nowrap}
+  .ops{display:flex;gap:6px;flex-wrap:nowrap;align-items:center;white-space:nowrap}
+  .ops button.btn{padding:6px 10px;flex:0 0 auto}
+  /* [SWITCH] 启用开关: 绿色=开(滑块靠右) 红色=关(滑块靠左) */
+  .sw{position:relative;display:inline-block;width:52px;height:26px;padding:0;border:0;border-radius:13px;
+      background:#d9453d;cursor:pointer;vertical-align:middle;appearance:none;-webkit-appearance:none;
+      transition:background .18s;flex:0 0 auto}
+  .sw.on{background:#22a06b}
+  .sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;
+      background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:left .18s}
+  .sw.on::after{left:29px}
+  .sw .lbl{position:absolute;top:0;line-height:26px;font-size:11px;font-weight:600;color:#fff;pointer-events:none}
+  .sw .lbl.t-on{left:8px;display:none}
+  .sw .lbl.t-off{right:8px}
+  .sw.on .lbl.t-on{display:block}
+  .sw.on .lbl.t-off{display:none}
 </style>
 </head>
 <body>
@@ -126,16 +143,17 @@
     <div class="card">
       <h2>订阅列表（{{ subs.length }}）</h2>
       <table>
-        <thead><tr><th>名称</th><th>地址 / 转换</th><th>启用</th><th>节点/组/规则</th><th>上次更新</th><th>状态</th><th style="width:200px">操作</th></tr></thead>
+        <thead><tr><th>名称</th><th>地址 / 转换</th><th>启用</th><th>节点/组/规则</th><th>上次更新</th><th>状态</th><th style="width:238px">操作</th></tr></thead>
         <tbody>
           <tr v-for="s in subs" :key="s.id">
             <td><b>{{ s.name }}</b></td>
             <td><span class="u" :title="s.url">{{ s.url }}</span><span class="u" v-if="s.convert_url" :title="s.convert_url">模板: {{ s.convert_url }}</span></td>
-            <td><button class="btn" :class="{primary:s.enabled}" @click="toggleSub(s)">{{ s.enabled?'开':'关' }}</button></td>
+            <td><button type="button" class="sw" :class="{on:s.enabled}" @click="toggleSub(s)"
+              :aria-pressed="s.enabled ? 'true' : 'false'" :title="s.enabled ? '已启用，点击关闭' : '已关闭，点击启用'"><span class="lbl t-on">开</span><span class="lbl t-off">关</span></button></td>
             <td>{{ s.proxy_count }} / {{ s.group_count }} / {{ s.rule_count }}</td>
             <td>{{ s.updated_at || '-' }}</td>
             <td><span v-if="s.last_error" class="oc-badge bad" :title="s.last_error">失败</span><span v-else class="oc-badge ok">正常</span></td>
-            <td>
+            <td class="ops">
               <button class="btn" @click="updateSub(s.id)">更新</button>
               <button class="btn" @click="editSub(s)">编辑</button>
               <button class="btn danger" @click="delSub(s)">删除</button>
@@ -409,9 +427,10 @@ new Vue({
       }).catch(e=>self.note('更新失败: '+e,false));
     },
     toggleSub(s){
-      var self=this;
-      this.jpost('/api/subscriptions/'+s.id,{id:s.id,name:s.name,url:s.url,convert_url:s.convert_url,enabled:!s.enabled},'PUT')
-        .then(()=>{self.loadSubs()}).catch(e=>self.note('修改失败: '+e,false));
+      var self=this, prev=s.enabled;
+      s.enabled=!prev;   // 开关即时反馈, 失败回滚
+      this.jpost('/api/subscriptions/'+s.id,{id:s.id,name:s.name,url:s.url,convert_url:s.convert_url,enabled:s.enabled},'PUT')
+        .then(()=>{self.loadSubs()}).catch(e=>{s.enabled=prev;self.note('修改失败: '+e,false)});
     },
     editSub(s){ this.editForm=Object.assign({},s); this.editing=true; },
     saveEdit(){
