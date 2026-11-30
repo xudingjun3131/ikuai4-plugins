@@ -74,6 +74,18 @@
   .sw .lbl.t-off{right:8px}
   .sw.on .lbl.t-on{display:block}
   .sw.on .lbl.t-off{display:none}
+  /* [CONFIG-ITEMS] 表单化配置项 */
+  .cfg-grid{display:grid;grid-template-columns:190px minmax(150px,1fr) 190px minmax(150px,1fr);gap:9px 14px;align-items:center}
+  .cfg-grid .code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+  .cfg-checks{display:flex;flex-wrap:wrap;gap:10px 22px;margin:12px 0}
+  .cfg-checks label{display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px}
+  .card h3{font-size:14px;margin:20px 0 9px;color:#374151;border-bottom:1px solid #eef0f3;padding-bottom:5px}
+  @media(max-width:860px){.cfg-grid{grid-template-columns:170px 1fr}}
+  /* [MODE] 三模式即时切换 */
+  .cfg-modes{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 4px}
+  .cfg-modes .btn.mode{min-width:190px;padding:10px 14px;text-align:left;line-height:1.35}
+  .cfg-modes .btn.mode small{display:block;font-size:11px;color:#9ca3af;font-weight:400;margin-top:2px}
+  .cfg-modes .btn.mode.primary small{color:#dbeafe}
 </style>
 </head>
 <body>
@@ -185,25 +197,68 @@
   <!-- 配置 -->
   <div v-show="tab==='config'">
     <div class="card">
-      <h2>config.yaml（编辑后先校验再保存）</h2>
-      <textarea class="in code" v-model="configText" spellcheck="false"></textarea>
-      <div class="row" style="margin-top:12px">
-        <button class="btn" @click="loadConfigRaw">重新载入</button>
-        <button class="btn" @click="testConfig">仅校验</button>
-        <button class="btn primary" @click="saveConfig">校验并保存 + 热重载</button>
-        <span class="hint" style="margin:0">校验调用内核 -t 实跑，通过后自动备份旧配置为 config.yaml.bak。</span>
+      <h2>配置项（表单化，保存后自动校验 + 热重载）</h2>
+      <p class="hint">只覆盖下列键；config.yaml 里的 proxies / proxy-groups / rules / secret 等其余内容原样保留。保存会调用内核 -t 校验并自动备份为 config.yaml.bak。</p>
+      <div class="row" style="margin-bottom:6px">
+        <button class="btn" @click="loadConfigItems">重新读取</button>
+        <button class="btn primary" @click="saveConfigItems">保存并热重载</button>
+        <span class="hint" style="margin:0">{{ cfgLoaded ? ('已读取 '+Object.keys(cfgMap||{}).length+' 个顶层键') : '尚未读取' }}</span>
+      </div>
+
+      <h3>运行模式（点击即时切换，运行时生效并写回 config.yaml）</h3>
+      <div class="cfg-modes">
+        <button class="btn mode" :class="{primary:cfgForm.mode==='rule'}" @click="switchMode('rule')">规则模式 <small>rule · 按规则分流走代理</small></button>
+        <button class="btn mode" :class="{primary:cfgForm.mode==='global'}" @click="switchMode('global')">全局模式 <small>global · 全部走代理</small></button>
+        <button class="btn mode" :class="{primary:cfgForm.mode==='direct'}" @click="switchMode('direct')">直连模式 <small>direct · 不走代理</small></button>
+      </div>
+      <p class="hint">规则模式即按规则自动选择代理节点（常说的「代理」用法）；切换走内核 PATCH /configs，即时生效，后端同步写回 config.yaml 的 mode 键。</p>
+      <div class="cfg-grid">
+        <label class="lb">日志等级 log-level</label>
+        <select class="in" v-model="cfgForm.log_level"><option>silent</option><option>error</option><option>warning</option><option>info</option><option>debug</option></select>
+      </div>
+
+      <h3>入站端口 / 局域网</h3>
+      <div class="cfg-grid">
+        <label class="lb">混合端口 mixed-port</label><input class="in" type="number" min="0" max="65535" v-model.number="cfgForm.mixed_port">
+        <label class="lb">HTTP 端口 port</label><input class="in" type="number" min="0" max="65535" v-model.number="cfgForm.port">
+        <label class="lb">SOCKS 端口 socks-port</label><input class="in" type="number" min="0" max="65535" v-model.number="cfgForm.socks_port">
+        <label class="lb">重定向端口 redir-port</label><input class="in" type="number" min="0" max="65535" v-model.number="cfgForm.redir_port">
+        <label class="lb">TProxy 端口 tproxy-port</label><input class="in" type="number" min="0" max="65535" v-model.number="cfgForm.tproxy_port">
+        <label class="lb">监听地址 bind-address</label><input class="in" v-model="cfgForm.bind_address">
+      </div>
+      <p class="hint">端口填 0 或留空表示从配置中移除该项，1–65535 才写入。</p>
+      <div class="cfg-checks">
+        <label><input type="checkbox" v-model="cfgForm.allow_lan"> 允许局域网 allow-lan</label>
+        <label><input type="checkbox" v-model="cfgForm.ipv6"> IPv6</label>
+        <label><input type="checkbox" v-model="cfgForm.unify_delay"> 统一延迟 unify-delay</label>
+        <label><input type="checkbox" v-model="cfgForm.tcp_concurrent"> TCP 并发 tcp-concurrent</label>
+        <label><input type="checkbox" v-model="cfgForm.sniffer_enable"> 嗅探 sniffer.enable</label>
+        <label><input type="checkbox" v-model="cfgForm.tun_enable"> TUN tun.enable</label>
+      </div>
+
+      <h3>DNS</h3>
+      <div class="cfg-checks"><label><input type="checkbox" v-model="cfgForm.dns_enable"> 启用 DNS dns.enable</label></div>
+      <div class="cfg-grid">
+        <label class="lb">增强模式 enhanced-mode</label>
+        <select class="in" v-model="cfgForm.dns_enhanced_mode"><option value="">（不设置）</option><option>fake-ip</option><option>redir-host</option></select>
+        <label class="lb">监听 listen</label><input class="in" v-model="cfgForm.dns_listen">
+        <label class="lb">fake-ip 范围</label><input class="in" v-model="cfgForm.dns_fake_ip_range">
+        <label class="lb">nameserver（每行一条）</label><textarea class="in code" style="height:72px" v-model="cfgForm.dns_nameserver"></textarea>
+        <label class="lb">fallback（每行一条）</label><textarea class="in code" style="height:72px" v-model="cfgForm.dns_fallback"></textarea>
       </div>
     </div>
+
     <div class="card">
-      <h2>常用设置（写入 config.yaml）</h2>
-      <div class="row">
-        <label class="lb">混合端口</label><input class="in" style="width:110px" v-model.number="qf.mixed_port">
-        <label class="lb">SOCKS 端口</label><input class="in" style="width:110px" v-model.number="qf.socks_port">
-        <label class="lb">重定向端口</label><input class="in" style="width:110px" v-model.number="qf.redir_port">
-        <label class="lb">允许局域网</label><input type="checkbox" v-model="qf.allow_lan">
-        <button class="btn primary" @click="applyQuick">应用并保存</button>
+      <h2 style="cursor:pointer" @click="cfgShowRaw=!cfgShowRaw">config.yaml 原文（高级）{{ cfgShowRaw?'▾':'▸' }}</h2>
+      <div v-show="cfgShowRaw">
+        <textarea class="in code" v-model="configText" spellcheck="false"></textarea>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" @click="loadConfigRaw">重新载入</button>
+          <button class="btn" @click="testConfig">仅校验</button>
+          <button class="btn primary" @click="saveConfig">校验并保存 + 热重载</button>
+          <span class="hint" style="margin:0">直接编辑全文会重写整个 YAML，注释与键顺序可能变化；日常改动请用上面的配置项。</span>
+        </div>
       </div>
-      <p class="hint">修改 ports.conf 里的「管理口 / 内核控制口」请到「高级」页，改后会重启引擎与内核。</p>
     </div>
   </div>
 
@@ -320,7 +375,12 @@ new Vue({
       apiPort:19091, corePort:9090, uptime:0, subs:[], cfg:{}, settings:{auto_update_minutes:720,dashboard:'metacubexd',convert_url:'',user_agent:'clash-verge/v1.7.0'},
       ports:{apiPort:19091,corePort:9090},
       subForm:{name:'',url:'',convert_url:''}, editing:false, editForm:{id:'',name:'',url:'',convert_url:'',enabled:true},
-      configText:'', qf:{mixed_port:7890,socks_port:7891,redir_port:7892,allow_lan:true},
+      configText:'', cfgShowRaw:false, cfgMap:{}, cfgLoaded:false,
+      cfgForm:{ mode:'rule', log_level:'info', mixed_port:7890, port:0, socks_port:0, redir_port:0, tproxy_port:0,
+                allow_lan:false, bind_address:'*', ipv6:false, unify_delay:false, tcp_concurrent:false,
+                sniffer_enable:false, tun_enable:false, dns_enable:false, dns_enhanced_mode:'fake-ip',
+                dns_listen:'', dns_fake_ip_range:'198.18.0.1/16', dns_nameserver:'', dns_fallback:'' },
+      qf:{mixed_port:7890,socks_port:7891,redir_port:7892,allow_lan:true},
       groups:{}, conns:[], rules:[], delayResult:null,
       logSource:'core', logLines:200, logText:'', timer:null
     }
@@ -378,13 +438,73 @@ new Vue({
         return self.parseResp(r);
       });
     },
+    switchMode(m){
+      var self=this, prev=this.cfgForm.mode;
+      if(prev===m) return;
+      this.cfgForm.mode=m;
+      this.jpost('/api/configs',{mode:m},'PATCH').then(function(){
+        self.note('已切换为 '+m+' 模式（即时生效，已写回 config.yaml）');
+        self.loadStatus();
+      }).catch(function(e){ self.cfgForm.mode=prev; self.note('模式切换失败: '+e,false); });
+    },
+    loadConfigItems(){
+      var self=this;
+      this.jget('/api/config').then(function(d){
+        var m=(d&&typeof d==='object')?d:{};
+        self.cfgMap=m; self.cfgLoaded=true;
+        var f=self.cfgForm;
+        function num(k){ var v=m[k]; return (typeof v==='number'||/^\d+$/.test(String(v)))?parseInt(v,10):0; }
+        function str(k){ return m[k]==null?'':String(m[k]); }
+        function bool(k){ return m[k]===true||m[k]==='true'; }
+        function obj(top){ return (m[top]&&typeof m[top]==='object')?m[top]:{}; }
+        function arr(top,k){ var v=obj(top)[k]; return Array.isArray(v)?v.join('\n'):''; }
+        f.mode=str('mode')||'rule'; f.log_level=str('log-level')||'info';
+        f.mixed_port=num('mixed-port'); f.port=num('port'); f.socks_port=num('socks-port');
+        f.redir_port=num('redir-port'); f.tproxy_port=num('tproxy-port');
+        f.allow_lan=bool('allow-lan'); f.bind_address=str('bind-address');
+        f.ipv6=bool('ipv6'); f.unify_delay=bool('unify-delay'); f.tcp_concurrent=bool('tcp-concurrent');
+        var dns=obj('dns'), sn=obj('sniffer'), tun=obj('tun');
+        f.dns_enable=dns.enable===true||dns.enable==='true';
+        f.dns_enhanced_mode=String(dns['enhanced-mode']||'');
+        f.dns_listen=String(dns.listen||''); f.dns_fake_ip_range=String(dns['fake-ip-range']||'');
+        f.dns_nameserver=arr('dns','nameserver'); f.dns_fallback=arr('dns','fallback');
+        f.sniffer_enable=sn.enable===true||sn.enable==='true';
+        f.tun_enable=tun.enable===true||tun.enable==='true';
+      }).catch(function(e){self.note('配置项读取失败: '+e,false)});
+    },
+    saveConfigItems(){
+      var self=this, f=this.cfgForm;
+      var m=JSON.parse(JSON.stringify(this.cfgMap||{}));
+      function setStr(k,v){ if(v!==''&&v!=null)m[k]=v; else delete m[k]; }
+      function setNum(k,v){ var x=parseInt(v,10); if(x>=1&&x<=65535)m[k]=x; else delete m[k]; }
+      function setObj(top,patch){
+        var o=(m[top]&&typeof m[top]==='object')?JSON.parse(JSON.stringify(m[top])):{};
+        Object.keys(patch).forEach(function(k){ if(patch[k]==='__DEL__')delete o[k]; else o[k]=patch[k]; });
+        if(Object.keys(o).length)m[top]=o; else delete m[top];
+      }
+      function arrOrDel(txt){ var a=(txt||'').split('\n').map(function(x){return x.trim()}).filter(Boolean); return a.length?a:'__DEL__'; }
+      setStr('mode',f.mode); setStr('log-level',f.log_level);
+      setNum('mixed-port',f.mixed_port); setNum('port',f.port); setNum('socks-port',f.socks_port);
+      setNum('redir-port',f.redir_port); setNum('tproxy-port',f.tproxy_port);
+      m['allow-lan']=!!f.allow_lan; m['ipv6']=!!f.ipv6; m['unify-delay']=!!f.unify_delay; m['tcp-concurrent']=!!f.tcp_concurrent;
+      setStr('bind-address',f.bind_address);
+      setObj('dns',{enable:!!f.dns_enable,'enhanced-mode':f.dns_enhanced_mode||'__DEL__',
+                    listen:f.dns_listen||'__DEL__','fake-ip-range':f.dns_fake_ip_range||'__DEL__',
+                    nameserver:arrOrDel(f.dns_nameserver),fallback:arrOrDel(f.dns_fallback)});
+      setObj('sniffer',{enable:!!f.sniffer_enable});
+      setObj('tun',{enable:!!f.tun_enable});
+      this.jpost('/api/config',m,'PUT').then(function(d){
+        self.note(d&&d.ok===false?('保存失败: '+(d.error||'')):'配置项已保存并热重载',d&&d.ok!==false);
+        self.loadConfigItems(); self.loadConfigRaw(); self.loadStatus();
+      }).catch(function(e){self.note('保存失败: '+e,false)});
+    },
     call(action,param,cb){
       var self=this;
       AjaxPost('/Action/call',{func_name:'plugin_openclash',action:action,param:param||{}},function(res){
         cb && cb(res,self);
       });
     },
-    refreshAll(){ this.loadStatus(); this.loadSubs(); this.loadConfigRaw(); this.loadSettings(); this.loadProxies(); this.loadConns(); this.loadRules(); this.loadLogs(); },
+    refreshAll(){ this.loadStatus(); this.loadSubs(); this.loadConfigRaw(); this.loadConfigItems(); this.loadSettings(); this.loadProxies(); this.loadConns(); this.loadRules(); this.loadLogs(); },
     loadStatus(){
       var self=this;
       this.call('show',{TYPE:'data'},function(res){
