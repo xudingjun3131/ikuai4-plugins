@@ -36,7 +36,10 @@
 | ipk 包内 7 项 + 关键行 | 齐；metadata=1.0.5；index.html 21 处新/旧关键行命中（含 v1.0.2 的 BUG-2、v1.0.3 的布局与开关、v1.0.4 的滚动修复）；原 textarea/校验/保存 13 处仍在；install.sh 无条件 start 与 service.sh 端口自愈仍在；二进制内嵌 1.0.5、PT_INTERP=0 |
 
 ## 四、发布链四步（线上真值）
-（数值见本报告定稿，与 server 工作区交付件一致。）
+- commit `4a993d6`（4 文件：bins 重编、index.html、metadata、docs 报告），push `c371c11..4a993d6 main -> main`。
+- CI run `46402051745` head_sha `4a993d6` **completed success**；gh-pages deploy `9223b26`，message 内 head_sha = `4a993d6b0674125594891f228aff916058a52022`。
+- GitHub API `contents/plugins.json?ref=gh-pages`（raw 绕 CDN）：openclash **version 1.0.5 / build 202611301040 / upgradetype upgrade**；`contents/ipk` 有同名 ipk。
+- 下载线上 `plugin-openclash-x86_64-v1.0.5-Build202611301040.ipk`（28,748,955 B，md5 `4269118b47510dec57b3e4de293f6717`）解包复核：metadata=1.0.5、index.html 表单/模式/历史修复共 27 处关键行命中、install.sh 与 service.sh 的 BUG-2 修复仍在、二进制内嵌 1.0.5 且 PT_INTERP=0。包与本报告已同步 server `/opt/ikuai4`。
 
 ## 五、交接测试（真机复验式）
 1. 「更新软件源」→ 应见 `newversion=1.0.5` → `upgrade_online` 保留配置升级；确认 `show.version=1.0.5`、`status:1 apiUp:1`，订阅条数与配置锚点未丢，autostart 不变。
