@@ -315,16 +315,39 @@ new Vue({
         return fetch('http://'+window.location.hostname+':'+self.apiPort+path,opt);
       });
     },
-    jget(path){ return this.api(path).then(function(r){ return r.json(); }); },
+    // [BUG-2] 引擎停机/升级窗口期, 固件 /plugin_proxy 回 502 纯文本
+    // "plugin web ui not available: openclash"。旧版 jget 用 r.json()、jpost 用
+    // JSON.parse(t), 遇到纯文本直接抛 SyntaxError Unexpected token p, 用户看到
+    // 的是不可读的 JS 异常。此处统一: 204/空 body 返回空对象, 合法 JSON 原样返回,
+    // 非 JSON 抛带 HTTP 状态与响应片段的中文可读错误, 并区分引擎未启动/会话失效。
+    parseResp(r){
+      return r.text().then(function(t){
+        var body=(t||'').trim();
+        if(r.status===204 || !body) return {};
+        var d;
+        try{ d=JSON.parse(body); }
+        catch(err){
+          var m;
+          if(/plugin web ui not available|plugin web port invalid/.test(body)){
+            m='插件引擎未运行或正在重启, 请稍候重试, 或在插件管理页点启动';
+          }else if(/^\s*<(!doctype|html)/i.test(body)){
+            m='登录会话已失效或返回了网页, 请重新登录管理页';
+          }else{
+            m='接口返回非 JSON (HTTP '+r.status+'): '+body.slice(0,80);
+          }
+          var e=new Error(m); e.status=r.status; throw e;
+        }
+        return d;
+      });
+    },
+    jget(path){ var self=this; return this.api(path).then(function(r){ return self.parseResp(r); }); },
     // [BUG-1] 部分动作(setMode/setLogLevel/selectProxy)透传 Mihomo RESTful 的 204 空 body,
     // 旧版无条件 r.json() 会抛 "Unexpected end of JSON input" 走 .catch 误报失败。
     // 这里对 204 / 空 body 容错返回 {}, 非空 body 仍按 JSON 解析(非法仍 reject)。
     jpost(path,body,method){
+      var self=this;
       return this.api(path,{method:method||'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(function(r){
-        return r.text().then(function(t){
-          if(r.status===204 || !t || !t.trim()){ return {}; }
-          return JSON.parse(t);
-        });
+        return self.parseResp(r);
       });
     },
     call(action,param,cb){

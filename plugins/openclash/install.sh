@@ -24,7 +24,12 @@ install()
     # 升级分支: 先停旧引擎, 保留数据目录
     /usr/ikuai/function/plugin_$PLUGIN_NAME stop >/dev/null 2>&1
 
-    [ -f "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/autostart" ] && /usr/ikuai/function/plugin_$PLUGIN_NAME start
+    # [BUG-2] 无论 autostart 是否开启, 安装/升级完成后都必须把引擎拉回运行态。
+    # autostart 只决定下次开机是否自启, 不该决定升级后是否启动。旧版仅当
+    # autostart 文件存在才 start: 设备 autostart=0 时升级完引擎是停的, stop()
+    # 已删掉 /tmp/iktmp/plugin_web/openclash, 固件 /plugin_proxy 回 502 纯文本
+    # plugin web ui not available, 页面点「添加订阅」直接抛 SyntaxError。
+    /usr/ikuai/function/plugin_$PLUGIN_NAME start >/dev/null 2>&1
     touch /tmp/iktmp/plugins/${PLUGIN_NAME}_installed
 }
 

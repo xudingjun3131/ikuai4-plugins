@@ -176,6 +176,10 @@ __json_escape() {
 __show_data()
 {
     local status=0 autostart=0 configReady=0 apiUp=0 coreRunning=0 subs=0
+    # [BUG-2] 端口文件在 /tmp/iktmp(RAM 盘), 会被系统清理, 升级时 stop() 也会删它。
+    # 引擎若仍存活, 每次 show(页面 15s 轮询 /Action/call) 重建一次, 避免固件
+    # /plugin_proxy 因读不到端口回 502 纯文本, 前端据此弹不可读的 SyntaxError。
+    if __alive; then __write_port_file; fi
     __alive && status=1
     [ -f "$DATA_DIR/autostart" ] && autostart=1
     [ -f "$DATA_DIR/config.yaml" ] && configReady=1
