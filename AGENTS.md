@@ -625,3 +625,26 @@ toggle-pause / clear-flows / export-har / download-ca；
   subscription.Manager), 别凭名字相同就删。
 
 **NetLoom v1.1.32 tab 排序**：TOOLS 数组顺序即视觉顺序，也是 `#tool=` 深链可选值；调整顺序时只需重排该数组（TOOL_HASH 不动），并真渲染核对 12 项顺序 + hash 选中态。用户指定「服务与端口」固定最后，其余按估计频次：看数据(浏览) > 管规则/订阅 > 选设备 > 调试(断点改包/编写) > 范围配置 > 脚本 > 说明。
+
+
+## OpenClash 插件 11-29/30 修复串（v1.0.1 → v1.0.6，2026-11-30 汇总）
+
+「本次修复以及之前的 bug 修复」涉及的插件侧全部改动，按提交顺序。每版均有 `docs/` 报告，发布链四步实测数值在 v1.0.3 / v1.0.5 / v1.0.6 报告里补齐。
+
+| commit | 版本 | 修复 |
+| --- | --- | --- |
+| `723f7a8` | v1.0.1 | 管理页三动作 204 空 body 误报失败 + `mode` 状态对齐；**发布链补齐**（commit → push → CI 全量重建 → 部署 gh-pages）。真机装不上 1.0.1 的根因是上一轮只出交付件、没提交没推送、CI 未触发、gh-pages 仍是 1.0.0 |
+| `3ccdbc8` | v1.0.2 | ① 前端 `parseResp`：502 纯文本 `plugin web ui not available` / 204 空 body / HTML 登录页 / 非 JSON 分别处理，不再一律 `JSON.parse` 抛 SyntaxError，给中文可读提示；② `install.sh` 升级/安装后**无条件 start**，不再依赖 `autostart` 文件（升级后停机窗口）；③ `service.sh __show_data()` 在 `__alive` 时调 `__write_port_file` 自愈 `/tmp/iktmp` RAM 盘端口文件被清理导致的 `/plugin_proxy` 502 |
+| `f7d8164` | v1.0.3 | 页面平铺盛满左右（`.oc-wrap`）、订阅操作列 `.ops` 不换行、启用改绿红左右滑动开关（`.sw` 52×26；绿 `rgb(34,160,107)` 滑块 `left:29px` / 红 `rgb(217,69,61)` 滑块 `left:3px`） |
+| `c371c11` | v1.0.4 | 长列表滚动裁切：`#app.oc-wrap` 自带全屏滚动容器 |
+| `4a993d6` | v1.0.5 | 配置页从裸 `config.yaml` 文本框改**表单化常规项**（`.cfg-grid`）+ 保留原文高级入口；运行模式 `cfgForm.mode` 规则 / 全局 / 直连三档即时切换 |
+| `5cbcdfe` | v1.0.6 | 配置细化到 56 项，覆盖 fake-ip / TUN / 透明代理，默认不用 fake-ip |
+
+- 当前 `plugins/openclash/metadata.json` `version=1.0.6`、`upgradetype=upgrade`；线上清单以 gh-pages `plugins.json` 为准。
+- v1.0.1 发布链实测：push `9c57278..723f7a8 main`、CI run `46264240549` completed success、deploy `8bccfec`、线上 `plugins.json` `version=1.0.1`/`build=202611291249`、ipk 200 / `28,744,206 B`、md5 `fbbb3c44bd78181e7128789f5b73052e`。
+
+**验证口径**：Go 用 `GO=/usr/local/go/bin/go`（`go` 不在 PATH）跑 `test ./... -count=1` / `vet ./...` / `test -race ./...` 全绿；`bash -n service.sh install.sh`；真 Chromium + 真 Vue2 本地镜像量测 1920 / 1280 / 1024 三档 viewport（同一行、绿红颜色、滑块位置）ALL PASS；`parseResp` harness 覆盖 502 / 204 / 合法 JSON / 非 JSON / HTML 登录页全分支 PASS；Node `toggleSub` harness 测成功与失败回滚。
+
+**踩坑**：① 发布链必须走完四步，gh-pages CDN 首探 404 是传播滞后、重探 200，别判 FAIL；② 配置表单化复用 `GET/PUT /api/config` **全量 map 回写**，保留 `proxies`/`rules`/`secret`，只发半边会清空另一半；③ `metadata.json` 的 `releasenotes`/`upgradetype` 禁止 `"`、`\`、`\n`、`\r`、反引号、`$`（固件 `plugin_pgstore.sh` 用 jq 字符串插值，会注入）；④ 静态 CSS 检查不如真 Vue2 渲染量测可信，本地镜像要补齐设备上的 `vue.js` / `plugin.css` / `element.js` / `element.css`；⑤ 多 agent 并行改 `index.html` 时先 grep 核对方新增/删除的标识符再 patch，别按记忆里的旧文本硬替。
+
+**与固件侧的边界**：OpenClash 插件与「首页应用/协议流量排行为空」无关（那是 `ik_core.ko` + 无真实 LAN 终端的事，见 `/opt/ikuai4-enterprise/AGENTS.md` §41）。别把插件诊断通道当成固件修复方案。
