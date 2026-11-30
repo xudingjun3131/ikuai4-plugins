@@ -9,6 +9,16 @@
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
 <title>OpenClash</title>
 <style>
+  /* [SCROLL] 设备全局 plugin.css 给主 SPA 下了 html,body{overflow:hidden!important} 与
+     #app{overflow:hidden!important}, 滚动由 #app>.box 承接。本插件页的 #app 就是
+     .oc-wrap、没有 .box 子容器, 长列表(节点/规则上万条)会被整页裁切且无法滚动。
+     这里用 #app.oc-wrap(ID+类, 优先级高于设备的 #app)+!important 让本页自带全屏滚动
+     容器, 不依赖设备主 SPA 的 #app>.box; 仅作用于本插件页这一元素, 不动设备全局。 */
+  #app.oc-wrap{
+    height:100vh !important;max-height:100vh !important;
+    overflow-y:auto !important;overflow-x:hidden !important;
+    -webkit-overflow-scrolling:touch;box-sizing:border-box;
+  }
   body{padding:0 20px 30px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:#1f2937}
   .oc-wrap{max-width:none;width:100%;margin:0}
   .oc-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:18px 0 14px;border-bottom:1px solid #e5e7eb}

@@ -2,11 +2,11 @@
     "name": "openclash",
     "alias": "OpenClash",
     "manufacturer": "iKuai",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "type": "external",
     "upgradetype": "upgrade",
     "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与双 Dashboard(MetaCubeXD / YACD), 提供订阅管理、配置编辑与校验、模式切换、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新。管理口只绑本机回环, 页面经固件同源代理访问。",
-    "releasenotes": "v1.0.3 按界面反馈做两处布局调整。一 页面去掉 1180px 居中限宽, 内容区平铺盛满左右, 宽屏不再有两侧留白。二 订阅列表操作列的更新 编辑 删除三个按钮不再换行, 改为同一行紧凑排列; 启用列由文字按钮换成左右滑动开关, 绿色代表开且滑块靠右, 红色代表关且滑块靠左, 点击即时变色, 请求失败自动回滚并提示。真 Chromium 加载固件自带 Vue 2 与样式, 在 1920 1280 1024 三种视口量测: 容器宽度等于视口全宽, 三个操作按钮纵坐标一致, 开关绿红与滑块左右位置正确; Node 验开关乐观更新与失败回滚 7 项全过, v1.0.2 的 parseResp 七分支回归全过。Go 回归 vet race 与静态门禁全绿。升级走保留配置分支, 订阅与配置不丢。",
+    "releasenotes": "v1.0.4 修复长列表滚动裁切(P1 布局层): 代理节点与连接规则两个 tab 在导入大订阅后内容高达 5696/8511px, 可见区仅 888px, 但设备全局 plugin.css 给 html/body 与 #app 下了 overflow:hidden!important, 滚动由主 SPA 的 #app>.box 承接, 本插件页的 #app 就是 .oc-wrap 且无 .box 子容器, 溢出被整页裁切且 window/容器均不可滚。本版给 #app.oc-wrap 补 height:100vh; overflow-y:auto 自带全屏滚动容器(ID+类优先级加 !important 覆盖设备的 #app 规则), 不依赖设备主 SPA; 短内容 tab 不出多余滚动条、不变形。真 Chromium 坐实缺陷并做修复前对照: 修复前 overflowY=hidden/容器随内容撑高/scrollTop 恒 0, 修复后 overflowY=auto/容器=视口高/可滚到底且首尾节点可见/其余 6 tab 渲染不变形/零 JS 报错。升级走保留配置分支, 订阅与配置不丢。",
     "arch": [
         "x86_64"
     ],
