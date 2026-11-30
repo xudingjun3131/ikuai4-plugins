@@ -50,8 +50,14 @@
 注：本轮门禁 B 首次与后台构建脚本并发，出现 metadata 竞态（一度被写成 9.9.9）；已还原为 1.0.6，
 并改用**隔离副本**重跑门禁 B 得 exit 1，主工作区全程不再被门禁脚本改动。
 
-## 四、发布链
-（线上真值见定稿；包与本报告同步 server `/opt/ikuai4`。）
+## 四、发布链四步（线上真值）
+- commit `5cbcdfe`（4 文件：bins 重编、index.html、metadata、docs 报告），push `176541b..5cbcdfe main -> main`。
+- CI run `46429647697` head_sha `5cbcdfe` **completed success**；gh-pages deploy `29aba44`，message 内 head_sha = `5cbcdfe56caa6fe1a8a88eaf5fbd2f759ef64307`。
+- GitHub API `contents/plugins.json?ref=gh-pages`（raw 绕 CDN）：openclash **version 1.0.6 / build 202611301334 / upgradetype upgrade**；`contents/ipk` 有同名 ipk。
+- 站点 CDN `xudingjun3131.github.io` 连探 7 次仍 404（Pages CDN 传播滞后，历史多次出现），改用
+  `raw.githubusercontent.com/.../gh-pages/ipk/...` 下载成功 **28,751,885 B，md5 `ef42f26edd9719ac005abb852693d5ed`**，
+  解包复核 metadata=1.0.6、releasenotes 含 56 项与默认不用 fake-ip、index.html 关键行命中、二进制内嵌 1.0.6 且 PT_INTERP=0。
+  该 raw 包已同步 server `/opt/ikuai4`；设备按清单拼站点 URL 时需等 CDN 同步完成再升级。
 
 ## 五、交接测试（真机复验式）
 1. 更新软件源 → 升级到 1.0.5 → 1.0.6（保留配置），确认 `show.version=1.0.6`、订阅条数不变。
