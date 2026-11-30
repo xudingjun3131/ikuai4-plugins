@@ -86,6 +86,10 @@
   .cfg-modes .btn.mode{min-width:190px;padding:10px 14px;text-align:left;line-height:1.35}
   .cfg-modes .btn.mode small{display:block;font-size:11px;color:#9ca3af;font-weight:400;margin-top:2px}
   .cfg-modes .btn.mode.primary small{color:#dbeafe}
+  .cfg-warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:7px;padding:10px 12px;font-size:13px;margin:10px 0}
+  .cfg-warn.ok{background:#f0fdf4;border-color:#bbf7d0;color:#166534}
+  .cfg-grid textarea.code{grid-column:span 3;min-height:62px}
+  .cfg-grid .lb{font-size:13px;color:#4b5563}
 </style>
 </head>
 <body>
@@ -198,7 +202,7 @@
   <div v-show="tab==='config'">
     <div class="card">
       <h2>配置项（表单化，保存后自动校验 + 热重载）</h2>
-      <p class="hint">只覆盖下列键；config.yaml 里的 proxies / proxy-groups / rules / secret 等其余内容原样保留。保存会调用内核 -t 校验并自动备份为 config.yaml.bak。</p>
+      <p class="hint">共 {{ cfgFieldCount }} 个配置项，覆盖 DNS/fake-ip、TUN、REDIRECT/TPROXY 透明代理与 Sniffer。只覆盖列出的键，config.yaml 里的 proxies / proxy-groups / rules / secret / 未列出的复杂键原样保留。保存会调用内核 -t 校验并备份为 config.yaml.bak。</p>
       <div class="row" style="margin-bottom:6px">
         <button class="btn" @click="loadConfigItems">重新读取</button>
         <button class="btn primary" @click="saveConfigItems">保存并热重载</button>
@@ -211,40 +215,28 @@
         <button class="btn mode" :class="{primary:cfgForm.mode==='global'}" @click="switchMode('global')">全局模式 <small>global · 全部走代理</small></button>
         <button class="btn mode" :class="{primary:cfgForm.mode==='direct'}" @click="switchMode('direct')">直连模式 <small>direct · 不走代理</small></button>
       </div>
-      <p class="hint">规则模式即按规则自动选择代理节点（常说的「代理」用法）；切换走内核 PATCH /configs，即时生效，后端同步写回 config.yaml 的 mode 键。</p>
-      <div class="cfg-grid">
-        <label class="lb">日志等级 log-level</label>
-        <select class="in" v-model="cfgForm.log_level"><option>silent</option><option>error</option><option>warning</option><option>info</option><option>debug</option></select>
+      <p class="hint">规则模式按规则自动选择代理节点；切换走内核 PATCH /configs，即时生效并写回 mode 键，失败回滚选中态。</p>
+
+      <div :class="['cfg-warn', cfgForm['dns.enhanced-mode']==='fake-ip'?'':'ok']">
+        <b>当前 DNS 增强模式：{{ cfgForm['dns.enhanced-mode'] || '未设置' }}</b>
+        <span v-if="cfgForm['dns.enhanced-mode']==='fake-ip'"> —— 当前是 fake-ip（返回保留段假 IP）。默认推荐 redir-host（真实 IP）。</span>
+        <span v-else> —— 未启用 fake-ip，符合要求。</span>
+        <button class="btn" style="margin-left:10px" @click="disableFakeIp">切到 redir-host（不用 fake-ip）并保存</button>
       </div>
 
-      <h3>入站端口 / 局域网</h3>
-      <div class="cfg-grid">
-        <label class="lb">混合端口 mixed-port</label><input class="in" type="number" min="0" max="65535" v-model.number="cfgForm.mixed_port">
-        <label class="lb">HTTP 端口 port</label><input class="in" type="number" min="0" max="65535" v-model.number="cfgForm.port">
-        <label class="lb">SOCKS 端口 socks-port</label><input class="in" type="number" min="0" max="65535" v-model.number="cfgForm.socks_port">
-        <label class="lb">重定向端口 redir-port</label><input class="in" type="number" min="0" max="65535" v-model.number="cfgForm.redir_port">
-        <label class="lb">TProxy 端口 tproxy-port</label><input class="in" type="number" min="0" max="65535" v-model.number="cfgForm.tproxy_port">
-        <label class="lb">监听地址 bind-address</label><input class="in" v-model="cfgForm.bind_address">
-      </div>
-      <p class="hint">端口填 0 或留空表示从配置中移除该项，1–65535 才写入。</p>
-      <div class="cfg-checks">
-        <label><input type="checkbox" v-model="cfgForm.allow_lan"> 允许局域网 allow-lan</label>
-        <label><input type="checkbox" v-model="cfgForm.ipv6"> IPv6</label>
-        <label><input type="checkbox" v-model="cfgForm.unify_delay"> 统一延迟 unify-delay</label>
-        <label><input type="checkbox" v-model="cfgForm.tcp_concurrent"> TCP 并发 tcp-concurrent</label>
-        <label><input type="checkbox" v-model="cfgForm.sniffer_enable"> 嗅探 sniffer.enable</label>
-        <label><input type="checkbox" v-model="cfgForm.tun_enable"> TUN tun.enable</label>
-      </div>
-
-      <h3>DNS</h3>
-      <div class="cfg-checks"><label><input type="checkbox" v-model="cfgForm.dns_enable"> 启用 DNS dns.enable</label></div>
-      <div class="cfg-grid">
-        <label class="lb">增强模式 enhanced-mode</label>
-        <select class="in" v-model="cfgForm.dns_enhanced_mode"><option value="">（不设置）</option><option>fake-ip</option><option>redir-host</option></select>
-        <label class="lb">监听 listen</label><input class="in" v-model="cfgForm.dns_listen">
-        <label class="lb">fake-ip 范围</label><input class="in" v-model="cfgForm.dns_fake_ip_range">
-        <label class="lb">nameserver（每行一条）</label><textarea class="in code" style="height:72px" v-model="cfgForm.dns_nameserver"></textarea>
-        <label class="lb">fallback（每行一条）</label><textarea class="in code" style="height:72px" v-model="cfgForm.dns_fallback"></textarea>
+      <div v-for="(grp,gi) in cfgGroups" :key="gi">
+        <h3>{{ grp.n }}</h3>
+        <p class="hint" v-if="grp.h">{{ grp.h }}</p>
+        <div class="cfg-grid">
+          <template v-for="(f,fi) in grp.f" :key="gi+'-'+fi">
+            <label class="lb">{{ f.l }}</label>
+            <select v-if="f.t==='s'" class="in" v-model="cfgForm[f.p]"><option v-for="o in f.o" :key="o" :value="o">{{ o || '（不设置 / 删除）' }}</option></select>
+            <input v-else-if="f.t==='b'" type="checkbox" v-model="cfgForm[f.p]">
+            <input v-else-if="f.t==='n'" class="in" type="number" min="0" max="65535" v-model.number="cfgForm[f.p]">
+            <textarea v-else-if="f.t==='a'" class="in code" v-model="cfgForm[f.p]"></textarea>
+            <input v-else class="in" v-model="cfgForm[f.p]">
+          </template>
+        </div>
       </div>
     </div>
 
@@ -364,6 +356,92 @@
 </div>
 
 <script>
+
+// [CONFIG-SCHEMA] 声明式配置项。p=点分路径(支持嵌套), t=类型, o=选项, d=默认值。
+// 覆盖 DNS/fake-ip、TUN、REDIRECT/TPROXY 透明代理、Sniffer 等，键名与 Mihomo config.yaml 一致。
+var CFG_GROUPS = [
+ {n:'运行模式', h:'三模式按钮点击即时生效；下面其余项需点「保存并热重载」。', f:[
+  {p:'log-level',l:'日志等级 log-level',t:'s',o:['silent','error','warning','info','debug'],d:'info'}
+ ]},
+ {n:'核心开关', h:'开关类即时写入 config.yaml 的布尔键；端口/路由标记填 0 或留空即删除该键。', f:[
+  {p:'allow-lan',l:'允许局域网 allow-lan',t:'b',d:false},
+  {p:'ipv6',l:'IPv6',t:'b',d:false},
+  {p:'unify-delay',l:'统一延迟 unify-delay',t:'b',d:false},
+  {p:'tcp-concurrent',l:'TCP 并发 tcp-concurrent',t:'b',d:false},
+  {p:'geodata-mode',l:'Geodata 模式 geodata-mode',t:'b',d:false},
+  {p:'find-process-mode',l:'进程匹配 find-process-mode',t:'s',o:['strict','always','off'],d:'strict'},
+  {p:'auto-detect-interface',l:'自动探测出口网卡',t:'b',d:false},
+  {p:'routing-mark',l:'路由标记 routing-mark',t:'n',d:0},
+  {p:'global-client-fingerprint',l:'全局客户端指纹',t:'t',d:''},
+  {p:'profile.store-selected',l:'记住节点选择 store-selected',t:'b',d:false},
+  {p:'profile.store-fake-ip',l:'持久化 fake-ip store-fake-ip',t:'b',d:false}
+ ]},
+ {n:'入站端口 / 透明代理（REDIRECT · TPROXY）', h:'透明代理两条实现：REDIRECT 用 redir-port，TPROXY 用 tproxy-port 并配合 iptables.tproxy-port；TUN 见下一组。三者不要同时开同一端口。', f:[
+  {p:'mixed-port',l:'混合端口 mixed-port',t:'n',d:7890},
+  {p:'port',l:'HTTP 端口 port',t:'n',d:0},
+  {p:'socks-port',l:'SOCKS 端口 socks-port',t:'n',d:0},
+  {p:'redir-port',l:'REDIRECT 透明代理端口',t:'n',d:0},
+  {p:'tproxy-port',l:'TPROXY 透明代理端口',t:'n',d:0},
+  {p:'bind-address',l:'监听地址 bind-address',t:'t',d:''},
+  {p:'iptables.enable',l:'启用 iptables 透明代理',t:'b',d:false},
+  {p:'iptables.tproxy-port',l:'iptables TPROXY 端口',t:'n',d:0}
+ ]},
+ {n:'DNS / fake-ip（默认不使用 fake-ip）', h:'默认 redir-host：DNS 返回真实 IP，不启用 fake-ip。fake-ip 键仍可查看与编辑，但仅在 enhanced-mode=fake-ip 时生效，切换到 redir-host 后自动失效。dns.nameserver-policy 等未列出的复杂键原样保留。', f:[
+  {p:'dns.enable',l:'启用 DNS dns.enable',t:'b',d:false},
+  {p:'dns.enhanced-mode',l:'增强模式 enhanced-mode',t:'s',o:['redir-host','fake-ip',''],d:'redir-host'},
+  {p:'dns.listen',l:'DNS 监听 listen',t:'t',d:''},
+  {p:'dns.ipv6',l:'DNS IPv6',t:'b',d:false},
+  {p:'dns.prefer-h3',l:'优先 HTTP/3 prefer-h3',t:'b',d:false},
+  {p:'dns.use-system-hosts',l:'使用系统 hosts',t:'b',d:false},
+  {p:'dns.respect-rules',l:'遵循分流规则 respect-rules',t:'b',d:false},
+  {p:'dns.fake-ip-range',l:'fake-ip 地址段（仅 fake-ip 生效）',t:'t',d:''},
+  {p:'dns.fake-ip-filter',l:'fake-ip 过滤域名（每行一条，仅 fake-ip）',t:'a',d:''},
+  {p:'dns.fake-ip-filter-mode',l:'fake-ip 过滤模式',t:'s',o:['blacklist','whitelist',''],d:''},
+  {p:'dns.default-nameserver',l:'default-nameserver（每行一条）',t:'a',d:''},
+  {p:'dns.nameserver',l:'nameserver（每行一条）',t:'a',d:''},
+  {p:'dns.fallback',l:'fallback（每行一条）',t:'a',d:''},
+  {p:'dns.proxy-server-nameserver',l:'proxy-server-nameserver（每行一条）',t:'a',d:''},
+  {p:'dns.fallback-filter.geoip',l:'fallback GeoIP 过滤',t:'b',d:false},
+  {p:'dns.fallback-filter.geoip-code',l:'fallback GeoIP 国家码',t:'t',d:''}
+ ]},
+ {n:'TUN（透明模式）', h:'TUN 与上面的 REDIRECT/TPROXY 都是透明代理实现方式，按需选一种。stack 一般用 mixed；auto-route 与 dns-hijack 决定是否接管全局路由与 DNS。', f:[
+  {p:'tun.enable',l:'启用 TUN tun.enable',t:'b',d:false},
+  {p:'tun.stack',l:'协议栈 stack',t:'s',o:['mixed','system','gvisor',''],d:'mixed'},
+  {p:'tun.device',l:'设备名 device',t:'t',d:''},
+  {p:'tun.mtu',l:'MTU',t:'n',d:0},
+  {p:'tun.auto-route',l:'自动路由 auto-route',t:'b',d:false},
+  {p:'tun.auto-detect-interface',l:'自动探测网卡',t:'b',d:false},
+  {p:'tun.strict-route',l:'严格路由 strict-route',t:'b',d:false},
+  {p:'tun.endpoint-independent-nat',l:'独立端点 NAT',t:'b',d:false},
+  {p:'tun.dns-hijack',l:'DNS 劫持 dns-hijack（每行一条）',t:'a',d:''},
+  {p:'tun.route-exclude-address',l:'排除路由网段（每行一条）',t:'a',d:''},
+  {p:'tun.route-include-address',l:'包含路由网段（每行一条）',t:'a',d:''},
+  {p:'tun.include-interface',l:'包含网卡（每行一条）',t:'a',d:''},
+  {p:'tun.exclude-interface',l:'排除网卡（每行一条）',t:'a',d:''}
+ ]},
+ {n:'嗅探 Sniffer', h:'TLS/HTTP/QUIC 嗅探用于按域名分流；force-domain 与 skip-domain 每行一条。', f:[
+  {p:'sniffer.enable',l:'启用嗅探 sniffer.enable',t:'b',d:false},
+  {p:'sniffer.override-destination',l:'覆盖目标地址 override-destination',t:'b',d:false},
+  {p:'sniffer.parse-pure-ip',l:'解析纯 IP parse-pure-ip',t:'b',d:false},
+  {p:'sniffer.force-domain',l:'强制嗅探域名（每行一条）',t:'a',d:''},
+  {p:'sniffer.skip-domain',l:'跳过嗅探域名（每行一条）',t:'a',d:''},
+  {p:'sniffer.sniff.HTTP.ports',l:'HTTP 嗅探端口（每行一条）',t:'a',d:''},
+  {p:'sniffer.sniff.TLS.insecure',l:'TLS 嗅探不校验证书',t:'b',d:false}
+ ]}
+];
+function cfgAllFields(){ var a=[]; CFG_GROUPS.forEach(function(g){g.f.forEach(function(x){a.push(x);});}); return a; }
+function makeCfgForm(){
+  var f={mode:'rule'};
+  cfgAllFields().forEach(function(x){
+    if(x.t==='b')f[x.p]=!!x.d; else if(x.t==='n')f[x.p]=x.d||0; else f[x.p]=x.d||'';
+  });
+  return f;
+}
+function pathGet(o,p){ var a=p.split('.'),v=o; for(var i=0;i<a.length;i++){ if(v==null||typeof v!=='object')return undefined; v=v[a[i]]; } return v; }
+function pathSet(o,p,val){ var a=p.split('.'),t=o; for(var i=0;i<a.length-1;i++){ if(!t[a[i]]||typeof t[a[i]]!=='object')t[a[i]]={}; t=t[a[i]]; } t[a[a.length-1]]=val; }
+function pathDel(o,p){ var a=p.split('.'),t=o; for(var i=0;i<a.length-1;i++){ if(!t[a[i]]||typeof t[a[i]]!=='object')return; t=t[a[i]]; } delete t[a[a.length-1]]; }
+function pruneEmpty(o){ Object.keys(o).forEach(function(k){ var v=o[k]; if(v&&typeof v==='object'&&!Array.isArray(v)){ pruneEmpty(v); if(!Object.keys(v).length)delete o[k]; } }); }
+
 new Vue({
   el:'#app',
   data(){
@@ -376,10 +454,7 @@ new Vue({
       ports:{apiPort:19091,corePort:9090},
       subForm:{name:'',url:'',convert_url:''}, editing:false, editForm:{id:'',name:'',url:'',convert_url:'',enabled:true},
       configText:'', cfgShowRaw:false, cfgMap:{}, cfgLoaded:false,
-      cfgForm:{ mode:'rule', log_level:'info', mixed_port:7890, port:0, socks_port:0, redir_port:0, tproxy_port:0,
-                allow_lan:false, bind_address:'*', ipv6:false, unify_delay:false, tcp_concurrent:false,
-                sniffer_enable:false, tun_enable:false, dns_enable:false, dns_enhanced_mode:'fake-ip',
-                dns_listen:'', dns_fake_ip_range:'198.18.0.1/16', dns_nameserver:'', dns_fallback:'' },
+      cfgGroups:CFG_GROUPS, cfgFieldCount:cfgAllFields().length, cfgForm:makeCfgForm(),
       qf:{mixed_port:7890,socks_port:7891,redir_port:7892,allow_lan:true},
       groups:{}, conns:[], rules:[], delayResult:null,
       logSource:'core', logLines:200, logText:'', timer:null
@@ -447,52 +522,44 @@ new Vue({
         self.loadStatus();
       }).catch(function(e){ self.cfgForm.mode=prev; self.note('模式切换失败: '+e,false); });
     },
+    disableFakeIp(){
+      this.cfgForm['dns.enhanced-mode']='redir-host';
+      this.cfgForm['dns.fake-ip-filter']='';
+      this.saveConfigItems();
+    },
     loadConfigItems(){
       var self=this;
       this.jget('/api/config').then(function(d){
         var m=(d&&typeof d==='object')?d:{};
         self.cfgMap=m; self.cfgLoaded=true;
-        var f=self.cfgForm;
-        function num(k){ var v=m[k]; return (typeof v==='number'||/^\d+$/.test(String(v)))?parseInt(v,10):0; }
-        function str(k){ return m[k]==null?'':String(m[k]); }
-        function bool(k){ return m[k]===true||m[k]==='true'; }
-        function obj(top){ return (m[top]&&typeof m[top]==='object')?m[top]:{}; }
-        function arr(top,k){ var v=obj(top)[k]; return Array.isArray(v)?v.join('\n'):''; }
-        f.mode=str('mode')||'rule'; f.log_level=str('log-level')||'info';
-        f.mixed_port=num('mixed-port'); f.port=num('port'); f.socks_port=num('socks-port');
-        f.redir_port=num('redir-port'); f.tproxy_port=num('tproxy-port');
-        f.allow_lan=bool('allow-lan'); f.bind_address=str('bind-address');
-        f.ipv6=bool('ipv6'); f.unify_delay=bool('unify-delay'); f.tcp_concurrent=bool('tcp-concurrent');
-        var dns=obj('dns'), sn=obj('sniffer'), tun=obj('tun');
-        f.dns_enable=dns.enable===true||dns.enable==='true';
-        f.dns_enhanced_mode=String(dns['enhanced-mode']||'');
-        f.dns_listen=String(dns.listen||''); f.dns_fake_ip_range=String(dns['fake-ip-range']||'');
-        f.dns_nameserver=arr('dns','nameserver'); f.dns_fallback=arr('dns','fallback');
-        f.sniffer_enable=sn.enable===true||sn.enable==='true';
-        f.tun_enable=tun.enable===true||tun.enable==='true';
+        var f=makeCfgForm();
+        f.mode=(m.mode==null?'rule':String(m.mode));
+        cfgAllFields().forEach(function(x){
+          var v=pathGet(m,x.p);
+          if(x.t==='a') f[x.p]=Array.isArray(v)?v.join('\n'):'';
+          else if(x.t==='b') f[x.p]=(v===true||v==='true');
+          else if(x.t==='n') f[x.p]=(v==null||v==='')?0:(parseInt(v,10)||0);
+          else f[x.p]=(v==null?'':String(v));
+        });
+        // 默认不使用 fake-ip: 配置里没写 enhanced-mode 时按推荐值 redir-host 展示
+        if(pathGet(m,'dns.enhanced-mode')==null) f['dns.enhanced-mode']='redir-host';
+        self.cfgForm=f;
       }).catch(function(e){self.note('配置项读取失败: '+e,false)});
     },
     saveConfigItems(){
       var self=this, f=this.cfgForm;
       var m=JSON.parse(JSON.stringify(this.cfgMap||{}));
-      function setStr(k,v){ if(v!==''&&v!=null)m[k]=v; else delete m[k]; }
-      function setNum(k,v){ var x=parseInt(v,10); if(x>=1&&x<=65535)m[k]=x; else delete m[k]; }
-      function setObj(top,patch){
-        var o=(m[top]&&typeof m[top]==='object')?JSON.parse(JSON.stringify(m[top])):{};
-        Object.keys(patch).forEach(function(k){ if(patch[k]==='__DEL__')delete o[k]; else o[k]=patch[k]; });
-        if(Object.keys(o).length)m[top]=o; else delete m[top];
-      }
-      function arrOrDel(txt){ var a=(txt||'').split('\n').map(function(x){return x.trim()}).filter(Boolean); return a.length?a:'__DEL__'; }
-      setStr('mode',f.mode); setStr('log-level',f.log_level);
-      setNum('mixed-port',f.mixed_port); setNum('port',f.port); setNum('socks-port',f.socks_port);
-      setNum('redir-port',f.redir_port); setNum('tproxy-port',f.tproxy_port);
-      m['allow-lan']=!!f.allow_lan; m['ipv6']=!!f.ipv6; m['unify-delay']=!!f.unify_delay; m['tcp-concurrent']=!!f.tcp_concurrent;
-      setStr('bind-address',f.bind_address);
-      setObj('dns',{enable:!!f.dns_enable,'enhanced-mode':f.dns_enhanced_mode||'__DEL__',
-                    listen:f.dns_listen||'__DEL__','fake-ip-range':f.dns_fake_ip_range||'__DEL__',
-                    nameserver:arrOrDel(f.dns_nameserver),fallback:arrOrDel(f.dns_fallback)});
-      setObj('sniffer',{enable:!!f.sniffer_enable});
-      setObj('tun',{enable:!!f.tun_enable});
+      cfgAllFields().forEach(function(x){
+        var v=f[x.p];
+        if(x.t==='a'){
+          var a=(v||'').split('\n').map(function(t){return t.trim()}).filter(Boolean);
+          if(a.length)pathSet(m,x.p,a); else pathDel(m,x.p);
+        }else if(x.t==='b') pathSet(m,x.p,!!v);
+        else if(x.t==='n'){ var n=parseInt(v,10); if(n>=1&&n<=65535)pathSet(m,x.p,n); else pathDel(m,x.p); }
+        else { if(v!==''&&v!=null)pathSet(m,x.p,v); else pathDel(m,x.p); }
+      });
+      if(f.mode)m.mode=f.mode;
+      pruneEmpty(m);
       this.jpost('/api/config',m,'PUT').then(function(d){
         self.note(d&&d.ok===false?('保存失败: '+(d.error||'')):'配置项已保存并热重载',d&&d.ok!==false);
         self.loadConfigItems(); self.loadConfigRaw(); self.loadStatus();
