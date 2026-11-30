@@ -26,8 +26,11 @@
 | 门禁 B metadata 改 9.9.9 | exit 1，`[version-gate] 拒绝打包`；已还原 1.0.3 |
 | ipk 包内 7 项结构 + 关键行回读 | 齐；metadata=1.0.3；index.html 含 `max-width:none` / `.ops` / `.sw` / `parseResp`；install.sh 无条件 start 与 service.sh 端口自愈仍在；二进制内嵌 1.0.3、PT_INTERP=0 |
 
-## 四、发布链
-commit + push → CI 全量重建 → gh-pages 部署 → 线上 `plugins.json` 与 ipk 复核（数值以本报告末尾「发布实测」为准）。
+## 四、发布链四步（线上真值）
+- commit `f7d8164`（4 文件：bins 重编、index.html、metadata、docs 报告），push `a2479b2..f7d8164 main -> main`。
+- CI run `46387204057` head_sha `f7d8164` **completed success**；gh-pages deploy `e7335f2`，message 内 head_sha = `f7d81644beb1a07c52f7baae972f9f153b4b59fa`。
+- GitHub API `contents/plugins.json?ref=gh-pages`（raw 绕 CDN）：openclash **version 1.0.3 / build 202611300905 / upgradetype upgrade**；`contents/ipk` 有同名 ipk。
+- 下载线上 `plugin-openclash-x86_64-v1.0.3-Build202611300905.ipk`（28,746,126 B，md5 `274453aa86a03a786584d0ea34b918f7`；CDN 首探 404、第 4 次 200，与历史 Pages 缓存滞后一致）解包复核：metadata=1.0.3、index.html 布局关键行 10 处命中、BUG-2 两处修复仍在、二进制内嵌 1.0.3 且 PT_INTERP=0。包与本报告已同步 server `/opt/ikuai4`。
 
 ## 五、交接测试（真机复验式）
 设备当前 1.0.2 运行、autostart=0、订阅 2 条。按序：
