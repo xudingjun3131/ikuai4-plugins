@@ -1,100 +1,290 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FakeSIP 伪装</title>
 <script src="../../static/js/vue.js"></script>
+<script src="../../static/js/plugin.js"></script>
+<script src="../../static/js/element.js"></script>
+<link rel="stylesheet" href="../../static/css/plugin.css">
+<link rel="stylesheet" href="../../static/css/element.css">
 <style>
-html,body{overflow:auto!important;height:auto!important}
-*{box-sizing:border-box}
-body{margin:0;background:#f4f6f9;color:#1f2733;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:14px}
-.wrap{max-width:1180px;margin:0 auto;padding:18px}
-.hd{display:flex;align-items:center;gap:14px;background:#fff;border-radius:10px;padding:14px 18px;box-shadow:0 1px 3px rgba(0,0,0,.06);margin-bottom:16px}
-.hd h1{font-size:19px;margin:0;font-weight:600}
-.badge{padding:3px 12px;border-radius:20px;font-size:12px;font-weight:600}
-.badge.on{background:#e3f7ee;color:#17915f}.badge.off{background:#fdeaea;color:#c0443c}
-.ver{color:#8a94a3;font-size:12px;margin-left:auto}
-.cards{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-@media(max-width:860px){.cards{grid-template-columns:1fr}}
-.card{background:#fff;border-radius:10px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
-.card h2{font-size:15px;margin:0 0 14px;font-weight:600;border-left:3px solid #2f7cf6;padding-left:9px}
-.row{display:flex;align-items:center;gap:10px;margin-bottom:11px;min-height:32px}
-.row label{width:150px;flex:none;color:#5a6472;text-align:right;padding-right:6px}
-.row .ctl{flex:1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-input[type=text],input[type=number],select{border:1px solid #d9dee6;border-radius:5px;padding:6px 9px;font-size:13px;background:#fff;min-width:110px}
-input[type=number]{width:100px}
-.hint{color:#98a1ae;font-size:12px}
-.chips{display:flex;gap:7px;flex-wrap:wrap}
-.chip{border:1px solid #d9dee6;border-radius:16px;padding:3px 11px;cursor:pointer;font-size:12px;background:#fff}
-.chip.sel{background:#2f7cf6;border-color:#2f7cf6;color:#fff}
-.btns{display:flex;gap:9px;margin-top:16px;flex-wrap:wrap}
-button{border:0;border-radius:5px;padding:8px 18px;font-size:13px;cursor:pointer;background:#eef1f6;color:#303a48}
-button.pri{background:#2f7cf6;color:#fff}button.warn{background:#fdeaea;color:#c0443c}
-button:disabled{opacity:.5;cursor:not-allowed}
-.msg{margin-top:12px;padding:9px 12px;border-radius:5px;font-size:13px;display:none}
-.msg.ok{display:block;background:#e3f7ee;color:#17915f}.msg.err{display:block;background:#fdeaea;color:#c0443c}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:14px}
-.stat{background:#f7f9fc;border-radius:7px;padding:10px;text-align:center}
-.stat b{display:block;font-size:19px;color:#2f7cf6}.stat span{font-size:12px;color:#8a94a3}
-pre{background:#1e2530;color:#d6e0ee;border-radius:7px;padding:12px;height:230px;overflow:auto;font-size:12px;line-height:1.5;margin:0}
-.note{background:#fffbe9;border:1px solid #f5e2a8;border-radius:7px;padding:11px 13px;font-size:12.5px;line-height:1.75;color:#6b5a25}
-.note code{background:#f3ead0;padding:1px 4px;border-radius:3px}
-.tip{font-size:12px;color:#8a94a3;line-height:1.7;margin-top:9px}
+/* ===== FakeSIP · 插件页视觉层 v1.0.1 (2026-12-01) =====
+   对齐 NetFence v1.1.3 的房间统一风格: 全套固件静态资源、CSS 变量配色、
+   白底无阴影无圆角卡片、header(标题左/状态 pill 右) + actions(按钮行+完整说明块)
+   + 五等宽 KPI + 分区标题 + 等宽分段 tab + 卡片化面板/表格/说明块/代码块,
+   统一 8px 间距刻度与三档响应式, 取消浮起阴影与位移效果。
+   DOM 重排, Vue 绑定 / 方法 / API 契约保持 v1.0.0 不变。 */
+:root{
+  --fs-bg:#fff;--fs-line:#e5eaf1;--fs-soft:#f4f7fb;
+  --fs-ink:#1f2733;--fs-sub:#576273;--fs-mute:#8a95a6;
+  --fs-primary:#2f6fed;--fs-primary-soft:#eef4ff;--fs-ok:#2e9e5b;
+  --fs-warn:#c98218;--fs-bad:#d94a4a;--fs-r:10px;
+}
+*{box-sizing:border-box;}
+html,body{overflow:auto!important;height:auto!important;}
+body{background:#fff!important;padding:0!important;margin:0!important;color:var(--fs-ink);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:13px;line-height:1.6;}
+#fs-app>.fs-card{background:#fff;border:0!important;border-radius:0!important;
+  box-shadow:none!important;padding:20px 22px 28px;margin:0!important;max-width:1440px;}
+/* 头部: 标题左 / 状态 pill 右 */
+.fs-header{display:flex;justify-content:space-between;align-items:center;gap:18px;
+  flex-wrap:wrap;padding-bottom:16px;border-bottom:1px solid var(--fs-line);}
+.fs-header b{font-size:19px;font-weight:700;letter-spacing:.3px;color:var(--fs-ink);}
+.fs-header .sub{display:block;font-size:12px;color:var(--fs-mute);margin-top:4px;}
+.fs-status{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;}
+#fs-app .el-tag{border-radius:999px;height:24px;line-height:22px;margin:0;white-space:nowrap;
+  border:1px solid var(--fs-line);background:var(--fs-soft);color:var(--fs-sub);padding:0 10px;}
+/* 操作区: 按钮一行, 说明独立成块(完整显示, 无悬停交互) */
+.fs-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px;}
+#fs-app .btn{height:32px!important;line-height:30px;padding:0 14px!important;margin:0!important;
+  border-radius:7px!important;font-size:12px;white-space:nowrap;transition:background .15s,color .15s;}
+#fs-app .btn_default{background:#fff;border:1px solid #d7dee8;color:var(--fs-sub);cursor:pointer;}
+#fs-app .btn_default:hover{background:var(--fs-primary-soft);border-color:#b9cdf5;color:var(--fs-primary);}
+#fs-app .btn_green{background:var(--fs-ok);border-color:var(--fs-ok);color:#fff;}
+#fs-app .btn_red{background:var(--fs-bad);border-color:var(--fs-bad);color:#fff;}
+#fs-app .btn_blue{background:var(--fs-primary);border-color:var(--fs-primary);color:#fff;}
+#fs-app .btn_green:hover,#fs-app .btn_red:hover,#fs-app .btn_blue:hover{filter:brightness(.94);}
+#fs-app .btn:disabled{opacity:.5;cursor:not-allowed;}
+.fs-actions-hint{flex-basis:100%;order:9;margin-top:6px!important;
+  font-size:12px!important;color:var(--fs-sub)!important;line-height:1.75;
+  background:var(--fs-soft);border:1px solid var(--fs-line);border-left:3px solid var(--fs-primary);
+  border-radius:6px;padding:9px 13px;white-space:normal;overflow:visible;text-overflow:clip;
+  max-height:none;transition:none;}
+/* KPI: 五等宽网格 */
+.fs-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:18px;}
+.fs-kpi{min-width:0;background:var(--fs-soft);border:1px solid var(--fs-line);
+  border-radius:var(--fs-r);padding:12px 14px;}
+.fs-kpi .n{font-size:24px;font-weight:700;line-height:1.2;color:var(--fs-ink);
+  font-variant-numeric:tabular-nums;}
+.fs-kpi .l{font-size:11px;color:var(--fs-mute);margin-top:4px;}
+/* 分区标题: 主色竖条 + 尾部细线 */
+.fs-section{display:flex;align-items:center;gap:10px;margin:26px 0 12px;
+  font-size:15px;font-weight:700;color:var(--fs-ink);letter-spacing:.3px;}
+.fs-section::before{content:'';width:3px;height:16px;background:var(--fs-primary);border-radius:2px;}
+.fs-section::after{content:'';flex:1;height:1px;background:var(--fs-line);}
+/* tab: 等宽分段控件 */
+.fs-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;
+  padding:4px;background:var(--fs-soft);border:1px solid var(--fs-line);border-radius:9px;}
+.fs-tab{padding:9px 6px;font-size:12px;color:var(--fs-sub);cursor:pointer;user-select:none;
+  text-align:center;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  transition:background .15s,color .15s;}
+.fs-tab:hover{color:var(--fs-primary);}
+.fs-tab.on{color:#fff;background:var(--fs-primary);font-weight:600;}
+/* 面板 */
+.fs-panel{border:1px solid var(--fs-line);border-radius:0 0 var(--fs-r) var(--fs-r);
+  padding:16px 18px;background:#fff;margin-top:10px;}
+/* 说明块: 完整展示, 不再单行省略或悬停 */
+.fs-tip{background:var(--fs-primary-soft);border:1px solid #dbe6fb;
+  border-left:3px solid var(--fs-primary);border-radius:6px;padding:10px 13px;
+  font-size:12px;color:var(--fs-sub);line-height:1.8;margin:0 0 14px;
+  white-space:normal;overflow:visible;text-overflow:clip;max-height:none;}
+.fs-tip>b,.fs-tip>strong{color:var(--fs-ink);}
+.fs-tip code{background:#e3ecfb;padding:1px 4px;border-radius:3px;font-family:ui-monospace,Menlo,Consolas,monospace;}
+/* 表单行 */
+.fs-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px;}
+.fs-row>label:not(.el-checkbox){min-width:96px!important;font-size:12px;color:var(--fs-sub);font-weight:600;}
+#fs-app .fs-row input:not([type=checkbox]):not([type=radio]),
+#fs-app .fs-row select{height:32px!important;border:1px solid #d7dee8!important;
+  border-radius:7px!important;padding:0 10px!important;font-size:12px!important;
+  background:#fff;outline:none;box-sizing:border-box;transition:border-color .15s,box-shadow .15s;color:var(--fs-ink);}
+#fs-app .fs-row input[type=text]{width:100%;max-width:420px;}
+#fs-app .fs-row input[type=number]{width:110px;}
+#fs-app .fs-row select{min-width:130px;}
+#fs-app .fs-row input:focus,#fs-app .fs-row select:focus{
+  border-color:var(--fs-primary)!important;box-shadow:0 0 0 3px rgba(47,111,237,.12);}
+#fs-app input::placeholder{color:#b6bfcc;}
+.fs-hint{font-size:11px!important;color:var(--fs-mute)!important;}
+.fs-chips{display:flex;gap:6px;flex-wrap:wrap;}
+.fs-chip{border:1px solid #d7dee8;border-radius:999px;padding:3px 11px;cursor:pointer;
+  font-size:12px;background:#fff;color:var(--fs-sub);transition:background .15s,color .15s;}
+.fs-chip:hover{border-color:#b9cdf5;color:var(--fs-primary);}
+.fs-chip.on{background:var(--fs-primary);border-color:var(--fs-primary);color:#fff;font-weight:600;}
+.fs-msg{margin-top:10px;padding:9px 12px;border-radius:6px;font-size:12px;display:none;
+  border:1px solid var(--fs-line);}
+.fs-msg.ok{display:block;background:#e9f7ef;border-color:#bfe6cd;color:var(--fs-ok);}
+.fs-msg.err{display:block;background:#fdecec;border-color:#f3c4c4;color:var(--fs-bad);}
+/* 表格 */
+.fs-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;
+  border:1px solid var(--fs-line);border-radius:8px;overflow:hidden;background:#fff;}
+.fs-table th,.fs-table td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--fs-line);}
+.fs-table th{color:var(--fs-mute);font-weight:600;background:var(--fs-soft);font-size:11px;letter-spacing:.3px;}
+.fs-table tbody tr:last-child td{border-bottom:none;}
+.fs-table tbody tr:hover{background:#f8fafc;}
+.fs-table td.mono{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--fs-sub);}
+/* 代码块 */
+.fs-pre{background:#1c2430;color:#dbe4ef;border-radius:8px;padding:13px 15px;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;
+  white-space:pre-wrap;word-break:break-all;max-height:300px;overflow:auto;margin-top:4px;}
+/* 滚动条 */
+#fs-app ::-webkit-scrollbar{width:8px;height:8px;}
+#fs-app ::-webkit-scrollbar-thumb{background:#c8d0dc;border-radius:8px;}
+/* 响应式 */
+@media (max-width:1180px){
+  .fs-kpis{grid-template-columns:repeat(3,minmax(0,1fr));}
+}
+@media (max-width:820px){
+  #fs-app>.fs-card{padding:16px 14px 24px;}
+  .fs-header{flex-direction:column;align-items:flex-start;}
+  .fs-status{justify-content:flex-start;}
+  .fs-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .fs-tabs{display:flex;overflow-x:auto;flex-wrap:nowrap;padding:4px;}
+  .fs-tab{flex:0 0 auto;padding:9px 14px;}
+  .fs-row>label:not(.el-checkbox){min-width:100%!important;}
+}
 </style>
 </head>
 <body>
-<div id="app" class="wrap">
-  <div class="hd">
-    <h1>FakeSIP 伪装</h1>
-    <span class="badge" :class="st.running?'on':'off'">{{st.running?'运行中':'已停止'}}</span>
-    <span class="ver">v{{st.version||'-'}} · 引擎只注入低 TTL 伪装包, 不改动真实 UDP 报文</span>
-  </div>
-
-  <div class="cards">
-    <div class="card">
-      <h2>运行配置</h2>
-      <div class="row"><label>启用引擎</label><div class="ctl"><input type="checkbox" v-model="cfg.enabled"><span class="hint">关闭后不再注入, 管理页仍可访问</span></div></div>
-      <div class="row"><label>监听接口</label><div class="ctl">
-        <span class="chip" :class="{sel:isAll}" @click="toggleAll">全部接口</span>
-        <span v-for="i in ifaces" class="chip" :class="{sel:cfg.interfaces.indexOf(i)>=0}" @click="toggleIface(i)">{{i}}</span>
-      </div></div>
-      <div class="row"><label>处理方向</label><div class="ctl"><select v-model="cfg.direction"><option value="both">双向</option><option value="inbound">仅入站</option><option value="outbound">仅出站</option></select><span class="hint">入站注入反向包, 出站注入同向包</span></div></div>
-      <div class="row"><label>协议族</label><div class="ctl"><input type="checkbox" id="v4" v-model="cfg.ipv4"><label for="v4" style="width:auto">IPv4</label><input type="checkbox" id="v6" v-model="cfg.ipv6"><label for="v6" style="width:auto">IPv6</label></div></div>
-      <div class="row"><label>伪装包 TTL</label><div class="ctl"><input type="number" min="1" max="255" v-model.number="cfg.ttl"><span class="hint">默认 3, 第几跳即过期, 不干扰真实业务</span></div></div>
-      <div class="row"><label>每包注入份数</label><div class="ctl"><input type="number" min="1" max="10" v-model.number="cfg.repeat"><span class="hint">对齐上游 -r, 默认 2</span></div></div>
-      <div class="row"><label>每条流前 N 包</label><div class="ctl"><input type="number" min="1" max="100" v-model.number="cfg.max_packets"><span class="hint">对齐上游 ct packets 1-5, 默认 5</span></div></div>
-      <div class="row"><label>SIP URI</label><div class="ctl"><input type="text" style="width:100%" v-model="cfg.sip_uri" placeholder="留空则随机 sip:user@203.0.113.x"></div></div>
-      <div class="row"><label>自定义 payload 文件</label><div class="ctl"><input type="text" style="width:100%" v-model="cfg.payload_file" placeholder="留空用 SIP INVITE; 填设备上二进制文件路径 (对齐 -b)"></div></div>
-      <div class="row"><label>日志级别</label><div class="ctl"><select v-model="cfg.log_level"><option value="info">info</option><option value="debug">debug</option></select></div></div>
-      <div class="btns">
-        <button class="pri" @click="save" :disabled="busy">保存并热重载</button>
-        <button @click="ctl(true)" :disabled="busy">启动引擎</button>
-        <button class="warn" @click="ctl(false)" :disabled="busy">停止引擎</button>
+<div id="fs-app">
+  <div class="fs-card">
+    <div class="fs-header">
+      <div>
+        <b>FakeSIP 伪装</b>
+        <span class="sub">UDP 流量伪装为 SIP 会话 · 规避运营商 DPI 限速 · AF_PACKET 旁路注入</span>
       </div>
-      <div class="msg" :class="msgType">{{msg}}</div>
+      <div class="fs-status">
+        <el-tag size="small" :type="st.running?'success':'info'">{{ st.running?'运行中':'已停止' }}</el-tag>
+        <el-tag size="small" type="info">v{{ st.version||'-' }}</el-tag>
+        <el-tag size="small" :type="apiUp?'success':'warning'">{{ apiUp?'引擎在线':'引擎离线' }}</el-tag>
+      </div>
     </div>
 
-    <div class="card">
-      <h2>运行状态</h2>
-      <div class="stats">
-        <div class="stat"><b>{{st.packets_seen||0}}</b><span>抓到帧</span></div>
-        <div class="stat"><b>{{st.udp_packets||0}}</b><span>UDP 包</span></div>
-        <div class="stat"><b>{{st.injected||0}}</b><span>已注入</span></div>
-        <div class="stat"><b>{{st.flows||0}}</b><span>活跃流</span></div>
-        <div class="stat"><b>{{st.errors||0}}</b><span>发送错误</span></div>
-        <div class="stat"><b>{{st.ttl||'-'}}/{{st.repeat||'-'}}</b><span>TTL / 份数</span></div>
+    <div class="fs-actions">
+      <button v-if="!st.running" type="button" class="btn btn_green rounded height26" @click="ctl(true)" :disabled="busy">启动引擎</button>
+      <button v-else type="button" class="btn btn_red rounded height26" @click="ctl(false)" :disabled="busy">停止引擎</button>
+      <button type="button" class="btn btn_default rounded height26" @click="loadAll">刷新状态</button>
+      <button type="button" class="btn btn_blue rounded height26" @click="save" :disabled="busy">保存并热重载</button>
+      <span class="fs-actions-hint">引擎只额外注入低 TTL 的 SIP INVITE 伪装包, 不改动真实 UDP 报文、不做代理; 效果取决于运营商 DPI 策略, 需真机验证。管理口仅监听 127.0.0.1, 页面经固件同源代理访问, 不产生跨域与混合内容。配置保存后热重载, 不重启进程。</span>
+    </div>
+
+    <div class="fs-kpis">
+      <div class="fs-kpi"><div class="n">{{ st.packets_seen||0 }}</div><div class="l">抓到帧</div></div>
+      <div class="fs-kpi"><div class="n">{{ st.udp_packets||0 }}</div><div class="l">UDP 包</div></div>
+      <div class="fs-kpi"><div class="n">{{ st.injected||0 }}</div><div class="l">已注入伪装包</div></div>
+      <div class="fs-kpi"><div class="n">{{ st.flows||0 }}</div><div class="l">活跃流</div></div>
+      <div class="fs-kpi"><div class="n">{{ st.errors||0 }}</div><div class="l">发送错误</div></div>
+    </div>
+
+    <span class="fs-section">控制台</span>
+    <div class="fs-tabs">
+      <div class="fs-tab" :class="{on:tab==='config'}" @click="tab='config'">运行配置</div>
+      <div class="fs-tab" :class="{on:tab==='status'}" @click="tab='status'">运行状态</div>
+      <div class="fs-tab" :class="{on:tab==='logs'}" @click="tab='logs';loadLogs()">运行日志</div>
+      <div class="fs-tab" :class="{on:tab==='about'}" @click="tab='about'">原理说明</div>
+    </div>
+
+    <div class="fs-panel" v-show="tab==='config'">
+      <div class="fs-tip">只处理每条 UDP 流的前 N 个包; 入站注入反向伪装包、出站注入同向伪装包。伪装包 TTL 很低, 在第几跳即过期, 不会到达对端也不干扰真实业务。默认 TTL 3 / 每包 2 份 / 每流前 5 包, 对齐上游 FakeSIP。</div>
+      <div class="fs-row">
+        <label>启用引擎</label>
+        <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;cursor:pointer;"><input type="checkbox" v-model="cfg.enabled"></label>
+        <span class="fs-hint">关闭后不再注入, 管理页仍可访问</span>
       </div>
-      <div class="note">
-        <b>原理</b>：运营商 DPI 常对 UDP 大流量限速, 却给 SIP/VoIP 会话高优先级。本插件在每条 UDP 流的开头额外注入几个
-        <code>SIP INVITE</code> 伪装包（源/目的 IP 与端口与真实流一致、TTL 很低），让 DPI 把该五元组误判为语音会话；
-        伪装包在第几跳就过期丢弃, 真实包照常转发。<b>效果取决于运营商策略, 需真机验证。</b><br>
-        <b>与上游 C 版差异</b>：用 <code>AF_PACKET</code> 旁路抓包替代 NFQUEUE、用户态流表替代 connbytes，
-        因此不需要固件缺失的 <code>libxt_connbytes.so</code> / <code>libnetfilter_queue</code>，也不改防火墙规则。
+      <div class="fs-row">
+        <label>监听接口</label>
+        <div class="fs-chips">
+          <span class="fs-chip" :class="{on:isAll}" @click="toggleAll">全部接口</span>
+          <span v-for="i in ifaces" class="fs-chip" :class="{on:cfg.interfaces.indexOf(i)>=0}" @click="toggleIface(i)">{{ i }}</span>
+        </div>
       </div>
-      <div class="tip" v-if="st.last_error">引擎错误：<span style="color:#c0443c">{{st.last_error}}</span>（常见于容器/内核未开放 AF_PACKET 或接口名不存在）</div>
-      <h2 style="margin-top:18px">日志 <button style="float:right;padding:3px 10px;font-size:12px" @click="loadLogs">刷新</button></h2>
-      <pre>{{logs}}</pre>
+      <div class="fs-row">
+        <label>处理方向</label>
+        <select v-model="cfg.direction"><option value="both">双向</option><option value="inbound">仅入站</option><option value="outbound">仅出站</option></select>
+        <span class="fs-hint">入站注入反向包, 出站注入同向包</span>
+      </div>
+      <div class="fs-row">
+        <label>协议族</label>
+        <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;cursor:pointer;"><input type="checkbox" v-model="cfg.ipv4"> IPv4</label>
+        <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;cursor:pointer;"><input type="checkbox" v-model="cfg.ipv6"> IPv6</label>
+      </div>
+      <div class="fs-row">
+        <label>伪装包 TTL</label><input type="number" min="1" max="255" v-model.number="cfg.ttl">
+        <span class="fs-hint">默认 3, 第几跳即过期</span>
+      </div>
+      <div class="fs-row">
+        <label>每包注入份数</label><input type="number" min="1" max="10" v-model.number="cfg.repeat">
+        <span class="fs-hint">对齐上游 -r, 默认 2</span>
+      </div>
+      <div class="fs-row">
+        <label>每流前 N 包</label><input type="number" min="1" max="100" v-model.number="cfg.max_packets">
+        <span class="fs-hint">对齐上游 ct packets 1-5, 默认 5</span>
+      </div>
+      <div class="fs-row">
+        <label>SIP URI</label><input type="text" v-model="cfg.sip_uri" placeholder="留空则随机 sip:user@203.0.113.x">
+      </div>
+      <div class="fs-row">
+        <label>自定义 payload</label><input type="text" v-model="cfg.payload_file" placeholder="留空用 SIP INVITE; 填设备上二进制文件路径">
+      </div>
+      <div class="fs-row">
+        <label>日志级别</label><select v-model="cfg.log_level"><option value="info">info</option><option value="debug">debug</option></select>
+      </div>
+      <div class="fs-row" style="margin-top:14px;">
+        <button type="button" class="btn btn_blue rounded height26" @click="save" :disabled="busy">保存并热重载</button>
+        <button type="button" class="btn btn_default rounded height26" @click="loadConfig">放弃改动</button>
+        <span class="fs-hint">保存后引擎热重载(重开抓包 socket + 重建流表), 进程不重启</span>
+      </div>
+      <div class="fs-msg" :class="msgType">{{ msg }}</div>
+    </div>
+
+    <div class="fs-panel" v-show="tab==='status'">
+      <div class="fs-row">
+        <button type="button" class="btn btn_default rounded height26" @click="loadStatus">刷新状态</button>
+        <span class="fs-hint">页面每 15 秒自动轮询</span>
+      </div>
+      <table class="fs-table">
+        <thead><tr><th>项目</th><th>当前值</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>运行状态</td><td class="mono">{{ st.running?'running':'stopped' }}</td><td>引擎进程是否在注入</td></tr>
+          <tr><td>版本 / 启用</td><td class="mono">{{ st.version||'-' }} / {{ st.enabled?'on':'off' }}</td><td>与包内 metadata 一致</td></tr>
+          <tr><td>监听接口</td><td class="mono">{{ (st.interfaces||[]).join(', ') || '-' }}</td><td>all 表示全部接口</td></tr>
+          <tr><td>方向 / 协议族</td><td class="mono">{{ st.direction||'-' }} / IPv4 {{ st.ipv4?'on':'off' }} · IPv6 {{ st.ipv6?'on':'off' }}</td><td>热重载后立即生效</td></tr>
+          <tr><td>TTL / 份数 / 每流前 N</td><td class="mono">{{ st.ttl||'-' }} / {{ st.repeat||'-' }} / {{ st.max_packets||'-' }}</td><td>注入参数</td></tr>
+          <tr><td>抓帧 / UDP / 注入 / 流 / 错误</td><td class="mono">{{ st.packets_seen||0 }} / {{ st.udp_packets||0 }} / {{ st.injected||0 }} / {{ st.flows||0 }} / {{ st.errors||0 }}</td><td>errors 应保持 0</td></tr>
+          <tr><td>最近错误</td><td class="mono">{{ st.last_error||'-' }}</td><td>常见于 AF_PACKET 权限或接口名不存在</td></tr>
+        </tbody>
+      </table>
+      <div v-if="st.last_error" class="fs-tip" style="margin-top:14px;border-left-color:var(--fs-bad);background:#fdecec;border-color:#f3c4c4;color:var(--fs-bad);">
+        <b>引擎错误</b>: {{ st.last_error }}
+      </div>
+    </div>
+
+    <div class="fs-panel" v-show="tab==='logs'">
+      <div class="fs-row">
+        <button type="button" class="btn btn_default rounded height26" @click="loadLogs">刷新日志</button>
+        <span class="fs-hint">最近 120 行, debug 级别下含每条 FAKE 注入记录</span>
+      </div>
+      <pre class="fs-pre">{{ logs || '暂无日志' }}</pre>
+    </div>
+
+    <div class="fs-panel" v-show="tab==='about'">
+      <div class="fs-tip">
+        <b>原理</b>: 运营商 DPI 常对 UDP 大流量限速, 却给 SIP/VoIP 会话高优先级。本插件在每条 UDP 流的开头额外注入几个
+        <code>SIP INVITE</code> 伪装包(源/目的 IP 与端口与真实流一致、TTL 很低), 让 DPI 把该五元组误判为语音会话;
+        伪装包在第几跳就过期丢弃, 真实包照常转发。<b>效果取决于运营商策略, 需真机验证。</b>
+      </div>
+      <div class="fs-tip">
+        <b>与上游 C 版差异</b>: 用 <code>AF_PACKET</code> 旁路抓包替代 NFQUEUE、用户态流表替代 connbytes,
+        因此不需要固件缺失的 <code>libxt_connbytes.so</code> / <code>libnetfilter_queue</code>, 也不改防火墙规则。
+      </div>
+      <div class="fs-tip">
+        <b>边界</b>: 只处理 UDP、只处理每流前 N 个包、私有与非 GUA 地址排除; 不改写真实报文、不做代理、不增加延迟。
+        本插件不改变真实 UDP 报文, 只额外注入低 TTL 伪装包。
+      </div>
+      <table class="fs-table">
+        <thead><tr><th>前端配置</th><th>配置键</th><th>上游参数</th></tr></thead>
+        <tbody>
+          <tr><td>监听接口</td><td class="mono">interfaces</td><td class="mono">-i / -a</td></tr>
+          <tr><td>处理方向</td><td class="mono">direction</td><td class="mono">-0 / -1</td></tr>
+          <tr><td>协议族</td><td class="mono">ipv4 / ipv6</td><td class="mono">-4 / -6</td></tr>
+          <tr><td>伪装包 TTL</td><td class="mono">ttl</td><td class="mono">-t</td></tr>
+          <tr><td>每包注入份数</td><td class="mono">repeat</td><td class="mono">-r</td></tr>
+          <tr><td>每流前 N 包</td><td class="mono">max_packets</td><td class="mono">ct packets 1-5</td></tr>
+          <tr><td>SIP URI</td><td class="mono">sip_uri</td><td class="mono">-u</td></tr>
+          <tr><td>自定义 payload</td><td class="mono">payload_file</td><td class="mono">-b</td></tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </div>
@@ -112,9 +302,10 @@ function req(path, method, body){
     });
 }
 new Vue({
-  el:'#app',
-  data:{cfg:{enabled:true,interfaces:['all'],direction:'both',ipv4:true,ipv6:true,ttl:3,repeat:2,max_packets:5,sip_uri:'',payload_file:'',log_level:'info'},
-        st:{},ifaces:[],logs:'',msg:'',msgType:'ok',busy:false},
+  el:'#fs-app',
+  data:{tab:'config',
+    cfg:{enabled:true,interfaces:['all'],direction:'both',ipv4:true,ipv6:true,ttl:3,repeat:2,max_packets:5,sip_uri:'',payload_file:'',log_level:'info'},
+    st:{},ifaces:[],logs:'',msg:'',msgType:'ok',busy:false,apiUp:false},
   computed:{ isAll:function(){ return this.cfg.interfaces.length===0 || this.cfg.interfaces.indexOf('all')>=0; } },
   created:function(){ this.loadAll(); var self=this; setInterval(function(){ self.loadStatus(); self.loadLogs(); },15000); },
   methods:{
@@ -128,7 +319,7 @@ new Vue({
     loadAll:function(){ this.loadConfig(); this.loadIfaces(); this.loadStatus(); this.loadLogs(); },
     loadConfig:function(){ var s=this; req('/config').then(function(d){ s.cfg=d; }).catch(function(e){ s.show(e.message,'err'); }); },
     loadIfaces:function(){ var s=this; req('/ifaces').then(function(d){ s.ifaces=d.interfaces||[]; }).catch(function(){}); },
-    loadStatus:function(){ var s=this; req('/status').then(function(d){ s.st=d; }).catch(function(e){ s.st={last_error:e.message}; }); },
+    loadStatus:function(){ var s=this; req('/status').then(function(d){ s.st=d; s.apiUp=true; }).catch(function(e){ s.apiUp=false; s.st={last_error:e.message}; }); },
     loadLogs:function(){ var s=this; req('/logs?lines=120').then(function(d){ s.logs=(d.lines||[]).join('\n'); }).catch(function(){}); },
     show:function(m,t){ this.msg=m; this.msgType=t; var s=this; setTimeout(function(){s.msg='';},6000); },
     save:function(){

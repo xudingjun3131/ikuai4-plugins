@@ -2,11 +2,11 @@
     "name": "fakesip",
     "alias": "FakeSIP 伪装",
     "manufacturer": "iKuai",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "type": "external",
     "upgradetype": "upgrade",
     "description": "把 UDP 流量的开头伪装成 SIP 会话以规避运营商 DPI 限速。基于 FakeSIP 原理用 Go 静态二进制重写, 不依赖 libnetfilter_queue 与 connbytes 模块, 经 AF_PACKET 旁路抓包并在每条流前几个包注入低 TTL 的 SIP INVITE 伪装包, 支持接口／方向／IPv4／IPv6／TTL／重复次数／自定义 SIP URI 与自定义 payload 配置, 带状态计数与日志。",
-    "releasenotes": "v1.0.0 首发。参考 MikeWang000000 的 FakeSIP 项目实现同一机制: 每条 UDP 连接前几个包注入若干 TTL 很低的 SIP INVITE 包, 让运营商 DPI 把该五元组误判为语音会话从而放开限速, 伪造包在第几跳即过期不干扰真实业务。与上游 C 版差异: 用 AF_PACKET 旁路抓包替代 NFQUEUE, 用户态流表替代 connbytes, 因此不需要固件缺失的 libxt_connbytes.so 与 libnetfilter_queue, 也不改防火墙规则。默认 TTL 3 每包注入 2 份 每条流前 5 个包。管理口只绑本机回环, 页面经固件同源代理访问。配置保存后热重载不重启进程。Go 单元与竞态测试全绿。本插件不改变真实 UDP 报文, 只额外注入低 TTL 伪装包, 效果取决于运营商 DPI 策略, 需真机验证。",
+    "releasenotes": "v1.0.1 前端视觉对齐 NetFence v1.1.3 的房间统一风格: 改为引用固件全套静态资源(vue/plugin/element 与 plugin/element 两套 css), CSS 变量化配色、白底无阴影无圆角卡片, 重排为 header 标题左加状态 pill 右、actions 按钮行加完整说明块、五等宽 KPI、分区标题、四个等宽分段 tab(运行配置/运行状态/运行日志/原理说明)、卡片化面板与表格与说明块与代码块, 统一 8px 间距刻度与三档响应式。DOM 重排但 Vue 绑定、方法、七个 API 端点与全部功能契约保持 v1.0.0 不变, 引擎逻辑一行未改。构建机实证: 真 Chromium 加载全套固件静态资源渲染 20 项检查 ALL PASS, 配置热重载回填 ttl=3 repeat=2 direction=both、接口列表与状态读数正常, API 冒烟五个端点全 200; Go 单元与竞态测试全绿、引擎纯静态。升级走保留配置分支, 订阅与配置不丢。",
     "arch": [
         "x86_64"
     ],
