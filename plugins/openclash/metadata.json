@@ -2,11 +2,11 @@
     "name": "openclash",
     "alias": "OpenClash",
     "manufacturer": "iKuai",
-    "version": "1.0.9",
+    "version": "1.0.10",
     "type": "external",
     "upgradetype": "upgrade",
     "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与双 Dashboard(MetaCubeXD / YACD), 提供订阅管理、配置编辑与校验、模式切换、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新。管理口只绑本机回环, 页面经固件同源代理访问。",
-    "releasenotes": "v1.0.9 只修概览「流量引导」文案，功能零改动。上一版写的「端口分流 / 策略路由把 LAN 网段指向 7892」经固件源码实证是错的：iKuai 端口分流 func stream_ipport 是多 WAN 策略路由选路（iptables mangle 打 connmark 后 ip rule / ip route），type=0 外网线路把匹配流量从 WAN/VPN/GRE 口直接发出、完全绕过 mihomo，type=1 下一跳网关是 ip route add default via 网关IP 把流量交给内网另一台网关设备，两者都不能把流量重定向到本机 7892 端口，填 iKuai 自己的 IP 会成环或不生效。本机形态唯一可行路径是客户端显式代理指向 LAN IP:7890 或 7891。默认 config.yaml 没有 dns.listen，DNS 指向方案当前也不成立；固件缺 libxt_TPROXY.so 与 libxt_REDIRECT.so 且内核模块清单里无 tun.ko，REDIRECT、TPROXY、mihomo TUN 三种透明方案都不可靠。文案已改为准确口径并写明源码依据。Go test、vet、race 全绿，引擎纯静态，升级走保留配置分支。",
+    "releasenotes": "v1.0.10 纠正流量引导能力边界（功能零改动）。解出加固固件 vmlinux 5.10.194 实证：xt_TPROXY、xt_socket、nf_nat_redirect、tun 驱动都是 built-in 编进内核，不进 .ko 模块清单；上一版只看 .ko 清单就断言「内核不支持透明方案」是错的，REDIRECT、TPROXY、mihomo TUN 的内核侧都具备。缺的是用户态：固件 usr/lib/iptables 里没有 libxt_TPROXY.so、libipt_REDIRECT.so、libxt_socket.so（需与 uClibc ABI 匹配的扩展），也没有 nft 二进制。nftables 加不了：vmlinux 里 nf_tables、nft_do_chain、nft 表达式符号 0 命中，内核也没有 nf_tables.ko，厂商内核没编 nftables 子系统，补用户态工具也无效，除非重编内核。iptables 侧可补：内核目标已在，只差三个 uClibc 版扩展 so，补齐后可下发 REDIRECT 或 TPROXY 规则。当前最省事的自动接管路径是 mihomo TUN 模式（内核驱动已内置、不需要任何 iptables 扩展），在面板开 tun.enable、auto-route、dns-hijack 由内核自己建 tun 并配路由，注意 auto-route 会改默认路由需真机验证，/dev/net/tun 若不存在需先建设备节点；显式代理 LAN IP:7890 或 7891 始终可用。概览文案已改为准确口径。Go test、vet、race 全绿，引擎纯静态，升级走保留配置分支。",
     "arch": [
         "x86_64"
     ],

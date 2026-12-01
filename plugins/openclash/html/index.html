@@ -154,8 +154,9 @@
       <p class="hint">插件只启动 Mihomo 与引擎，<b>不写 iptables / nft / TPROXY / REDIRECT 规则，也不改 iKuai 的 DNS 与路由</b>。默认 mihomo 监听 mixed-port 7890 / socks 7891 / redir 7892（allow-lan=true、bind-address=*），但 LAN 流量默认走 iKuai 原生转发，不会自动进 mihomo —— 这就是「没有流量能进来」的原因。</p>
       <p class="hint"><b>本机形态唯一可行：客户端显式代理</b> —— 浏览器或系统代理指向 iKuai LAN IP:7890（HTTP/HTTPS 混合）或 7891（SOCKS5），并确认 LAN 到该端口可达。不需要改固件，也不需要另加设备。</p>
       <p class="hint"><b>iKuai「端口分流」（func stream_ipport）两个选项都不能用在这里</b>：它是策略路由选路（iptables mangle 打 connmark → ip rule / ip route），不是把流量重定向到本机端口。「外网线路」(type=0) 把匹配流量从指定 WAN/VPN/GRE 口直接发出，完全绕过 mihomo；「下一跳网关」(type=1) 是 <code>ip route add default via &lt;网关IP&gt;</code>，把流量交给<b>内网另一台网关设备</b>，填 iKuai 自己的 IP 会成环或不生效，也填不了端口 7892。只有把 mihomo 部署到另一台旁网关、由它做透明代理时，才选「下一跳网关」并填那台设备的内网 IP。</p>
-      <p class="hint"><b>DNS 方式当前也不成立</b>：默认 config.yaml 没有 <code>dns.listen</code>，mihomo 的 DNS 只服务内部 fake-ip 解析，iKuai 没有可指向的 DNS 端口；且 DNS 只解决域名解析，TCP 流量仍需代理，不能单独接管流量。</p>
-      <p class="hint"><b>固件能力边界</b>：加固固件 usr/lib/iptables/ 缺 libxt_TPROXY.so / libxt_REDIRECT.so，内核模块清单里也没有 tun.ko / tproxy，REDIRECT、TPROXY 与 mihomo TUN 三种透明方案在这台设备上都不可靠，不要指望插件自动接管全局流量。</p>
+      <p class="hint"><b>内核能力（解出固件 vmlinux 5.10.194 实证，纠正上一版口径）</b>：xt_TPROXY、xt_socket、nf_nat_redirect、tun 驱动都是 <b>built-in 编进内核</b>（不进 .ko 清单，之前只看 .ko 判成「不支持」是错的）。REDIRECT / TPROXY / TUN 三种透明方案的内核侧都具备。缺的是<b>用户态</b>：<code>libxt_TPROXY.so</code> / <code>libipt_REDIRECT.so</code> / <code>libxt_socket.so</code>（需与固件 uClibc ABI 匹配的 iptables 扩展），以及 <code>nft</code> 二进制。</p>
+      <p class="hint"><b>nftables 加不了</b>：vmlinux 里 nf_tables / nft_do_chain / nft_* 表达式符号 0 命中，内核也没有 nf_tables.ko，即厂商内核根本没编 nftables 子系统；补用户态 nft 工具也无效，除非厂商重编内核。<b>iptables 侧可补</b>：内核目标已在，只差上面三个 uClibc 版扩展 .so；补齐后可下发 REDIRECT / TPROXY 规则。</p>
+      <p class="hint"><b>当前最省事的自动接管路径是 mihomo TUN 模式</b>（内核驱动已 built-in，不需要任何 iptables 扩展）：在面板配置里开 tun.enable + auto-route + dns-hijack，由 mihomo 自己建 tun 设备、配路由、劫持 DNS 接管全局流量。注意 auto-route 会改默认路由，务必真机验证；/dev/net/tun 若不存在需先建设备节点。显式代理（LAN IP:7890 / 7891）始终可用且最安全。</p>
       <p class="hint">另外默认 <code>proxies: []</code>、<code>rules: [MATCH,DIRECT]</code>，需先在 MetaCubeXD 面板导入订阅并写规则，否则流量即使进来也全部直连。</p>
     </div>
   </div>
