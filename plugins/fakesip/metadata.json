@@ -1,0 +1,18 @@
+{
+    "name": "fakesip",
+    "alias": "FakeSIP 伪装",
+    "manufacturer": "iKuai",
+    "version": "1.0.0",
+    "type": "external",
+    "upgradetype": "upgrade",
+    "description": "把 UDP 流量的开头伪装成 SIP 会话以规避运营商 DPI 限速。基于 FakeSIP 原理用 Go 静态二进制重写, 不依赖 libnetfilter_queue 与 connbytes 模块, 经 AF_PACKET 旁路抓包并在每条流前几个包注入低 TTL 的 SIP INVITE 伪装包, 支持接口／方向／IPv4／IPv6／TTL／重复次数／自定义 SIP URI 与自定义 payload 配置, 带状态计数与日志。",
+    "releasenotes": "v1.0.0 首发。参考 MikeWang000000 的 FakeSIP 项目实现同一机制: 每条 UDP 连接前几个包注入若干 TTL 很低的 SIP INVITE 包, 让运营商 DPI 把该五元组误判为语音会话从而放开限速, 伪造包在第几跳即过期不干扰真实业务。与上游 C 版差异: 用 AF_PACKET 旁路抓包替代 NFQUEUE, 用户态流表替代 connbytes, 因此不需要固件缺失的 libxt_connbytes.so 与 libnetfilter_queue, 也不改防火墙规则。默认 TTL 3 每包注入 2 份 每条流前 5 个包。管理口只绑本机回环, 页面经固件同源代理访问。配置保存后热重载不重启进程。Go 单元与竞态测试全绿。本插件不改变真实 UDP 报文, 只额外注入低 TTL 伪装包, 效果取决于运营商 DPI 策略, 需真机验证。",
+    "arch": [
+        "x86_64"
+    ],
+    "bin": {
+        "x86_64": {
+            "bins/fakesip-x86_64": "bin/fakesipd"
+        }
+    }
+}

@@ -1,0 +1,17 @@
+上游致谢与许可证说明
+======================
+
+本插件的协议机制参考（并实现相同思路）：
+
+  FakeSIP — https://github.com/MikeWang000000/FakeSIP
+  Copyright (C) 2025 MikeWang000000
+  GNU General Public License v3.0
+
+上游是 C 实现，依赖 libnetfilter_queue / libmnl / nftables 或 iptables。
+本插件 go/ 目录中的代码为独立的 Go 重写，未复制上游 C 源文件；SIP INVITE 报文格式、
+低 TTL 注入、每流前若干包、私有地址排除等协议行为与上游保持一致，详见 README.md §2-§6。
+
+本插件随仓提供 go/ 完整源码。若本实现被视为上游的衍生作品，则按 GPLv3 的条款处理；
+分发二进制时请一并保留本文件与源码获取途径（本仓库）。
+
+logo.png 为工程占位图标（脚本绘制，非 AI 生成图片），可自由替换。

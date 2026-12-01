@@ -648,3 +648,45 @@ toggle-pause / clear-flows / export-har / download-ca；
 **踩坑**：① 发布链必须走完四步，gh-pages CDN 首探 404 是传播滞后、重探 200，别判 FAIL；② 配置表单化复用 `GET/PUT /api/config` **全量 map 回写**，保留 `proxies`/`rules`/`secret`，只发半边会清空另一半；③ `metadata.json` 的 `releasenotes`/`upgradetype` 禁止 `"`、`\`、`\n`、`\r`、反引号、`$`（固件 `plugin_pgstore.sh` 用 jq 字符串插值，会注入）；④ 静态 CSS 检查不如真 Vue2 渲染量测可信，本地镜像要补齐设备上的 `vue.js` / `plugin.css` / `element.js` / `element.css`；⑤ 多 agent 并行改 `index.html` 时先 grep 核对方新增/删除的标识符再 patch，别按记忆里的旧文本硬替。
 
 **与固件侧的边界**：OpenClash 插件与「首页应用/协议流量排行为空」无关（那是 `ik_core.ko` + 无真实 LAN 终端的事，见 `/opt/ikuai4-enterprise/AGENTS.md` §41）。别把插件诊断通道当成固件修复方案。
+
+
+## FakeSIP 伪装插件（2026-12-01，v1.0.0）
+
+管理员给 <https://github.com/MikeWang000000/FakeSIP>，要求「分析仓库 + 主要实现解锁运营商限速 + 做一个插件出来」。
+先明确：**FakeSIP 不是 Clash 的 fake-ip DNS**，是伪造 SIP 协议报文；`README.md` 一句话
+「Disguise your UDP traffic as SIP protocol to evade DPI detection, using NFQUEUE」。
+
+**上游代码结论**（逐文件读完，细节在 `plugins/fakesip/README.md`）：
+`nftables/iptables` 把每条 UDP 连接**前 5 个包**（`ct packets 1-5` / `connbytes 1:5`）送 NFQUEUE 513，
+`src/rawsend.c fs_rawsend_handle()` 在同五元组上额外注入 N 份（默认 2）**低 TTL(默认 3) 的 SIP INVITE** 包
+（入站注入反向包、出站注入同向包），真实包一律 `NF_ACCEPT` 不改写。
+让运营商 DPI 把该流误分类为 VoIP 从而放开限速；低 TTL 保证伪装包到不了对端，
+规则链 drop `icmp type time-exceeded` 避免暴露，`SO_MARK=0x10000` 防自造包回环。
+`payload.c` 用随机 branch/tag/Call-ID 与 TEST-NET 地址防固定指纹。
+读代码发现：`fs_srcinfo_put()` 全仓无调用点（`-y` 动态 TTL 对出站实际不生效）、
+出站手动重发原包后又 `NF_ACCEPT`（可能双发）、IPv6 UDP len 未 `htons`、`nft6` 规则重复执行。
+
+**移植决策**：iKuai 加固固件有 `libxt_NFQUEUE.so` / `libnetfilter_queue.so.1`，
+但**没有 `libxt_connbytes.so`、没有 `nft` 命令**，内核 `nfnetlink_queue` 是否内建不可确认 →
+直接编上游 C 版会卡在 `-m connbytes` 规则。故用 **Go 静态二进制 + AF_PACKET 旁路抓包** 复刻：
+用户态流表替代 connbytes，不改防火墙规则、不依赖 NFQUEUE 模块，也不与 `ik_core.ko` 的 netfilter hook 冲突。
+保留：只处理 UDP / 每流前 5 包 / 双向注入语义 / 私有与非 GUA 排除 / SIP INVITE 报文与随机化 /
+TTL 3 × repeat 2 / 真实包不动。差异与配置映射见 README §6。
+
+**纪律**：
+- 遇到「上游依赖的固件模块缺失」，先查固件里到底有什么再决定重写路径，别硬编 C 版赌规则能装上。
+- 旁路抓包看不到内核 mark，防自造包回环要改用「TTL == 配置值 且 payload 与自造任一份完全相同」。
+  AF_PACKET 在接口上看到的是 SNAT 之后的真实帧，所以不需要自己处理 SNAT，也不要重发原包。
+- 插件外壳照 openclash 契约：`install.sh` 装完无条件 start（autostart 只管开机）、
+  `service.sh` 每次 `show` 重建 `/tmp/iktmp/plugin_web/<name>` 端口文件（RAM 盘会被清理）、
+  Vue 2 静态资源用 `../../static/js/vue.js` 相对路径、管理口按 BUILD_DATE 决定绑回环。
+- `build.py` 有 `check_engine_version` 门禁：`-X main.Version=` 必须与 `metadata.version` 逐字节一致，
+  改版本必须重编 Go 引擎。`releasenotes` 禁裸双引号/反斜杠/换行/反引号/`$`（jq 注入）。
+- 前端 `--dump-dom` 看不到 `v-model` 写进 DOM property 的值，验证配置回填要读 `#app.__vue__` 实例，
+  别用 `value="3"` 这类 attribute 判据误判 FAIL。
+
+**验证**：`go vet` / `go test` / `go test -race` 全绿；静态 `CGO_ENABLED=0` 二进制 6MB；
+构建机端到端实跑 6 条 UDP 流 → `injected=12`、`errors=0`，热重载/端口文件/400 校验/停止全过；
+真 Chromium + 固件 Vue 2 渲染 13 项 ALL PASS；`validate_metadata` 与 `check_engine_version` 双门禁过，
+ipk 包内 6 个文件路径齐备。**未在 iKuai 真机刷入验证**（AF_PACKET 权限、接口名、实际解锁效果待真机）。
+交付件已同步 `/opt/ikuai4/fakesip/`。
