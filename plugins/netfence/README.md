@@ -171,3 +171,57 @@ v1.0.1 修复：
   CSS 括号平衡、hover 展开规则 0；裁剪放大 OCR 复核说明全文完整显示，
   KPI 数值、管控台、8 个 tab、表头全部渲染。
 - 发布件 `plugin-netfence-x86_64-v1.1.3-Build<ts>.ipk` 落在 server 工作区 `/opt/ikuai4/`。
+
+## 附：v1.2.0 GitHub 复调研与改造（2026-12-01）
+
+指令：admin「去 github 上搜一搜相关网络防火墙、上网行为管理相关的网络软件，把 netfence 改造一下」。本轮重新拉 GitHub REST API（不是沿用 11-20 的旧数据），并把调研里 NetFence 还缺的能力补进插件。原始 JSON：`/root/.hermes/cache/scratch/fw_research_repos_20261201.json`、`fw_research_targeted_20261201.json`。
+
+### 一、本轮新增/复核的项目（★ 与推送日期为 2026-12-01 实拉）
+
+| 项目 | ★ | 许可证 | 最近推送 | 对本轮的启发 |
+|---|---|---|---|---|
+| pi-hole/pi-hole | 62317 | NOASSERTION | 2026-11-29 | DNS 级拦截基线（既有） |
+| GyulyVGC/sniffnet | 43458 | Apache-2.0 | 2026-11-28 | 流量画像展示（既有） |
+| AdguardTeam/AdGuardHome | 38998 | GPL-3.0 | 2026-12-01 | **Block DoH/DoT + 强制安全搜索 → 本版实现** |
+| hagezi/dns-blocklists | 29354 | GPL-3.0 | 2026-12-01 | **专门的 DoH/VPN/Tor/Proxy Bypass 分类清单 → 本版实现** |
+| chaitin/SafeLine | 23509 | GPL-3.0 | 2026-11-23 | WAF 方向不符，仍不采用 |
+| crowdsecurity/crowdsec | 15885 | MIT | 2026-12-01 | 协同封禁（既有） |
+| evilsocket/opensnitch | 14361 | GPL-3.0 | 2026-07-26 | 交互式应用防火墙，需抓包/eBPF，插件内不可用 |
+| ntop/ntopng | 8378 | GPL-3.0 | 2026-12-01 | 按主机流量统计（NetFence 行为审计同层，既有） |
+| OISF/suricata | 6963 | GPL-2.0 | 2026-12-01 | IDS/IPS 规则（既有借鉴数据结构） |
+| opnsense/core | 4854 | BSD-2-Clause | 2026-12-01 | 策略/规则分层与「先预览再下发」（既有） |
+| ntop/nDPI | 4685 | LGPL-3.0 | 2026-11-28 | L7 识别（既有，改为域名/SNI 特征） |
+| firehol/blocklist-ipsets | 4017 | - | 2026-12-01 | IP 信誉订阅源，可由 feeds.conf 接 |
+| destan19/OpenAppFilter | 2982 | GPL-2.0 | 2026-11-11 | 可自定义特征库（既有） |
+| badmojr/1Hosts | 2291 | MPL-2.0 | 2026-09-03 | 分级域名列表格式 |
+| oneoffdallas/dohservers | 254 | MIT | 2024-02-28 | **公共 DoH 服务器 hosts 清单 → 本版内置种子** |
+
+关键实证（不只是看星数，读了上游清单内容）：
+- `hagezi/dns-blocklists` README 第 15 项标题即 **"DoH/VPN/Tor/Proxy Bypass, stop people from sneaking around your DNS!"**，给出 `adblock/doh-vpn-proxy-bypass.txt`（16627 条）与 `adblock/doh.txt`（3608 条）；并明确要求同时封堵出站 53 与 853。第 16 项是 "Safesearch not supported"（封禁跳过安全搜索的搜索引擎），第 19–21 项是赌博/社交/成人分类。
+- `oneoffdallas/dohservers/list.txt` 是 hosts 格式真实 DoH 域名表，头部注释同样要求 *"block all DNS over TLS outbound (TCP 853)"*。本版内置域名取自该表真实条目（`mozilla.cloudflare-dns.com`、`doh.dns.apple.com`、`dns.adguard-dns.com`、`dns.aaflalo.me`、`dot.nl.ahadns.net` 等）。
+- 许可证结论不变：**不复制任何 GPL/LGPL 源码**，只借鉴设计、分类语义与公开数据格式；完整清单走既有 `feeds.conf` 订阅，不硬编码进二进制。
+
+### 二、按调研落地三项改造
+
+1. **防绕过（新 `internal/core/bypass.go`）**：两个新分类 `encrypted_dns` / `proxy_bypass`，内置 30+ 公共 DoH/DoT 端点与 20 个 VPN/代理/Tor 域名，后缀匹配、最长优先、支持自定义域名（`controls.json` 的 `extra_bypass_domains`，非法域名明确拒绝）。默认只打标不拦截；`block_bypass=true` 时在引擎 `bypass` 层（与威胁情报同级的高优先级快速路径）拦截，裁决带 `layer/reason/rule_id` 溯源。统一策略表可按新分类写规则（既有 `Match.Categories` 直接可用）。
+2. **强制安全搜索（新 `internal/core/safesearch.go` + DNS CNAME 应答）**：命中 Google/Bing/YouTube/DuckDuckGo 时不转发上游，直接回一条 `ANCOUNT=1` 的 CNAME 指向官方 `forcesafesearch.google.com` / `strict.bing.com` / `restrict.youtube.com` / `safe.duckduckgo.com`。不改 TLS、不需要透明代理。默认关闭。
+3. **防火墙规则落地修正（新 `internal/core/acl_legacy.go`）**：**构建机实证** 加固固件明文 rootfs 里 `usr/sbin/nft` 不存在、`iptables → xtables-legacy-multi v1.8.3`，vmlinux 里 `nft_do_chain` 0 命中、无 `nf_tables.ko` —— v1.1.x 的 `/api/acl/apply` 只会跑 `nft -f -`，在这台设备上必然失败（旧页面错误文案里已经猜到「固件可能无 nft」）。本版 `DetectACLBackend()` 自动探测：有 nft 走 nftables；否则用固件自带的 iptables-legacy，只用内建 `DROP`/`RETURN`/`ACCEPT`，**不需要任何 libxt_*.so 扩展**；保留「先预览 → `confirm=true` 二次确认 → 按自有链 `NETFENCE_FWD` 整链撤销」。`/api/acl` 同时给出两种规则集预览与 `backend` / `nftables_available`。
+
+### 三、接口与页面
+
+- 新增 `GET|PUT /api/controls`（校验 + 原子落盘 + 热重载）、`GET /api/bypass`（分类统计/内置条目/上游清单/安全搜索映射）；`/api/status` 增 `controls` / `bypass_categories` / `acl_backend`。
+- 页面新增第 9 个「防绕过/分类」tab（视觉母版不变，栅格 8→9 列）：两个开关、自定义域名多行输入、分类 KPI、内置域名表、上游清单、后端说明。既有 8 个 tab 的 DOM、Vue 绑定与文案逐字未动。
+- `script/default-controls.json` 首装下发、升级不覆盖；默认 `safe_search=false` / `block_bypass=false` = 首装不断网。
+
+### 四、验证（构建机，非真机）
+
+| 项 | 结果 |
+|---|---|
+| `go test ./... -count=1` / `go vet ./...` / `go test -race ./...` | 全绿，67 用例（旧 31 + 本版 36），gofmt 干净 |
+| 真引擎端到端冒烟（29 项）：health/status/bypass/acl/controls、真 UDP DNS 数据面的 CNAME 与 sinkhole、二次确认下发与撤销 | 29/29 PASS |
+| 固件 userspace：加固 rootfs 的 iptables 1.8.3 对引擎渲染的 restore 文本跑 `--test` | rc=0 PASS；且规则集只用内建目标、无 libxt 依赖 |
+| 真 iptables-legacy 在干净 netns 执行引擎同一命令序列（`-N` / `-C` 幂等 / `-I FORWARD` / `DROP` / 整链撤销） | 6/6 PASS |
+| Chromium 真渲染（全套固件静态资源 + 真引擎）：9 个 tab、新面板可见/其余隐藏、API 回填、分类表 | 18/18 ALL PASS |
+| ipk 内容 14 项断言（metadata / 引擎 1.2.0 / PT_INTERP=0 / 新文件 / 既有 tab） | ALL PASS |
+
+**诚实边界**：构建机是 6.1 内核 + nft_compat，固件 1.8.3/uClibc 二进制与之做真实 `setsockopt` 会 EINVAL/segfault（dmesg 可见 libuClibc 段错误），所以「用固件二进制真实下发规则」这一层在构建机不可验证，已按真机复核挂账；引擎在失败时会把命令原文回传 `/api/acl/apply` 的 `error`，不会假报成功。真机还需复核：① `iptables -t filter -N NETFENCE_FWD` 与 `-I FORWARD` 在 5.10.194 上成功；② 出站 853/DoQ 端口封堵（本版不自动下发，避免断网）；③ 管理页 9 个 tab 在设备 CSS 下的几何；④ 升级保留配置与 `controls.json` 不丢。

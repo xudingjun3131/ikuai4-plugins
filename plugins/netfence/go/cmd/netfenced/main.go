@@ -199,6 +199,15 @@ func handleDNS(q []byte, upstream string, from net.Addr, eng *core.Engine, sourc
 		return sinkholeResponse(q)
 	}
 
+	// [v1.2.0] 强制安全搜索(AdGuard Home "Enforce safe search" 思路): 命中搜索
+	// 引擎域名时直接回一个 CNAME 指向其强制安全域名, 不转发上游、不解密 TLS。
+	// 默认关闭(controls.json), 开启前与旧版行为逐字节一致。
+	if eng.SafeSearchEnabled() {
+		if target, ok := core.SafeSearchTarget(name); ok {
+			return cnameResponse(q, target)
+		}
+	}
+
 	// 转发给上游, 保留事务 ID
 	up, err := net.DialTimeout("udp", upstream, 3*time.Second)
 	if err != nil {
@@ -338,5 +347,71 @@ func responseWithRcode(q []byte, rcode byte) []byte {
 	binary.BigEndian.PutUint16(r[6:8], 0)  // ANCOUNT
 	binary.BigEndian.PutUint16(r[8:10], 0) // NSCOUNT
 	binary.BigEndian.PutUint16(r[10:12], 0)
+	return r
+}
+
+// questionEnd 返回 Question 段之后的偏移(含 QTYPE+QCLASS)。CNAME 应答要复用
+// 原始 Question 字节, 并用 0xc00c 指针指向偏移 12 的 QNAME。
+func questionEnd(msg []byte) int {
+	if len(msg) < 12 {
+		return -1
+	}
+	i := 12
+	for i < len(msg) {
+		l := int(msg[i])
+		if l == 0 {
+			i++
+			break
+		}
+		if l&0xc0 == 0xc0 || i+1+l > len(msg) {
+			return -1
+		}
+		i += 1 + l
+	}
+	if i+4 > len(msg) {
+		return -1
+	}
+	return i + 4
+}
+
+func encodeDNSName(s string) ([]byte, error) {
+	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
+	if s == "" || len(s) > 250 {
+		return nil, fmt.Errorf("非法 CNAME 目标")
+	}
+	var out []byte
+	for _, label := range strings.Split(s, ".") {
+		if label == "" || len(label) > 63 {
+			return nil, fmt.Errorf("非法 CNAME 标签")
+		}
+		out = append(out, byte(len(label)))
+		out = append(out, []byte(label)...)
+	}
+	return append(out, 0), nil
+}
+
+// cnameResponse 构造一条 NOERROR + ANCOUNT=1 的 CNAME 应答, 把 QNAME 指向
+// 强制安全域名。只处理标准无压缩 Question(与 dnsQuestion 的约束一致)。
+func cnameResponse(q []byte, target string) []byte {
+	qe := questionEnd(q)
+	if qe < 0 {
+		return servfailResponse(q)
+	}
+	enc, err := encodeDNSName(target)
+	if err != nil {
+		return servfailResponse(q)
+	}
+	r := append([]byte(nil), q[:qe]...)
+	r[2] |= 0x80                          // QR=1
+	r[3] = (r[3] & 0xf0)                  // NOERROR, 保留 RD/RA 高半字节
+	binary.BigEndian.PutUint16(r[6:8], 1) // ANCOUNT=1
+	binary.BigEndian.PutUint16(r[8:10], 0)
+	binary.BigEndian.PutUint16(r[10:12], 0)
+	r = append(r, 0xc0, 0x0c)             // NAME = 指向 QNAME 的压缩指针
+	r = append(r, 0x00, 0x05)             // TYPE = CNAME
+	r = append(r, 0x00, 0x01)             // CLASS = IN
+	r = append(r, 0x00, 0x00, 0x01, 0x2c) // TTL = 300
+	r = append(r, byte(len(enc)>>8), byte(len(enc)))
+	r = append(r, enc...)
 	return r
 }

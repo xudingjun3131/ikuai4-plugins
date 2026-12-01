@@ -50,6 +50,10 @@ install()
     if [ ! -f $EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/app-signatures.json ]; then
         cp -f $INSTALL_DIR/script/default-app-signatures.json $EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/app-signatures.json 2>/dev/null
     fi
+    # [v1.2.0] 管控开关默认全关(首装不断网); 只在缺失时下发, 升级保留用户设置
+    if [ ! -f $EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/controls.json ]; then
+        cp -f $INSTALL_DIR/script/default-controls.json $EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/controls.json 2>/dev/null
+    fi
     # [exit-code-fix] 上面最后一条是 [ ] && cp: 配置已存在时返回 1, 框架会判
     # "插件安装失败"(文件其实都在, 重进页面又显示成功)。显式 return 0。
     # [autostart] 开机 boot 时 install() 会重建软链(存储路径自愈), 这里按标志自启。

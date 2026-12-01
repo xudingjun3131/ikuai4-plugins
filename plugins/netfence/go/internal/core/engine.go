@@ -19,14 +19,16 @@ import (
 // Every decision is recorded for behavior audit. This is the concrete meaning
 // of "一体化": a single verdict instead of three uncoordinated products.
 type Engine struct {
-	mu      sync.RWMutex
-	Filter  *FilterList
-	AppID   *AppID
-	Policy  *Policy
-	Threat  *ThreatIntel
-	Audit   *Audit
-	ACL     ACLConfig
-	started time.Time
+	mu       sync.RWMutex
+	Filter   *FilterList
+	AppID    *AppID
+	Policy   *Policy
+	Threat   *ThreatIntel
+	Audit    *Audit
+	ACL      ACLConfig
+	Bypass   *BypassGuard   // 防绕过分类(加密 DNS / VPN / 代理 / Tor)
+	Controls *ControlsState // 安全搜索 + 封堵绕过开关(热替换)
+	started  time.Time
 }
 
 type Config struct {
@@ -47,13 +49,15 @@ func NewEngine(cfg Config) (*Engine, error) {
 		cfg.BlockModeDNS = ActionRedirect
 	}
 	e := &Engine{
-		Filter:  NewFilterList(),
-		AppID:   NewAppID(),
-		Policy:  NewPolicy(DefaultPolicy()...),
-		Threat:  NewThreatIntel(),
-		Audit:   NewAudit(cfg.AuditCap),
-		ACL:     cfg.ACL,
-		started: now(),
+		Filter:   NewFilterList(),
+		AppID:    NewAppID(),
+		Policy:   NewPolicy(DefaultPolicy()...),
+		Threat:   NewThreatIntel(),
+		Audit:    NewAudit(cfg.AuditCap),
+		ACL:      cfg.ACL,
+		Bypass:   NewBypassGuard(nil),
+		Controls: NewControlsState(Controls{}),
+		started:  now(),
 	}
 	if cfg.Dir != "" {
 		if err := e.Reload(cfg.Dir); err != nil {
@@ -86,8 +90,14 @@ func (e *Engine) Reload(dir string) error {
 	if _, _, err := nt.LoadDir(dir + "/threat"); err != nil {
 		return fmt.Errorf("威胁情报: %w", err)
 	}
+	nc, err := LoadControls(dir + "/controls.json")
+	if err != nil {
+		return fmt.Errorf("管控开关: %w", err)
+	}
+	nb := NewBypassGuard(nc.ExtraBypassDomains)
 	e.mu.Lock()
 	e.Filter, e.AppID, e.Policy, e.Threat = nf, na, np, nt
+	e.Bypass, e.Controls = nb, NewControlsState(nc)
 	e.mu.Unlock()
 	return nil
 }
@@ -110,6 +120,7 @@ func (e *Engine) Decide(req Request) Decision {
 	}
 	e.mu.RLock()
 	filter, appid, policy, threat := e.Filter, e.AppID, e.Policy, e.Threat
+	bypass, controls := e.Bypass, e.Controls
 	e.mu.RUnlock()
 
 	// record 只在真实流量下写审计; 预演仍返回完整裁决供 UI 展示。
@@ -151,6 +162,27 @@ func (e *Engine) Decide(req Request) Decision {
 		cat = catFromHint(req.AppHint)
 	}
 
+	// 4b. 防绕过分类(hagezi DoH/VPN/Tor/Proxy Bypass 思路): 公共加密 DNS 端点与
+	// VPN/代理/Tor 域名打标, 让统一策略表可以按类别裁决。只打标不拦截; 开关在
+	// controls.json 的 block_bypass, 与威胁情报一样属高优先级快速路径。
+	bc, bLabel := bypass.Classify(req.Domain)
+	if cat == CatUnknown && bc != CatUnknown {
+		cat = bc
+		if app == "" {
+			app = bLabel
+		}
+	}
+	if controls != nil && controls.BlockBypassEnabled() &&
+		(cat == CatEncryptedDNS || cat == CatProxyBypass || cat == CatVPN ||
+			bc == CatEncryptedDNS || bc == CatProxyBypass) {
+		label := bLabel
+		if label == "" {
+			label = string(cat)
+		}
+		return record(mk(ActionBlock, "bypass", "封堵加密DNS/代理绕过: "+label,
+			"bypass:"+string(cat), app, cat))
+	}
+
 	// 5. unified policy table
 	if r, ok := policy.Evaluate(req, app, cat); ok {
 		return record(mk(r.Action, "policy", "命中策略 "+r.ID+" ("+r.Name+")", "policy:"+r.ID, app, cat))
@@ -185,15 +217,16 @@ func (e *Engine) DecideResolvedIP(req Request, ips []string) (string, bool) {
 
 func catFromHint(h string) Category {
 	switch h {
-	case "ads", "malware", "social", "video", "game", "p2p", "vpn", "work":
+	case "ads", "malware", "social", "video", "game", "p2p", "vpn", "work",
+		"encrypted_dns", "proxy_bypass":
 		return Category(h)
 	}
 	return ""
 }
 
-// RenderACL renders the current L3 enforcement ruleset. Blocked IPs come from
-// threat intel; admin-added subnets come from ACL.BlockIPs.
-func (e *Engine) RenderACL() (string, error) {
+// EffectiveACL 把威胁情报 IP 合并进 ACL 配置, 供预览与下发共用同一份输入,
+// 避免「预览里有的 IP 下发时漏掉」。
+func (e *Engine) EffectiveACL() ACLConfig {
 	e.mu.RLock()
 	c := e.ACL
 	ips := e.Threat.IPs()
@@ -201,7 +234,13 @@ func (e *Engine) RenderACL() (string, error) {
 	merged := append([]string{}, c.BlockIPs...)
 	merged = append(merged, ips...)
 	c.BlockIPs = dedup(merged)
-	return RenderACL(c)
+	return c
+}
+
+// RenderACL renders the current L3 enforcement ruleset. Blocked IPs come from
+// threat intel; admin-added subnets come from ACL.BlockIPs.
+func (e *Engine) RenderACL() (string, error) {
+	return RenderACL(e.EffectiveACL())
 }
 
 func dedup(ss []string) []string {
@@ -217,3 +256,28 @@ func dedup(ss []string) []string {
 }
 
 func (e *Engine) Uptime() time.Duration { return now().Sub(e.started) }
+
+// SafeSearchEnabled / ControlsSnapshot 走 e.mu 读指针, 避免 Reload 整体替换时
+// 与 Decide / DNS 数据面并发读产生数据竞争。
+func (e *Engine) SafeSearchEnabled() bool {
+	e.mu.RLock()
+	c := e.Controls
+	e.mu.RUnlock()
+	return c != nil && c.SafeSearchEnabled()
+}
+
+func (e *Engine) ControlsSnapshot() Controls {
+	e.mu.RLock()
+	c := e.Controls
+	e.mu.RUnlock()
+	if c == nil {
+		return Controls{}
+	}
+	return c.Get()
+}
+
+func (e *Engine) BypassSnapshot() *BypassGuard {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.Bypass
+}

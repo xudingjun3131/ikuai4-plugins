@@ -65,6 +65,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/acl", s.acl)
 	s.mux.HandleFunc("/api/acl/apply", s.aclApply)
 	s.mux.HandleFunc("/api/reload", s.reload)
+	// v1.2.0: 防绕过 / 分类管控 / 强制安全搜索
+	s.mux.HandleFunc("/api/controls", s.controls)
+	s.mux.HandleFunc("/api/bypass", s.bypass)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -97,16 +100,19 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	applied, rev := s.applied, s.policyRev
 	s.mu.Unlock()
 	writeJSON(w, map[string]any{
-		"version":        s.version,
-		"uptime_s":       int(s.eng.Uptime().Seconds()),
-		"lists":          s.eng.Filter.Stats(),
-		"threat":         s.eng.Threat.Stats(),
-		"policy_rules":   len(s.eng.Policy.List()),
-		"app_signatures": len(s.eng.AppID.List()),
-		"audit":          s.eng.Audit.Summary(time.Now().Add(-24 * time.Hour)),
-		"acl_applied":    applied,
-		"policy_rev":     rev,
-		"schedule_tz":    "Asia/Shanghai(+08:00)",
+		"version":           s.version,
+		"uptime_s":          int(s.eng.Uptime().Seconds()),
+		"lists":             s.eng.Filter.Stats(),
+		"threat":            s.eng.Threat.Stats(),
+		"policy_rules":      len(s.eng.Policy.List()),
+		"app_signatures":    len(s.eng.AppID.List()),
+		"audit":             s.eng.Audit.Summary(time.Now().Add(-24 * time.Hour)),
+		"acl_applied":       applied,
+		"policy_rev":        rev,
+		"schedule_tz":       "Asia/Shanghai(+08:00)",
+		"controls":          s.eng.ControlsSnapshot(),
+		"bypass_categories": s.eng.BypassSnapshot().Counts(),
+		"acl_backend":       string(core.DetectACLBackend()),
 	})
 }
 
@@ -314,31 +320,48 @@ func listTxtFiles(dir string) []string {
 	return out
 }
 
-// acl: GET 只渲染(applied:false), 不下发。
+// acl: GET 只渲染(applied:false), 不下发。v1.2.0 起同时给出固件真实后端:
+// 加固固件无 nft / 无 nf_tables, 走 iptables-legacy; 两种规则集都可预览。
 func (s *Server) acl(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w, "GET")
 		return
 	}
+	cfg := s.eng.EffectiveACL()
 	ruleset, err := s.eng.RenderACL()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	legacy, lerr := core.RenderIPTablesLegacy(cfg)
+	if lerr != nil {
+		legacy = "渲染失败: " + lerr.Error()
+	}
+	backend := core.DetectACLBackend()
 	if r.URL.Query().Get("format") == "text" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte(ruleset))
+		want := r.URL.Query().Get("backend")
+		text := ruleset
+		if want == "legacy" || (want == "" && backend == core.BackendIPTables) {
+			text = legacy
+		}
+		_, _ = w.Write([]byte(text))
 		return
 	}
 	s.mu.Lock()
 	applied := s.applied
 	s.mu.Unlock()
-	writeJSON(w, map[string]any{"ruleset": ruleset, "applied": applied,
-		"hint": "仅预览; 确认无误后用 POST /api/acl/apply 下发, DELETE 撤销"})
+	writeJSON(w, map[string]any{
+		"ruleset": ruleset, "ruleset_legacy": legacy,
+		"backend": string(backend), "nftables_available": backend == core.BackendNFTables,
+		"applied": applied,
+		"hint":    "仅预览; 确认无误后用 POST /api/acl/apply 下发, DELETE 撤销",
+	})
 }
 
-// aclApply: POST 带 confirm=true 才真正下发; DELETE 撤销(整表删除)。
+// aclApply: POST 带 confirm=true 才真正下发; DELETE 撤销(自有链/自有表)。
 func (s *Server) aclApply(w http.ResponseWriter, r *http.Request) {
+	cfg := s.eng.EffectiveACL()
 	switch r.Method {
 	case http.MethodPost:
 		var body struct {
@@ -352,31 +375,25 @@ func (s *Server) aclApply(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "需要二次确认: 提交 confirm=true 才会真正下发内核规则", http.StatusBadRequest)
 			return
 		}
-		ruleset, err := s.eng.RenderACL()
+		backend, out, err := core.ApplyACL(cfg)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		out, err := core.ApplyRuleset(ruleset)
-		if err != nil {
-			writeJSON(w, map[string]any{"ok": false, "applied": false, "error": err.Error(), "output": out})
+			writeJSON(w, map[string]any{"ok": false, "applied": false, "backend": string(backend), "error": err.Error(), "output": out})
 			return
 		}
 		s.mu.Lock()
 		s.applied = true
 		s.mu.Unlock()
-		writeJSON(w, map[string]any{"ok": true, "applied": true, "output": out})
+		writeJSON(w, map[string]any{"ok": true, "applied": true, "backend": string(backend), "output": out})
 	case http.MethodDelete:
-		cfg := core.DefaultACLConfig()
-		out, err := core.FlushRuleset(cfg.Table)
+		backend, out, err := core.FlushACL(cfg)
 		if err != nil {
-			writeJSON(w, map[string]any{"ok": false, "error": err.Error(), "output": out})
+			writeJSON(w, map[string]any{"ok": false, "backend": string(backend), "error": err.Error(), "output": out})
 			return
 		}
 		s.mu.Lock()
 		s.applied = false
 		s.mu.Unlock()
-		writeJSON(w, map[string]any{"ok": true, "applied": false, "output": out})
+		writeJSON(w, map[string]any{"ok": true, "applied": false, "backend": string(backend), "output": out})
 	default:
 		methodNotAllowed(w, "POST, DELETE")
 	}
@@ -395,4 +412,58 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
 	s.policyRev++
 	s.mu.Unlock()
 	writeJSON(w, map[string]any{"ok": true})
+}
+
+// controls: GET 读当前开关; PUT 校验 + 原子落盘 + 热重载(不重启进程)。
+// 非法自定义域名直接 400, 不静默丢弃, 避免「以为加了规则其实没生效」。
+func (s *Server) controls(w http.ResponseWriter, r *http.Request) {
+	path := filepath.Join(s.cfgDir, "controls.json")
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, s.eng.ControlsSnapshot())
+	case http.MethodPut, http.MethodPost:
+		var c core.Controls
+		if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+			http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		n, err := c.Normalize()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := core.SaveControls(path, n); err != nil {
+			http.Error(w, "save failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := s.eng.Reload(s.cfgDir); err != nil {
+			http.Error(w, "reload failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "controls": s.eng.ControlsSnapshot()})
+	default:
+		methodNotAllowed(w, "GET, PUT")
+	}
+}
+
+// bypass: GET 返回防绕过分类统计、内置条目、自定义域名与可订阅的上游清单。
+// 只读端点, 未实现的 method 一律 405(不假成功)。
+func (s *Server) bypass(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	g := s.eng.BypassSnapshot()
+	writeJSON(w, map[string]any{
+		"categories":          g.Counts(),
+		"entries":             g.Entries(),
+		"extra":               g.Extras(),
+		"safe_search_targets": core.SafeSearchTargets(),
+		"controls":            s.eng.ControlsSnapshot(),
+		"upstream_lists": map[string]string{
+			"hagezi_doh_vpn_tor_proxy_bypass": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/doh-vpn-proxy-bypass.txt",
+			"hagezi_doh_only":                 "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/doh.txt",
+			"oneoffdallas_dohservers":         "https://raw.githubusercontent.com/oneoffdallas/dohservers/master/list.txt",
+		},
+	})
 }

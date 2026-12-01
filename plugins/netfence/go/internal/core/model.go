@@ -32,15 +32,17 @@ const (
 type Category string
 
 const (
-	CatAds     Category = "ads"
-	CatMalware Category = "malware"
-	CatSocial  Category = "social"
-	CatVideo   Category = "video"
-	CatGame    Category = "game"
-	CatP2P     Category = "p2p"
-	CatVPN     Category = "vpn"
-	CatWork    Category = "work"
-	CatUnknown Category = "unknown"
+	CatAds          Category = "ads"
+	CatMalware      Category = "malware"
+	CatSocial       Category = "social"
+	CatVideo        Category = "video"
+	CatGame         Category = "game"
+	CatP2P          Category = "p2p"
+	CatVPN          Category = "vpn"
+	CatWork         Category = "work"
+	CatEncryptedDNS Category = "encrypted_dns" // 公共 DoH/DoT/DoQ 端点(防绕过)
+	CatProxyBypass  Category = "proxy_bypass"  // VPN/代理/Tor 绕过通道
+	CatUnknown      Category = "unknown"
 )
 
 // Request is one observed client action to be adjudicated. A single Request
