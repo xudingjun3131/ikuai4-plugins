@@ -151,13 +151,42 @@
     </div>
     <div class="card">
       <h2>流量引导（iKuai 侧需单独处理）</h2>
-      <p class="hint">插件只启动 Mihomo 与引擎，<b>不写 iptables / nft / TPROXY / REDIRECT 规则，也不改 iKuai 的 DNS 与路由</b>。默认 mihomo 监听 mixed-port 7890 / socks 7891 / redir 7892（allow-lan=true、bind-address=*），但 LAN 流量默认走 iKuai 原生转发，不会自动进 mihomo —— 这就是「没有流量能进来」的原因。</p>
-      <p class="hint"><b>本机形态唯一可行：客户端显式代理</b> —— 浏览器或系统代理指向 iKuai LAN IP:7890（HTTP/HTTPS 混合）或 7891（SOCKS5），并确认 LAN 到该端口可达。不需要改固件，也不需要另加设备。</p>
+      <p class="hint">插件默认只启动 Mihomo 与引擎，<b>不在开机时自动下发规则</b>。v1.0.11 起随包补齐 3 个与固件 uClibc ABI 匹配的 iptables 用户态扩展（<code>libipt_REDIRECT.so</code> / <code>libxt_TPROXY.so</code> / <code>libxt_socket.so</code>），并在「流量接管」页提供<b>按需</b>下发 REDIRECT(TCP) + TPROXY(UDP) 规则、撤除与校验；未下发时 LAN 流量仍走 iKuai 原生转发，不会自动进 mihomo —— 这就是「没有流量能进来」的原因。</p>
+      <p class="hint"><b>本机形态随时可用：客户端显式代理</b> —— 浏览器或系统代理指向 iKuai LAN IP:7890（HTTP/HTTPS 混合）或 7891（SOCKS5），并确认 LAN 到该端口可达。不需要改固件，也不需要另加设备。</p>
       <p class="hint"><b>iKuai「端口分流」（func stream_ipport）两个选项都不能用在这里</b>：它是策略路由选路（iptables mangle 打 connmark → ip rule / ip route），不是把流量重定向到本机端口。「外网线路」(type=0) 把匹配流量从指定 WAN/VPN/GRE 口直接发出，完全绕过 mihomo；「下一跳网关」(type=1) 是 <code>ip route add default via &lt;网关IP&gt;</code>，把流量交给<b>内网另一台网关设备</b>，填 iKuai 自己的 IP 会成环或不生效，也填不了端口 7892。只有把 mihomo 部署到另一台旁网关、由它做透明代理时，才选「下一跳网关」并填那台设备的内网 IP。</p>
-      <p class="hint"><b>内核能力（解出固件 vmlinux 5.10.194 实证，纠正上一版口径）</b>：xt_TPROXY、xt_socket、nf_nat_redirect、tun 驱动都是 <b>built-in 编进内核</b>（不进 .ko 清单，之前只看 .ko 判成「不支持」是错的）。REDIRECT / TPROXY / TUN 三种透明方案的内核侧都具备。缺的是<b>用户态</b>：<code>libxt_TPROXY.so</code> / <code>libipt_REDIRECT.so</code> / <code>libxt_socket.so</code>（需与固件 uClibc ABI 匹配的 iptables 扩展），以及 <code>nft</code> 二进制。</p>
-      <p class="hint"><b>nftables 加不了</b>：vmlinux 里 nf_tables / nft_do_chain / nft_* 表达式符号 0 命中，内核也没有 nf_tables.ko，即厂商内核根本没编 nftables 子系统；补用户态 nft 工具也无效，除非厂商重编内核。<b>iptables 侧可补</b>：内核目标已在，只差上面三个 uClibc 版扩展 .so；补齐后可下发 REDIRECT / TPROXY 规则。</p>
-      <p class="hint"><b>当前最省事的自动接管路径是 mihomo TUN 模式</b>（内核驱动已 built-in，不需要任何 iptables 扩展）：在面板配置里开 tun.enable + auto-route + dns-hijack，由 mihomo 自己建 tun 设备、配路由、劫持 DNS 接管全局流量。注意 auto-route 会改默认路由，务必真机验证；/dev/net/tun 若不存在需先建设备节点。显式代理（LAN IP:7890 / 7891）始终可用且最安全。</p>
+      <p class="hint"><b>内核能力（解出固件 vmlinux 5.10.194 实证，纠正上一版口径）</b>：xt_TPROXY、xt_socket、nf_nat_redirect、tun 驱动都是 <b>built-in 编进内核</b>（不进 .ko 清单，之前只看 .ko 判成「不支持」是错的）。REDIRECT / TPROXY / TUN 三种透明方案的内核侧都具备；缺的是用户态 iptables 扩展，本版已补齐。</p>
+      <p class="hint"><b>nftables 加不了</b>：vmlinux 里 nf_tables / nft_do_chain / nft_* 表达式符号 0 命中，内核也没有 nf_tables.ko，即厂商内核根本没编 nftables 子系统；补用户态 nft 工具也无效，除非厂商重编内核（硬限制，不造假）。<b>iptables 已补齐</b>：三个 uClibc 扩展随包发布，运行时经 XTABLES_LIBDIR 指向「固件原有 64 个 + 本插件 3 个」的合并目录，不写固件目录，/usr/lib/iptables 只读也能加载；经真固件 userspace（uClibc 1.0.40 + libxtables.so.12 + iptables 1.8.3）实证可加载并解析完整规则集。</p>
+      <p class="hint"><b>TUN 自动接管</b>：内核 tun 驱动已 built-in，面板「配置」页 TUN 组开 tun.enable + auto-route + dns-hijack 即由 mihomo 自建 tun 设备、配路由、劫持 DNS 接管全局流量；install.sh 与「流量接管」页都会确保 /dev/net/tun 设备节点（c 10 200）。注意 auto-route 会改默认路由，务必真机验证；规则应用/撤除与 TUN 二选一，不要同时接管。显式代理（LAN IP:7890 / 7891）始终可用且最安全。</p>
       <p class="hint">另外默认 <code>proxies: []</code>、<code>rules: [MATCH,DIRECT]</code>，需先在 MetaCubeXD 面板导入订阅并写规则，否则流量即使进来也全部直连。</p>
+    </div>
+  </div>
+
+  <!-- 流量接管 (v1.0.11) -->
+  <div v-show="tab==='tp'">
+    <div class="card">
+      <h2>流量接管 · iptables 透明代理 / TUN / nftables 能力</h2>
+      <p class="hint">内核（vmlinux 5.10.194）已 built-in xt_TPROXY / xt_socket / nf_nat_redirect / tun，本版随包补齐固件缺的 3 个 uClibc 用户态扩展。规则按需下发，不在开机自动执行；先在「配置」页设置 redir-port 与 tproxy-port，再回此页应用。</p>
+      <div class="grid">
+        <div class="kv"><div class="k">扩展部署</div><div class="v">{{ (tp.ext_deployed||0) }} / 3 · {{ tp.libdir_ready ? '合并目录就绪' : '未就绪' }}</div></div>
+        <div class="kv"><div class="k">REDIRECT 端口</div><div class="v">{{ tp.redir_port || '未设置' }}</div></div>
+        <div class="kv"><div class="k">TPROXY 端口</div><div class="v">{{ tp.tproxy_port || '未设置' }}</div></div>
+        <div class="kv"><div class="k">规则状态</div><div class="v">{{ tp.rules_active ? '已应用' : '未应用' }}</div></div>
+        <div class="kv"><div class="k">/dev/net/tun</div><div class="v">{{ tp.tun_device ? '存在' : '缺失' }}</div></div>
+        <div class="kv"><div class="k">TUN · auto-route</div><div class="v">{{ tp.tun_auto_route ? '开启（会改默认路由）' : '关闭' }}</div></div>
+        <div class="kv"><div class="k">策略路由 ip rule</div><div class="v">{{ tp.ip_rule ? '存在' : '无' }}</div></div>
+        <div class="kv"><div class="k">nftables</div><div class="v">不可用（内核无 nf_tables）</div></div>
+      </div>
+      <div class="row" style="margin-top:16px">
+        <button class="btn primary" :disabled="tpBusy" @click="tpAct('apply')">应用透明规则</button>
+        <button class="btn danger" :disabled="tpBusy" @click="tpAct('remove')">撤除透明规则</button>
+        <button class="btn" :disabled="tpBusy" @click="tpAct('validate')">校验规则集（不落规则）</button>
+        <button class="btn" :disabled="tpBusy" @click="tpAct('ensure-tun')">创建 /dev/net/tun 节点</button>
+        <button class="btn" @click="loadTp">刷新状态</button>
+      </div>
+      <p class="hint">「应用」下发 nat PREROUTING 的 REDIRECT（TCP）+ mangle PREROUTING 的 TPROXY（UDP，配合 ip rule fwmark 1 / table 100 与 socket 匹配），保留地址段与本机流量自动绕过；所有规则写在 OPENCLASH_TCP / OPENCLASH_UDP 自定义链，撤除可一键清干净。「校验」用 iptables-restore --test 只解析不落规则，便于真机复核。三个扩展经 XTABLES_LIBDIR 指向合并目录加载，不写入固件 /usr/lib/iptables。</p>
+      <p class="hint"><b>nftables 加不了（硬限制）</b>：厂商内核未编 nf_tables 子系统，vmlinux 符号 0 命中、无 nf_tables.ko，补 nft 二进制或 libnftnl 都无效，除非重编内核。iptables 侧内核目标已在，本版补齐用户态扩展后即可用。</p>
+      <p class="hint"><b>与 TUN 二选一</b>：TUN 模式在「配置」页 TUN 组开启 tun.enable / auto-route / dns-hijack，由 mihomo 自建 tun 接管全局，不需要任何 iptables 扩展；/dev/net/tun 节点由 install.sh 与本页按钮确保。auto-route 会改默认路由，务必真机验证。显式代理（LAN IP:7890 / 7891）始终最安全。</p>
+      <p class="hint" v-if="tp.error" style="color:#b91c1c">状态读取失败：{{ tp.error }}</p>
     </div>
   </div>
 
@@ -407,7 +436,7 @@ new Vue({
   data(){
     return {
       tabs:[{id:'home',name:'概览'},{id:'subs',name:'订阅'},{id:'conn',name:'连接/规则'},
-            {id:'logs',name:'日志'},{id:'backup',name:'备份'},{id:'adv',name:'高级'}],
+            {id:'tp',name:'流量接管'},{id:'logs',name:'日志'},{id:'backup',name:'备份'},{id:'adv',name:'高级'}],
       tab:'home', msg:'', msgOk:true,
       dashInfo:{}, dashBusy:false, customRulesText:'', customRulesCount:0,
       status:0, autostart:false, apiUp:false, coreRunning:false, version:'-', coreVersion:'-',
@@ -418,14 +447,14 @@ new Vue({
       cfgGroups:CFG_GROUPS, cfgFieldCount:cfgAllFields().length, cfgForm:makeCfgForm(),
       qf:{mixed_port:7890,socks_port:7891,redir_port:7892,allow_lan:true},
       groups:{}, conns:[], rules:[], delayResult:null,
-      logSource:'core', logLines:200, logText:'', timer:null
+      logSource:'core', logLines:200, logText:'', timer:null, tp:{}, tpBusy:false
     }
   },
   computed:{
     apiBase(){ return '/plugin_proxy/openclash'; },
     dashMxd(){ return this.apiBase + '/ui/'; }
   },
-  mounted(){ this.refreshAll(); this.loadDashInfo(); this.loadCustomRules(); this.timer=setInterval(()=>this.loadStatus(),15000); },
+  mounted(){ this.refreshAll(); this.loadDashInfo(); this.loadCustomRules(); this.loadTp(); this.timer=setInterval(()=>this.loadStatus(),15000); },
   beforeDestroy(){ clearInterval(this.timer); },
   methods:{
     openPanel(){ window.location.href=this.dashMxd; },
@@ -434,6 +463,15 @@ new Vue({
     resetDashboard(){ var self=this; this.jpost('/api/dashboard',{},'DELETE').then(function(){ self.note('已回退到内嵌面板'); self.loadDashInfo(); }).catch(function(e){ self.note('回退失败: '+e,false); }); },
     loadCustomRules(){ var self=this; this.jget('/api/rules/custom').then(function(d){ self.customRulesText=(d&&d.text)||''; self.customRulesCount=(d&&d.count)||0; }).catch(function(e){ self.note('自定义规则读取失败: '+e,false); }); },
     saveCustomRules(){ var self=this; this.jpost('/api/rules/custom',{text:this.customRulesText},'PUT').then(function(d){ self.note('自定义规则已保存并热重载（'+(d.count||0)+' 条）'); self.loadCustomRules(); self.loadRules(); }).catch(function(e){ self.note('规则保存失败: '+e,false); }); },
+    // ---- 流量接管 (v1.0.11) ----
+    loadTp(){ var self=this; this.jget('/api/transparent').then(function(d){ self.tp=d||{}; }).catch(function(e){ self.tp={error:String(e)}; }); },
+    tpAct(act){
+      var self=this; if(self.tpBusy) return; self.tpBusy=true;
+      this.jpost('/api/transparent',{action:act}).then(function(d){
+        self.note(d&&d.ok===false?('操作失败: '+(d.error||'未知错误')):('已执行 '+act), d&&d.ok!==false);
+        self.loadTp();
+      }).catch(function(e){ self.note('操作失败: '+e,false); }).then(function(){ self.tpBusy=false; });
+    },
     note(t,ok){ this.msg=t; this.msgOk=ok!==false; setTimeout(()=>{if(this.msg===t)this.msg=''},8000); },
     api(path,opt){
       var self=this;
@@ -537,7 +575,7 @@ new Vue({
         cb && cb(res,self);
       });
     },
-    refreshAll(){ this.loadStatus(); this.loadSubs(); this.loadConfigRaw(); this.loadConfigItems(); this.loadSettings(); this.loadProxies(); this.loadConns(); this.loadRules(); this.loadLogs(); },
+    refreshAll(){ this.loadStatus(); this.loadSubs(); this.loadConfigRaw(); this.loadConfigItems(); this.loadSettings(); this.loadProxies(); this.loadConns(); this.loadRules(); this.loadLogs(); this.loadTp(); },
     loadStatus(){
       var self=this;
       this.call('show',{TYPE:'data'},function(res){

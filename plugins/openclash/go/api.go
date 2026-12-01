@@ -4,12 +4,14 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -109,6 +111,10 @@ func (a *App) buildAPIMux() http.Handler {
 	m.HandleFunc("GET /api/groups/{name}/delay", a.hGroupDelay)
 	m.HandleFunc("GET /api/proxies/{name}/delay", a.hProxyDelay)
 	m.HandleFunc("PATCH /api/configs", a.hPatchConfigs)
+
+	// 流量接管 (v1.0.11): 3 个 uClibc iptables 扩展 + REDIRECT/TPROXY 规则 + TUN 节点
+	m.HandleFunc("GET /api/transparent", a.hTransparentGet)
+	m.HandleFunc("POST /api/transparent", a.hTransparentPost)
 
 	// 面板在线更新(第三方 MetaCubeXD 有独立版本迭代) + 自定义规则写回 config.yaml
 	m.HandleFunc("GET /api/dashboard", a.hDashboardInfo)
@@ -616,4 +622,73 @@ func (a *App) hClashRaw(w http.ResponseWriter, r *http.Request) {
 		path += "?" + r.URL.RawQuery
 	}
 	a.forward(w, r.Method, path, r.Body, 20*time.Second)
+}
+
+// ---------------------------------------------------------------- 流量接管 (v1.0.11)
+// 透明代理规则 / TUN 设备节点 / 能力状态全部由 script/transparent.sh 落地。引擎只做
+// 动作白名单校验 + 带超时转发，脚本 stdout 约定为一行 JSON，其余诊断写日志文件。
+// 这样 Go 侧不硬编码任何 iptables 规则，部署形态（XTABLES_LIBDIR 合并目录）可独立演进。
+func (a *App) transparentScript() string {
+	return filepath.Join(a.InstallDir, "script", "transparent.sh")
+}
+
+func (a *App) runTransparent(action string) (map[string]any, error) {
+	script := a.transparentScript()
+	st, err := os.Stat(script)
+	if err != nil || st.IsDir() {
+		return nil, fmt.Errorf("transparent.sh 不存在: %s", script)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/bash", script, action)
+	cmd.Env = append(os.Environ(),
+		"OC_DATA_DIR="+a.DataDir,
+		"OC_INSTALL_DIR="+a.InstallDir,
+	)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if ctx.Err() == context.DeadlineExceeded {
+		return nil, fmt.Errorf("transparent.sh 执行超时 (20s)")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("transparent.sh 执行失败: %v %s", err, strings.TrimSpace(stderr.String()))
+	}
+	var m map[string]any
+	trimmed := bytes.TrimSpace(out)
+	if len(trimmed) == 0 || json.Unmarshal(trimmed, &m) != nil {
+		return nil, fmt.Errorf("transparent.sh 输出非 JSON: %s", strings.TrimSpace(string(out)))
+	}
+	return m, nil
+}
+
+func (a *App) hTransparentGet(w http.ResponseWriter, r *http.Request) {
+	m, err := a.runTransparent("status")
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, m)
+}
+
+func (a *App) hTransparentPost(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, "请求体解析失败: "+err.Error())
+		return
+	}
+	switch req.Action {
+	case "apply", "remove", "validate", "ensure-tun", "status":
+	default:
+		fail(w, http.StatusBadRequest, "未知动作: "+req.Action)
+		return
+	}
+	m, err := a.runTransparent(req.Action)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, m)
 }

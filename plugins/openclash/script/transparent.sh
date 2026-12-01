@@ -1,0 +1,197 @@
+#!/bin/bash
+# OpenClash v1.0.11 · 透明流量接管（iptables REDIRECT/TPROXY + TUN 设备节点）
+# 由 Go 引擎 /api/transparent 调用，动作: status | validate | apply | remove | ensure-tun
+# 约定: stdout 只输出一行 JSON（引擎解析）；诊断日志写 $LOG（stderr 不用）。
+#
+# 背景（解出固件 vmlinux 5.10.194 实证）:
+#  - 内核 built-in xt_TPROXY / xt_socket / nf_nat_redirect / tun，不进 .ko 清单
+#  - 固件 usr/lib/iptables 64 个 .so 缺 libipt_REDIRECT.so / libxt_TPROXY.so /
+#    libxt_socket.so（uClibc ABI），本插件随包带在 ext/ 目录
+#  - 不写固件目录：把固件 64 个原有扩展 + 本插件 3 个合并进插件数据目录，
+#    经 XTABLES_LIBDIR 指过去（iptables 1.8.3 libxtables 支持该环境变量），
+#    因此 /usr/lib/iptables 只读也能用
+#  - nftables 加不了：内核无 nf_tables 子系统，如实标注，不造假
+set -u
+
+OC_DATA_DIR="${OC_DATA_DIR:-${EXT_PLUGIN_CONFIG_DIR:-/tmp}/openclash}"
+OC_INSTALL_DIR="${OC_INSTALL_DIR:-$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)}"
+CFG="$OC_DATA_DIR/config.yaml"
+EXTDIR="$OC_INSTALL_DIR/ext"
+LIBDIR="$OC_DATA_DIR/xtables_lib"
+LOG="$OC_DATA_DIR/logs/transparent.log"
+RULES="$OC_DATA_DIR/transparent.rules"
+STATE="$OC_DATA_DIR/transparent.state"
+
+IPT="${OC_IPT:-/usr/sbin/iptables}"
+IP="${OC_IP:-/sbin/ip}"
+IPTRESTORE="${OC_IPTRESTORE:-/usr/sbin/iptables-restore}"
+
+MARK=1
+TABLE=100
+TCP_CHAIN=OPENCLASH_TCP
+UDP_CHAIN=OPENCLASH_UDP
+BYPASS="0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4"
+EXT_NAMES="libipt_REDIRECT.so libxt_TPROXY.so libxt_socket.so"
+
+mkdir -p "$OC_DATA_DIR/logs" 2>/dev/null
+log(){ printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null; }
+
+jout(){ printf '%s\n' "$1"; }
+fail_json(){ jout "{\"ok\":false,\"action\":\"${ACTION:-unknown}\",\"error\":\"$1\"}"; log "FAIL: $1"; }
+
+# ---- 端口 / TUN 开关：从 config.yaml 顶层标量读取（只取数字/布尔，不引入任意字符串）----
+cfg_num(){
+  [ -f "$CFG" ] || { printf '0'; return; }
+  awk -v k="$1" '
+    $0 ~ "^[[:space:]]*"k"[[:space:]]*:" { v=$0; sub(/^[^:]*:[[:space:]]*/,"",v); gsub(/[^0-9]/,"",v); print (v==""?0:v); exit }
+  ' "$CFG" | head -1
+}
+cfg_flag(){
+  [ -f "$CFG" ] || { printf '0'; return; }
+  if awk -v k="$1" '$0 ~ "^[[:space:]]*"k"[[:space:]]*:" { v=$0; if (v ~ /true|yes|1/) print 1; else print 0; exit }' "$CFG" | grep -q 1; then printf '1'; else printf '0'; fi
+}
+# 只取 tun: 顶层块内的键，避免和 dns.enable / 其他块同名键混淆
+cfg_tun_flag(){
+  [ -f "$CFG" ] || { printf '0'; return; }
+  local v
+  v=$(awk -v k="$1" '
+    /^tun[[:space:]]*:/ {intun=1; next}
+    intun && /^[^[:space:]#]/ {intun=0}
+    intun && $0 ~ "^[[:space:]]*"k"[[:space:]]*:" { if ($0 ~ /true|yes/) print 1; else print 0; exit }
+  ' "$CFG" | head -1)
+  [ -n "$v" ] && printf '%s' "$v" || printf '0'
+}
+
+# ---- 合并 xtables 扩展目录 ----
+ensure_libdir(){
+  mkdir -p "$LIBDIR" 2>/dev/null || return 1
+  local f b
+  for f in /usr/lib/iptables/*.so; do
+    [ -f "$f" ] || continue
+    b=$(basename "$f")
+    [ -f "$LIBDIR/$b" ] || cp "$f" "$LIBDIR/$b" 2>/dev/null
+  done
+  # 本插件 3 个扩展始终以包内版本为准（升级后自动刷新）
+  for b in $EXT_NAMES; do
+    [ -f "$EXTDIR/$b" ] && cp -f "$EXTDIR/$b" "$LIBDIR/$b" 2>/dev/null
+  done
+  export XTABLES_LIBDIR="$LIBDIR"
+  return 0
+}
+ext_count(){
+  local n=0 b
+  for b in $EXT_NAMES; do [ -f "$LIBDIR/$b" ] && n=$((n+1)); done
+  printf '%s' "$n"
+}
+
+# ---- 生成待校验规则集（iptables-restore --test 用，不落规则）----
+gen_rules(){
+  local redir="$1" tproxy="$2" d
+  {
+    printf '*nat\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n' "$TCP_CHAIN"
+    printf -- '-A PREROUTING -p tcp -j %s\n' "$TCP_CHAIN"
+    for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
+    if [ "$redir" != "0" ]; then printf -- '-A %s -p tcp -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$redir"; fi
+    printf 'COMMIT\n*mangle\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n' "$UDP_CHAIN"
+    printf -- '-A PREROUTING -j %s\n' "$UDP_CHAIN"
+    printf -- '-A %s -m socket --transparent -j RETURN\n' "$UDP_CHAIN"
+    for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
+    if [ "$tproxy" != "0" ]; then printf -- '-A %s -p udp -j TPROXY --on-port %s --on-ip 0.0.0.0 --tproxy-mark %s\n' "$UDP_CHAIN" "$tproxy" "$MARK"; fi
+    printf 'COMMIT\n'
+  } > "$RULES" 2>/dev/null
+}
+
+ipt(){ "$IPT" "$@" >>"$LOG" 2>&1; }
+
+# ---- 撤除（幂等：跳链、链、策略路由全清）----
+do_remove(){
+  ensure_libdir
+  local i
+  for i in 1 2 3 4 5 6 7 8; do ipt -t nat    -D PREROUTING -p tcp -j "$TCP_CHAIN" || break; done
+  for i in 1 2 3 4 5 6 7 8; do ipt -t mangle -D PREROUTING        -j "$UDP_CHAIN" || break; done
+  ipt -t nat    -F "$TCP_CHAIN"; ipt -t nat    -X "$TCP_CHAIN"
+  ipt -t mangle -F "$UDP_CHAIN"; ipt -t mangle -X "$UDP_CHAIN"
+  "$IP" rule  del fwmark "$MARK" table "$TABLE" >>"$LOG" 2>&1
+  "$IP" route del local 0.0.0.0/0 dev lo table "$TABLE" >>"$LOG" 2>&1
+  rm -f "$STATE"
+  log "removed"
+  return 0
+}
+
+# ---- 应用 ----
+do_apply(){
+  ensure_libdir || { fail_json "无法建立 xtables 扩展目录"; return 1; }
+  local redir tproxy d
+  redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port)
+  [ -n "$redir" ]   || redir=0
+  [ -n "$tproxy" ]  || tproxy=0
+  if [ "$redir" = "0" ] && [ "$tproxy" = "0" ]; then
+    fail_json "config.yaml 未配置 redir-port 或 tproxy-port，请先在配置页开启透明端口"; return 1
+  fi
+  if [ "$(ext_count)" -lt 3 ]; then
+    fail_json "三个 iptables 用户态扩展未齐备，无法下发透明规则"; return 1
+  fi
+  gen_rules "$redir" "$tproxy"
+  "$IPTRESTORE" --test "$RULES" >>"$LOG" 2>&1 || { fail_json "规则集校验未通过，详见 transparent.log"; return 1; }
+  do_remove
+  if [ "$redir" != "0" ]; then
+    ipt -t nat -N "$TCP_CHAIN"
+    for d in $BYPASS; do ipt -t nat -A "$TCP_CHAIN" -d "$d" -j RETURN; done
+    ipt -t nat -A "$TCP_CHAIN" -p tcp -j REDIRECT --to-ports "$redir" || { fail_json "REDIRECT 规则下发失败"; return 1; }
+    ipt -t nat -I PREROUTING 1 -p tcp -j "$TCP_CHAIN" || { fail_json "nat 跳链下发失败"; return 1; }
+  fi
+  if [ "$tproxy" != "0" ]; then
+    "$IP" rule  add fwmark "$MARK" table "$TABLE" >>"$LOG" 2>&1
+    "$IP" route add local 0.0.0.0/0 dev lo table "$TABLE" >>"$LOG" 2>&1
+    ipt -t mangle -N "$UDP_CHAIN"
+    ipt -t mangle -A "$UDP_CHAIN" -m socket --transparent -j RETURN || { fail_json "socket 匹配规则下发失败"; return 1; }
+    for d in $BYPASS; do ipt -t mangle -A "$UDP_CHAIN" -d "$d" -j RETURN; done
+    ipt -t mangle -A "$UDP_CHAIN" -p udp -j TPROXY --on-port "$tproxy" --on-ip 0.0.0.0 --tproxy-mark "$MARK" || { fail_json "TPROXY 规则下发失败"; return 1; }
+    ipt -t mangle -I PREROUTING 1 -j "$UDP_CHAIN" || { fail_json "mangle 跳链下发失败"; return 1; }
+  fi
+  printf 'redir=%s tproxy=%s\n' "$redir" "$tproxy" > "$STATE"
+  log "applied redir=$redir tproxy=$tproxy"
+  return 0
+}
+
+# ---- TUN 设备节点 ----
+do_ensure_tun(){
+  if [ -e /dev/net/tun ]; then jout "{\"ok\":true,\"action\":\"ensure-tun\",\"tun_device\":1,\"note\":\"节点已存在\"}"; return 0; fi
+  mkdir -p /dev/net 2>/dev/null
+  mknod /dev/net/tun c 10 200 2>>"$LOG" || { fail_json "创建 /dev/net/tun 失败（需 root，且 /dev 可写）"; return 1; }
+  chmod 0666 /dev/net/tun 2>>"$LOG"
+  jout "{\"ok\":true,\"action\":\"ensure-tun\",\"tun_device\":1,\"note\":\"节点已创建 c 10 200\"}"
+  log "created /dev/net/tun"
+  return 0
+}
+
+do_status(){
+  ensure_libdir
+  local redir tproxy tundev tunen autoroute active=0 iprule=0 iproute=0 ec libready=0
+  redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port)
+  [ -n "$redir" ]  || redir=0
+  [ -n "$tproxy" ] || tproxy=0
+  [ -e /dev/net/tun ] && tundev=1 || tundev=0
+  tunen=$(cfg_tun_flag enable); autoroute=$(cfg_tun_flag auto-route)
+  [ -f "$STATE" ] && active=1
+  "$IP" rule show 2>/dev/null | grep -q "fwmark" && iprule=1
+  "$IP" route show table "$TABLE" 2>/dev/null | grep -q "local default" && iproute=1
+  ec=$(ext_count)
+  [ -d "$LIBDIR" ] && libready=1
+  jout "{\"ok\":true,\"action\":\"status\",\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\"}"
+}
+
+ACTION="${1:-status}"
+case "$ACTION" in
+  status)      do_status ;;
+  validate)    ensure_libdir || { fail_json "无法建立 xtables 扩展目录"; exit 1; }; \
+               redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port); \
+               [ -n "$redir" ] || redir=0; [ -n "$tproxy" ] || tproxy=0; \
+               if [ "$redir" = "0" ] && [ "$tproxy" = "0" ]; then fail_json "config.yaml 未配置 redir-port 或 tproxy-port"; exit 1; fi; \
+               gen_rules "$redir" "$tproxy"; \
+               if "$IPTRESTORE" --test "$RULES" >>"$LOG" 2>&1; then jout "{\"ok\":true,\"action\":\"validate\",\"ext_deployed\":$(ext_count),\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"note\":\"规则集解析通过，未落任何规则\"}"; else fail_json "规则集校验未通过，详见 transparent.log"; fi ;;
+  apply)       do_apply && do_status ;;
+  remove)      do_remove && do_status ;;
+  ensure-tun)  do_ensure_tun ;;
+  *)           fail_json "未知动作: $ACTION" ;;
+esac

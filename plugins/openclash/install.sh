@@ -21,6 +21,15 @@ install()
     mkdir -p $EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/logs
     mkdir -p /tmp/iktmp/plugin_web
 
+    # [v1.0.11] 内核 tun 驱动已 built-in，但设备节点 /dev/net/tun 未必存在。
+    # 幂等自建 c 10 200；失败不阻断安装（真机复核项，页面另有「创建节点」按钮）。
+    if [ ! -e /dev/net/tun ]; then
+        mkdir -p /dev/net 2>/dev/null
+        mknod /dev/net/tun c 10 200 2>/dev/null && chmod 0666 /dev/net/tun 2>/dev/null
+    fi
+    # [v1.0.11] 3 个 uClibc iptables 扩展随包放在 ext/，运行时由 transparent.sh
+    # 合并进 XTABLES_LIBDIR 目录加载，不写固件 /usr/lib/iptables（可能只读）。
+
     # 升级分支: 先停旧引擎, 保留数据目录
     /usr/ikuai/function/plugin_$PLUGIN_NAME stop >/dev/null 2>&1
 
