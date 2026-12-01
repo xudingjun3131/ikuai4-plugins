@@ -2,11 +2,11 @@
     "name": "openclash",
     "alias": "OpenClash",
     "manufacturer": "iKuai",
-    "version": "1.0.6",
+    "version": "1.0.7",
     "type": "external",
     "upgradetype": "upgrade",
     "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与双 Dashboard(MetaCubeXD / YACD), 提供订阅管理、配置编辑与校验、模式切换、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新。管理口只绑本机回环, 页面经固件同源代理访问。",
-    "releasenotes": "v1.0.6 配置项大幅细化, 由 19 个控件扩到 56 个, 改为声明式 schema 驱动。分组覆盖: 运行模式与日志等级; 核心开关含 allow-lan ipv6 unify-delay tcp-concurrent geodata-mode find-process-mode auto-detect-interface routing-mark global-client-fingerprint 与 profile 两项; 入站与透明代理含 mixed-port port socks-port redir-port tproxy-port bind-address 以及 iptables.enable 与 iptables.tproxy-port, 明确 REDIRECT TPROXY TUN 三种透明代理实现; DNS 与 fake-ip 含 enable enhanced-mode listen ipv6 prefer-h3 use-system-hosts respect-rules fake-ip-range fake-ip-filter fake-ip-filter-mode default-nameserver nameserver fallback proxy-server-nameserver 与 fallback-filter 两项; TUN 含 enable stack device mtu auto-route auto-detect-interface strict-route endpoint-independent-nat dns-hijack route-exclude-address route-include-address include-interface exclude-interface; Sniffer 含 enable override-destination parse-pure-ip force-domain skip-domain HTTP 嗅探端口与 TLS insecure。按反馈默认不使用 fake-ip: 配置未写 enhanced-mode 时表单默认 redir-host 返回真实 IP, 顶部状态条绿色显示未启用 fake-ip, 若当前是 fake-ip 则橙色提示并提供一键 切到 redir-host（不用 fake-ip）并保存 按钮, 切走时清除 dns.fake-ip-filter 并保留其余键。保存走 GET 与 PUT /api/config 全量 map 回写, 只覆盖 schema 列出的点分路径, 支持 dns 与 tun 与 sniffer 与 iptables 与 profile 的嵌套键, 未列出的复杂键如 dns.nameserver-policy 与 proxies rules secret 原样保留, 端口或数字填 0 与空文本与空多行表示删除该键, 空嵌套对象自动清理。后端照旧做内核 -t 校验、备份 config.yaml.bak、热重载。真 Chromium 加载固件自带 Vue 2 与真实 CSS 跑 14 项判据全过: 默认 redir-host、56 个控件、fake-ip 与 TUN 与三种透明代理字段齐、一键切走删 filter 且保留未知键、三模式 PATCH 仍生效、嵌套路径正确写入。Go 回归 vet race 与静态门禁全绿, v1.0.2 parseResp 七分支回归全过。升级走保留配置分支, 订阅与配置不丢。",
+    "releasenotes": "v1.0.7 把控制面板提升为默认主入口: 打开插件页即显示 MetaCubeXD/YACD 面板(iframe 内嵌, 可切换与新窗口打开), 运行模式 rule/global/direct、日志等级、策略组选节点、延迟测试、连接与规则提供者全部在面板操作。面板经引擎同源反代到 Mihomo RESTful 并自动注入密钥, 无需手填。「配置」页改名为「文件配置」并明确只负责写 config.yaml 的内容(DNS/fake-ip/TUN/透明代理端口/订阅/备份/端口), 面板不编辑 YAML 全文。构建机实证: 真 mihomo v1.19.34 三档模式切换均 204 且 GET /configs 回读一致并同步回 config.yaml, 日志等级同理, Chromium 真加载面板无错。升级走保留配置分支, 订阅与配置不丢。",
     "arch": [
         "x86_64"
     ],

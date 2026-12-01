@@ -71,6 +71,11 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.serveDashboard(w, r2, "yacd", strings.TrimPrefix(p, "/yacd/"))
 	case strings.HasPrefix(p, "/api/") || p == "/api":
 		a.apiMux.ServeHTTP(w, r2)
+	case r2.Method == http.MethodPatch && p == "/clash/configs":
+		// 面板(MetaCubeXD/YACD)切模式/日志等级走的是 Mihomo 原生 PATCH /configs,
+		// 这里复用 /api/configs 的 handler: 转发到内核 + 成功后把 mode/log-level
+		// 同步回 config.yaml, 保证面板切换即时生效且刷新/重启不回退。
+		a.hPatchConfigs(w, r2)
 	default:
 		// 未知路径一律转给内核: 面板若用同源根路径调 API 也能工作
 		a.coreProxy.ServeHTTP(w, r2)
