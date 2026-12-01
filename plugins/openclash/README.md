@@ -9,7 +9,6 @@
 | `bins/mihomo-x86_64` | MetaCubeX/mihomo v1.19.34 `compatible` 静态二进制（PT_INTERP 为空） |
 | `bins/openclash-x86_64` | Go 静态控制面 `openclashd`（`CGO_ENABLED=0`），版本由 `-X main.Version` 注入 |
 | `go/webui/mxd` | MetaCubeXD v1.278.0 `compressed-dist.tgz` 解包内容 |
-| `go/webui/yacd` | YACD v0.3.8 `yacd.tar.xz` 的 `public/` 内容 |
 | `html/index.html` | 插件管理页（订阅 / 配置 / 代理 / 连接 / 日志 / 备份 / 高级） |
 | `script/service.sh` | 框架服务契约：start / stop / restart / reload / show / set_auto_start / set_ports / refresh_sub |
 | `install.sh` | 建立 www / function 软链；升级保留 `$EXT_PLUGIN_CONFIG_DIR/openclash` |
@@ -22,7 +21,6 @@
 浏览器 ──/plugin_proxy/openclash/──> OpenResty ──127.0.0.1:19091──> openclashd
                                           │
                                           ├─ /ui/*            → MetaCubeXD（内嵌静态）
-                                          ├─ /yacd/*          → YACD（内嵌静态）
                                           ├─ /api/*           → 控制面 REST API
                                           └─ /clash/*         → ReverseProxy → 127.0.0.1:9090（Mihomo RESTful）
                                                                Authorization 在代理层注入，密钥不出现在前端
@@ -31,7 +29,9 @@
 - `openclashd` 用端口文件 `/tmp/iktmp/plugin_web/openclash` 告诉固件同源代理目标端口。
 - 管理口在新固件（`BUILD_DATE >= 202611181800`）只绑 `127.0.0.1`，旧固件绑 `0.0.0.0`。
 - 内核以 `-ext-ctl 127.0.0.1:9090 -secret <随机>` 启动，覆盖 config.yaml 里的同名项，避免用户改配置后控制面失联。
-- MetaCubeXD 的 `config.js` 与 YACD `#app[data-base-url]` 在服务端注入同源后端地址，打开面板免配置。
+- MetaCubeXD 的 `config.js` 在服务端注入同源后端地址，打开面板免配置；v1.0.8 起只保留 MetaCubeXD，不再内置 YACD。
+- 面板可在线更新：引擎从上游 GitHub Release 拉 `compressed-dist.tgz` 解压到 `<DataDir>/webui/mxd/`（存储卷、升级保留），`serveDashboard` 优先读外部目录、缺失回退内嵌；`DELETE /api/dashboard` 可回退。
+- 面板 `PATCH /configs` 的运行时键由引擎同步写回 `config.yaml`（`external-controller` / `secret` 跳过），重启不回退。自定义规则走 `GET|PUT /api/rules/custom` 写 `rules` 并热重载。
 
 ## 功能
 
@@ -65,5 +65,6 @@ python3 build.py .verify-oneplug .verify-out    # 单插件打包（第一个参
 
 ## 版本
 
+- 1.0.8 — 只保留 MetaCubeXD；面板配置写回 config.yaml、面板在线更新、自定义规则、概览按钮状态互斥、流量引导说明。前端撤销独立控制面板 tab，概览跳转。
 - 1.0.0 — 首个版本：`mihomo v1.19.34` + `MetaCubeXD v1.278.0` + `YACD v0.3.8`，x86_64。
 - 仅 `arch: ["x86_64"]`；arm64 / mipsle 需要对应架构的 mihomo 静态二进制与 `bin` 映射后另行发布。

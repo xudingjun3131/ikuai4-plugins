@@ -18,16 +18,16 @@ import (
 )
 
 type Subscription struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	URL         string `json:"url"`
-	Enabled     bool   `json:"enabled"`
-	ConvertURL  string `json:"convert_url"`
-	UpdatedAt   string `json:"updated_at"`
-	LastError   string `json:"last_error"`
-	ProxyCount  int    `json:"proxy_count"`
-	GroupCount  int    `json:"group_count"`
-	RuleCount   int    `json:"rule_count"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Enabled    bool   `json:"enabled"`
+	ConvertURL string `json:"convert_url"`
+	UpdatedAt  string `json:"updated_at"`
+	LastError  string `json:"last_error"`
+	ProxyCount int    `json:"proxy_count"`
+	GroupCount int    `json:"group_count"`
+	RuleCount  int    `json:"rule_count"`
 }
 
 type Settings struct {
@@ -88,7 +88,7 @@ func (s *Store) Load() error {
 	if s.Settings.UserAgent == "" {
 		s.Settings.UserAgent = "clash-verge/v1.7.0"
 	}
-	if s.Settings.Dashboard == "" {
+	if s.Settings.Dashboard != "metacubexd" {
 		s.Settings.Dashboard = "metacubexd"
 	}
 	return nil

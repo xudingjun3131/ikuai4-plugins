@@ -90,6 +90,12 @@
   .cfg-warn.ok{background:#f0fdf4;border-color:#bbf7d0;color:#166534}
   .cfg-grid textarea.code{grid-column:span 3;min-height:62px}
   .cfg-grid .lb{font-size:13px;color:#4b5563}
+  /* 状态互斥按钮配色: 启动=绿(转入运行), 停止=红(转入停止), 重启/重载=中性 */
+  .btn.go{background:#2e9e5b;border-color:#2e9e5b;color:#fff}
+  .btn.go:hover{filter:brightness(.94)}
+  .btn.danger{background:#d94a4a;border-color:#d94a4a;color:#fff}
+  .btn.danger:hover{filter:brightness(.94)}
+  textarea.in.code{width:100%;min-height:180px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.6}
 </style>
 </head>
 <body>
@@ -106,22 +112,6 @@
   </div>
 
   <div v-if="msg" class="msg" :class="msgOk?'ok':'bad'">{{ msg }}</div>
-
-  <!-- 控制面板（默认主入口：运行时控制全部交给面板） -->
-  <div v-show="tab==='panel'">
-    <div class="card">
-      <div class="row" style="align-items:center">
-        <b style="font-size:15px">控制面板</b>
-        <button class="btn" :class="{primary:panelDash==='metacubexd'}" @click="panelDash='metacubexd'">MetaCubeXD</button>
-        <button class="btn" :class="{primary:panelDash==='yacd'}" @click="panelDash='yacd'">YACD</button>
-        <span style="flex:1"></span>
-        <a class="btn" :href="panelSrc" target="_blank" rel="noopener">新窗口打开</a>
-      </div>
-      <p class="hint" style="margin:8px 0 0">面板已由引擎预置后端地址并自动注入密钥, 直接可用。运行模式(rule/global/direct)、日志等级、策略组选节点、延迟测试、连接与规则提供者都在面板里操作, 即时生效; 模式与日志等级会自动写回 config.yaml, 刷新不回退。</p>
-    </div>
-    <iframe :src="panelSrc" style="width:100%;height:calc(100vh - 215px);min-height:620px;border:1px solid #e5e7eb;border-radius:8px;background:#fff"></iframe>
-    <p class="hint" style="margin-top:8px">只有需要写入 config.yaml 的文件级配置(DNS/fake-ip、TUN、透明代理端口、订阅导入、备份、端口设置)才进「文件配置」等页; 面板不编辑 YAML 全文。</p>
-  </div>
 
   <!-- 概览 -->
   <div v-show="tab==='home'">
@@ -141,30 +131,29 @@
         <label class="lb">开机自启动</label>
         <button class="btn" :class="{primary:autostart}" @click="toggleAuto">{{ autostart ? '已开启' : '已关闭' }}</button>
         <span style="flex:1"></span>
-        <button class="btn primary" @click="coreAct('start')">启动</button>
-        <button class="btn" @click="coreAct('stop')">停止</button>
-        <button class="btn" @click="coreAct('restart')">重启</button>
-        <button class="btn" @click="coreAct('reload')">重载配置</button>
+        <button v-if="!status" class="btn go" @click="coreAct('start')">启动</button>
+        <template v-else>
+          <button class="btn danger" @click="coreAct('stop')">停止</button>
+          <button class="btn" @click="coreAct('restart')">重启</button>
+          <button class="btn" @click="coreAct('reload')">重载配置</button>
+        </template>
+      </div>
+      <p class="hint">启动 / 停止 / 重启按当前状态互斥显示：停止态只给「启动」（绿），运行态只给「停止」（红）与「重启」「重载」；颜色与顶部状态徽章一致，不会同时出现互相矛盾的按钮。</p>
+    </div>
+    <div class="card">
+      <h2>MetaCubeXD 控制面板</h2>
+      <p class="hint">运行模式（rule / global / direct）、日志等级、各端口、allow-lan / ipv6 / TUN / Sniffer、策略组选节点、延迟测试、连接与规则提供者全部在面板里操作。面板改的运行时键由引擎同步写回 config.yaml，重启不回退；external-controller 与 secret 由插件固定，不要在面板里改。</p>
+      <div class="row" style="margin-top:12px">
+        <a class="btn go" :href="dashMxd" target="_blank" rel="noopener">打开控制面板（新窗口）</a>
+        <button class="btn primary" @click="openPanel">当前窗口跳转</button>
+        <span class="hint" style="margin:0">面板版本 {{ dashInfo.version || dashInfo.embedded_version || '-' }}（{{ dashInfo.source || '-' }}） · 引擎 {{ version }} · 内核 {{ coreVersion || '-' }}</span>
       </div>
     </div>
     <div class="card">
-      <h2>Dashboard（已预置后端地址与密钥，直接打开即用）</h2>
-      <div class="dash">
-        <a :href="dashMxd" target="_blank" rel="noopener"><b>MetaCubeXD</b><span>代理 / 规则 / 连接 / 日志 / 配置 / 规则提供者，功能最全</span></a>
-        <a :href="dashYacd" target="_blank" rel="noopener"><b>YACD</b><span>轻量经典面板，节点切换与延迟测试</span></a>
-        <a :href="apiBase + '/'" target="_blank" rel="noopener"><b>面板入口页</b><span>两个面板与插件管理页的跳转入口</span></a>
-      </div>
-      <p class="hint">同源代理路径 <code>/plugin_proxy/openclash/</code>；旧固件无同源代理时，页面会自动回退直连引擎端口 {{ apiPort }}。</p>
-    </div>
-    <div class="card">
-      <h2>快速切换</h2>
-      <div class="row">
-        <label class="lb">运行模式</label>
-        <button class="btn" v-for="m in ['rule','global','direct']" :key="m" :class="{primary:cfg.mode===m}" @click="setMode(m)">{{ m }}</button>
-        <label class="lb" style="margin-left:20px">日志等级</label>
-        <button class="btn" v-for="l in ['debug','info','warning','error','silent']" :key="l" :class="{primary:cfg.log_level===l}" @click="setLogLevel(l)">{{ l }}</button>
-      </div>
-      <p class="hint">切换即时生效, 引擎会把 mode / log-level 同步写回 config.yaml, 刷新不回退; 与「控制面板」里的切换等价, 二选一即可。</p>
+      <h2>流量引导（iKuai 侧需单独处理）</h2>
+      <p class="hint">插件只启动 Mihomo 与引擎，<b>不写 iptables / nft / TPROXY / REDIRECT 规则，也不改 iKuai 的 DNS 与路由</b>。默认 mihomo 监听 mixed-port 7890 / socks 7891 / redir 7892（allow-lan=true、bind-address=*），但 LAN 流量默认走 iKuai 原生转发，不会自动进 mihomo —— 这就是「没有流量能进来」的原因。</p>
+      <p class="hint">引流量进来三选一：① 最快：客户端浏览器或系统代理指向 iKuai LAN IP:7890（或 SOCKS5 7891）；② 在 iKuai 的端口分流 / 策略路由里把 LAN 网段指向 7892；③ 把 iKuai 的 DNS 指向 mihomo 的 DNS 再配合分流。另外默认 proxies 为空、rules 只有 MATCH,DIRECT，需先在 MetaCubeXD 面板导入订阅并写规则，否则流量即使进来也全部直连。</p>
+      <p class="hint">固件能力边界：加固固件 usr/lib/iptables/ 里没有 libxt_TPROXY.so / libxt_REDIRECT.so，内核模块清单里也未见 tproxy，自动透明代理在这台设备上不可靠，优先用显式代理或 iKuai 原生分流，不要指望插件自动接管全局流量。</p>
     </div>
   </div>
 
@@ -214,89 +203,6 @@
     </div>
   </div>
 
-  <!-- 配置 -->
-  <div v-show="tab==='config'">
-    <div class="card" style="border-left:3px solid #2563eb">
-      <h2>文件级配置（面板不覆盖的部分）</h2>
-      <p class="hint" style="margin:0">运行模式、日志等级、策略组选节点、连接管理请到「控制面板」操作, 即时生效。本页只负责写入 config.yaml 的内容: DNS/fake-ip、TUN、透明代理端口、Sniffer 细则、订阅导入、备份与端口设置——这些 Mihomo RESTful API 不提供, 面板无法编辑。</p>
-    </div>
-    <div class="card">
-      <h2>配置项（表单化，保存后自动校验 + 热重载）</h2>
-      <p class="hint">共 {{ cfgFieldCount }} 个配置项，覆盖 DNS/fake-ip、TUN、REDIRECT/TPROXY 透明代理与 Sniffer。只覆盖列出的键，config.yaml 里的 proxies / proxy-groups / rules / secret / 未列出的复杂键原样保留。保存会调用内核 -t 校验并备份为 config.yaml.bak。</p>
-      <div class="row" style="margin-bottom:6px">
-        <button class="btn" @click="loadConfigItems">重新读取</button>
-        <button class="btn primary" @click="saveConfigItems">保存并热重载</button>
-        <span class="hint" style="margin:0">{{ cfgLoaded ? ('已读取 '+Object.keys(cfgMap||{}).length+' 个顶层键') : '尚未读取' }}</span>
-      </div>
-
-      <h3>运行模式（点击即时切换，运行时生效并写回 config.yaml）</h3>
-      <div class="cfg-modes">
-        <button class="btn mode" :class="{primary:cfgForm.mode==='rule'}" @click="switchMode('rule')">规则模式 <small>rule · 按规则分流走代理</small></button>
-        <button class="btn mode" :class="{primary:cfgForm.mode==='global'}" @click="switchMode('global')">全局模式 <small>global · 全部走代理</small></button>
-        <button class="btn mode" :class="{primary:cfgForm.mode==='direct'}" @click="switchMode('direct')">直连模式 <small>direct · 不走代理</small></button>
-      </div>
-      <p class="hint">规则模式按规则自动选择代理节点；切换走内核 PATCH /configs，即时生效并写回 mode 键，失败回滚选中态。</p>
-
-      <div :class="['cfg-warn', cfgForm['dns.enhanced-mode']==='fake-ip'?'':'ok']">
-        <b>当前 DNS 增强模式：{{ cfgForm['dns.enhanced-mode'] || '未设置' }}</b>
-        <span v-if="cfgForm['dns.enhanced-mode']==='fake-ip'"> —— 当前是 fake-ip（返回保留段假 IP）。默认推荐 redir-host（真实 IP）。</span>
-        <span v-else> —— 未启用 fake-ip，符合要求。</span>
-        <button class="btn" style="margin-left:10px" @click="disableFakeIp">切到 redir-host（不用 fake-ip）并保存</button>
-      </div>
-
-      <div v-for="(grp,gi) in cfgGroups" :key="gi">
-        <h3>{{ grp.n }}</h3>
-        <p class="hint" v-if="grp.h">{{ grp.h }}</p>
-        <div class="cfg-grid">
-          <template v-for="(f,fi) in grp.f" :key="gi+'-'+fi">
-            <label class="lb">{{ f.l }}</label>
-            <select v-if="f.t==='s'" class="in" v-model="cfgForm[f.p]"><option v-for="o in f.o" :key="o" :value="o">{{ o || '（不设置 / 删除）' }}</option></select>
-            <input v-else-if="f.t==='b'" type="checkbox" v-model="cfgForm[f.p]">
-            <input v-else-if="f.t==='n'" class="in" type="number" min="0" max="65535" v-model.number="cfgForm[f.p]">
-            <textarea v-else-if="f.t==='a'" class="in code" v-model="cfgForm[f.p]"></textarea>
-            <input v-else class="in" v-model="cfgForm[f.p]">
-          </template>
-        </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2 style="cursor:pointer" @click="cfgShowRaw=!cfgShowRaw">config.yaml 原文（高级）{{ cfgShowRaw?'▾':'▸' }}</h2>
-      <div v-show="cfgShowRaw">
-        <textarea class="in code" v-model="configText" spellcheck="false"></textarea>
-        <div class="row" style="margin-top:12px">
-          <button class="btn" @click="loadConfigRaw">重新载入</button>
-          <button class="btn" @click="testConfig">仅校验</button>
-          <button class="btn primary" @click="saveConfig">校验并保存 + 热重载</button>
-          <span class="hint" style="margin:0">直接编辑全文会重写整个 YAML，注释与键顺序可能变化；日常改动请用上面的配置项。</span>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 代理 -->
-  <div v-show="tab==='proxies'">
-    <div class="card">
-      <h2>代理组与节点</h2>
-      <div class="row"><button class="btn" @click="loadProxies">刷新</button><span class="hint" style="margin:0">点击节点名切换到该组；延迟测试走 <code>generate_204</code>。</span></div>
-      <table>
-        <thead><tr><th>组 / 类型</th><th>当前选中</th><th>节点</th><th>操作</th></tr></thead>
-        <tbody>
-          <tr v-for="(g,name) in groups" :key="name">
-            <td><b>{{ name }}</b><br><span class="pill">{{ g.type }}</span></td>
-            <td>{{ g.now || '-' }}</td>
-            <td>
-              <button class="btn" style="margin:2px" v-for="p in g.all" :key="p" :class="{primary:g.now===p}" @click="selectProxy(name,p)">{{ p }}</button>
-            </td>
-            <td><button class="btn" @click="testDelay('group',name)">组延迟测试</button></td>
-          </tr>
-          <tr v-if="!Object.keys(groups).length"><td colspan="4" style="color:#9ca3af">内核未返回代理数据（可能未运行或配置无节点）</td></tr>
-        </tbody>
-      </table>
-      <div v-if="delayResult" class="msg" :class="delayResult.ok?'ok':'bad'">{{ delayResult.text }}</div>
-    </div>
-  </div>
-
   <!-- 连接/规则 -->
   <div v-show="tab==='conn'">
     <div class="card">
@@ -322,6 +228,16 @@
       <table><thead><tr><th>#</th><th>类型</th><th>载荷</th><th>代理</th></tr></thead>
         <tbody><tr v-for="(r,i) in rules.slice(0,200)" :key="i"><td>{{ i+1 }}</td><td>{{ r.type }}</td><td>{{ r.payload }}</td><td>{{ r.proxy }}</td></tr>
         <tr v-if="!rules.length"><td colspan="4" style="color:#9ca3af">暂无规则</td></tr></tbody></table>
+    </div>
+    <div class="card">
+      <h2>自定义规则（写入 config.yaml 的 rules，保存后校验 + 热重载）</h2>
+      <p class="hint">每行一条 Clash 规则，如 DOMAIN-SUFFIX,example.com,PROXY / GEOIP,CN,DIRECT / MATCH,DIRECT；# 开头为注释行。MetaCubeXD 面板只能查看规则，编辑必须在这里落盘。</p>
+      <textarea class="in code" v-model="customRulesText" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" @click="loadCustomRules">重新读取</button>
+        <button class="btn primary" @click="saveCustomRules">保存并热重载</button>
+        <span class="hint" style="margin:0">{{ customRulesCount }} 条</span>
+      </div>
     </div>
   </div>
 
@@ -356,9 +272,19 @@
   <!-- 高级 -->
   <div v-show="tab==='adv'">
     <div class="card">
-      <h2>订阅与面板设置</h2>
+      <h2>MetaCubeXD 面板在线更新</h2>
+      <p class="hint">面板是第三方项目（MetaCubeX/metacubexd），有独立版本迭代。在线更新从上游 GitHub Release 拉 compressed-dist.tgz 解压到存储卷，插件升级不丢；内嵌版本 {{ dashInfo.embedded_version || '-' }} 作为回退。设备需能访问 github.com，否则保持内嵌版。</p>
+      <div class="row">
+        <button class="btn" @click="loadDashInfo">查询版本</button>
+        <button class="btn go" @click="updateDashboard" :disabled="dashBusy">更新到最新版</button>
+        <button class="btn danger" @click="resetDashboard">回退到内嵌版</button>
+        <span class="hint" style="margin:0">当前 {{ dashInfo.version || '-' }}（{{ dashInfo.source || '-' }}）<template v-if="dashInfo.latest"> · 上游最新 {{ dashInfo.latest }}<template v-if="dashInfo.available"> · 有更新</template></template></span>
+      </div>
+      <p class="hint" v-if="dashInfo.remote_check">上游查询失败：{{ dashInfo.remote_check }}（面板仍可用内嵌版）</p>
+    </div>
+    <div class="card">
+      <h2>订阅设置</h2>
       <div class="row"><label class="lb">自动更新(分钟)</label><input class="in" style="width:110px" v-model.number="settings.auto_update_minutes"><span class="hint" style="margin:0">0 = 关闭定时更新；也可由 crontab 调 refresh_sub。</span></div>
-      <div class="row"><label class="lb">默认面板</label><select class="in" v-model="settings.dashboard"><option value="metacubexd">MetaCubeXD</option><option value="yacd">YACD</option></select></div>
       <div class="row"><label class="lb">全局转换模板</label><input class="in" style="width:560px" v-model.trim="settings.convert_url" placeholder="订阅未单独填模板时使用，{url} 为占位符"></div>
       <div class="row"><label class="lb">请求 UA</label><input class="in" style="width:360px" v-model.trim="settings.user_agent"></div>
       <div class="row"><button class="btn primary" @click="saveSettings">保存设置</button></div>
@@ -367,6 +293,16 @@
       <h2>端口设置（修改后重启引擎与内核）</h2>
       <div class="row"><label class="lb">管理口</label><input class="in" style="width:110px" v-model.number="ports.apiPort"><label class="lb">内核控制口</label><input class="in" style="width:110px" v-model.number="ports.corePort"><button class="btn primary" @click="setPorts">应用并重启</button></div>
       <p class="hint">管理口只绑定回环，由固件 /plugin_proxy/openclash/ 转发；内核控制口是面板 API 的后端，不要与系统已用端口冲突。</p>
+    </div>
+    <div class="card">
+      <h2>config.yaml 原文（高级）</h2>
+      <textarea class="in code" v-model="configText" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" @click="loadConfigRaw">重新载入</button>
+        <button class="btn" @click="testConfig">仅校验</button>
+        <button class="btn primary" @click="saveConfig">校验并保存 + 热重载</button>
+      </div>
+      <p class="hint">直接编辑全文会重写整个 YAML，注释与键顺序可能变化。运行时配置请到 MetaCubeXD 面板改；这里只用于面板不提供的文件级键（DNS 细则、rule-providers 等）。</p>
     </div>
     <div class="card">
       <h2>订阅更新触发</h2>
@@ -466,9 +402,10 @@ new Vue({
   el:'#app',
   data(){
     return {
-      tabs:[{id:'panel',name:'控制面板'},{id:'home',name:'概览'},{id:'subs',name:'订阅'},{id:'config',name:'文件配置'},{id:'proxies',name:'代理/节点'},
-            {id:'conn',name:'连接/规则'},{id:'logs',name:'日志'},{id:'backup',name:'备份'},{id:'adv',name:'高级'}],
-      tab:'panel', panelDash:'metacubexd', msg:'', msgOk:true,
+      tabs:[{id:'home',name:'概览'},{id:'subs',name:'订阅'},{id:'conn',name:'连接/规则'},
+            {id:'logs',name:'日志'},{id:'backup',name:'备份'},{id:'adv',name:'高级'}],
+      tab:'home', msg:'', msgOk:true,
+      dashInfo:{}, dashBusy:false, customRulesText:'', customRulesCount:0,
       status:0, autostart:false, apiUp:false, coreRunning:false, version:'-', coreVersion:'-',
       apiPort:19091, corePort:9090, uptime:0, subs:[], cfg:{}, settings:{auto_update_minutes:720,dashboard:'metacubexd',convert_url:'',user_agent:'clash-verge/v1.7.0'},
       ports:{apiPort:19091,corePort:9090},
@@ -482,13 +419,17 @@ new Vue({
   },
   computed:{
     apiBase(){ return '/plugin_proxy/openclash'; },
-    dashMxd(){ return this.apiBase + '/ui/'; },
-    dashYacd(){ return this.apiBase + '/yacd/'; },
-    panelSrc(){ return this.apiBase + (this.panelDash==='yacd' ? '/yacd/' : '/ui/'); }
+    dashMxd(){ return this.apiBase + '/ui/'; }
   },
-  mounted(){ this.refreshAll(); this.timer=setInterval(()=>this.loadStatus(),15000); },
+  mounted(){ this.refreshAll(); this.loadDashInfo(); this.loadCustomRules(); this.timer=setInterval(()=>this.loadStatus(),15000); },
   beforeDestroy(){ clearInterval(this.timer); },
   methods:{
+    openPanel(){ window.location.href=this.dashMxd; },
+    loadDashInfo(){ var self=this; this.jget('/api/dashboard').then(function(d){ self.dashInfo=d||{}; }).catch(function(e){ self.note('面板版本查询失败: '+e,false); }); },
+    updateDashboard(){ var self=this; this.dashBusy=true; this.jpost('/api/dashboard/update',{}).then(function(d){ self.note('面板已更新到 '+(d.version||'最新版')+', 强刷浏览器缓存后生效'); self.loadDashInfo(); }).catch(function(e){ self.note('面板更新失败: '+e,false); }).then(function(){ self.dashBusy=false; }); },
+    resetDashboard(){ var self=this; this.jpost('/api/dashboard',{},'DELETE').then(function(){ self.note('已回退到内嵌面板'); self.loadDashInfo(); }).catch(function(e){ self.note('回退失败: '+e,false); }); },
+    loadCustomRules(){ var self=this; this.jget('/api/rules/custom').then(function(d){ self.customRulesText=(d&&d.text)||''; self.customRulesCount=(d&&d.count)||0; }).catch(function(e){ self.note('自定义规则读取失败: '+e,false); }); },
+    saveCustomRules(){ var self=this; this.jpost('/api/rules/custom',{text:this.customRulesText},'PUT').then(function(d){ self.note('自定义规则已保存并热重载（'+(d.count||0)+' 条）'); self.loadCustomRules(); self.loadRules(); }).catch(function(e){ self.note('规则保存失败: '+e,false); }); },
     note(t,ok){ this.msg=t; this.msgOk=ok!==false; setTimeout(()=>{if(this.msg===t)this.msg=''},8000); },
     api(path,opt){
       var self=this;

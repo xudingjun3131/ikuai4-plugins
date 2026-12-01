@@ -2,11 +2,11 @@
     "name": "openclash",
     "alias": "OpenClash",
     "manufacturer": "iKuai",
-    "version": "1.0.7",
+    "version": "1.0.8",
     "type": "external",
     "upgradetype": "upgrade",
     "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与双 Dashboard(MetaCubeXD / YACD), 提供订阅管理、配置编辑与校验、模式切换、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新。管理口只绑本机回环, 页面经固件同源代理访问。",
-    "releasenotes": "v1.0.7 把控制面板提升为默认主入口: 打开插件页即显示 MetaCubeXD/YACD 面板(iframe 内嵌, 可切换与新窗口打开), 运行模式 rule/global/direct、日志等级、策略组选节点、延迟测试、连接与规则提供者全部在面板操作。面板经引擎同源反代到 Mihomo RESTful 并自动注入密钥, 无需手填。「配置」页改名为「文件配置」并明确只负责写 config.yaml 的内容(DNS/fake-ip/TUN/透明代理端口/订阅/备份/端口), 面板不编辑 YAML 全文。构建机实证: 真 mihomo v1.19.34 三档模式切换均 204 且 GET /configs 回读一致并同步回 config.yaml, 日志等级同理, Chromium 真加载面板无错。升级走保留配置分支, 订阅与配置不丢。",
+    "releasenotes": "v1.0.8 面板只保留 MetaCubeXD，移除 YACD（老链接 302 回新面板）。插件页撤销内嵌「控制面板」tab 改为概览一键跳转，删「代理/节点」与表单化「文件配置」页，运行时配置全部交给面板，文件级操作收进「高级」。引擎把面板 PATCH /configs 的所有运行时键同步写回 config.yaml（实测 19/19，之前只有 mode 与 log-level 两项，其余重启回退），跳过 external-controller 与 secret 防控制面自锁。新增 MetaCubeXD 面板在线更新（从上游 GitHub Release 拉 compressed-dist.tgz 解压到存储卷，插件升级不丢，可回退内嵌 1.278.0）与自定义规则编辑（写 config.yaml 的 rules，校验后热重载）。概览按钮按状态互斥：停止态只给绿色启动，运行态只给红色停止加重启与重载，颜色与状态徽章一致。概览新增流量引导说明：插件不写 iptables 或 TPROXY 规则，iKuai 侧需显式代理或原生分流，默认 proxies 为空且 MATCH,DIRECT 全直连。构建机实证：真 mihomo v1.19.34 加真引擎加 Chromium，后端 8 项与前端 16 项全 PASS，Go test、vet、race 全绿，引擎纯静态。升级走保留配置分支。",
     "arch": [
         "x86_64"
     ],

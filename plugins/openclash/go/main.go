@@ -42,7 +42,6 @@ type App struct {
 	coreProxy  http.Handler
 	apiMux     http.Handler
 	mxdFS      fs.FS
-	yacdFS     fs.FS
 }
 
 func main() {
@@ -103,7 +102,6 @@ func main() {
 		Started:    time.Now(),
 	}
 	app.mxdFS, _ = fs.Sub(webuiFS, "webui/mxd")
-	app.yacdFS, _ = fs.Sub(webuiFS, "webui/yacd")
 	app.initHandlers()
 
 	if !*noCore {
@@ -122,7 +120,7 @@ func main() {
 
 	srv := &http.Server{Addr: *apiAddr, Handler: app, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
-		logger.Printf("management API listening on %s (dashboards at %s/ui/ and %s/yacd/)", *apiAddr, proxyPrefix, proxyPrefix)
+		logger.Printf("management API listening on %s (dashboard at %s/ui/)", *apiAddr, proxyPrefix)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Printf("http server: %v", err)
 		}

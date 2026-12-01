@@ -110,6 +110,13 @@ func (a *App) buildAPIMux() http.Handler {
 	m.HandleFunc("GET /api/proxies/{name}/delay", a.hProxyDelay)
 	m.HandleFunc("PATCH /api/configs", a.hPatchConfigs)
 
+	// 面板在线更新(第三方 MetaCubeXD 有独立版本迭代) + 自定义规则写回 config.yaml
+	m.HandleFunc("GET /api/dashboard", a.hDashboardInfo)
+	m.HandleFunc("POST /api/dashboard/update", a.hDashboardUpdate)
+	m.HandleFunc("DELETE /api/dashboard", a.hDashboardReset)
+	m.HandleFunc("GET /api/rules/custom", a.hCustomRulesGet)
+	m.HandleFunc("PUT /api/rules/custom", a.hCustomRulesPut)
+
 	// 兜底: 未显式封装的 Mihomo RESTful 端点一律转发
 	m.HandleFunc("/api/clash/{path...}", a.hClashRaw)
 	return m
@@ -141,7 +148,7 @@ func (a *App) hHealth(w http.ResponseWriter, r *http.Request) {
 		"core_started":  a.Core.StartedAt().Format(time.RFC3339),
 		"engine_uptime": int(time.Since(a.Started).Seconds()),
 		"core_port":     a.CorePort,
-		"dashboards":    []string{"metacubexd", "yacd"},
+		"dashboards":    []string{"metacubexd"},
 		"time":          time.Now().Format(time.RFC3339),
 	})
 }
@@ -166,11 +173,13 @@ func (a *App) hVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) hDashboards(w http.ResponseWriter, r *http.Request) {
+	ver, src := dashboardCurrent(a)
 	writeJSON(w, map[string]any{
-		"default": a.Store.Settings.Dashboard,
+		"default": "metacubexd",
+		"version": ver,
+		"source":  src,
 		"items": []map[string]string{
 			{"id": "metacubexd", "name": "MetaCubeXD", "url": proxyPrefix + "/ui/"},
-			{"id": "yacd", "name": "YACD", "url": proxyPrefix + "/yacd/"},
 		},
 	})
 }
@@ -562,14 +571,21 @@ func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(resp)
 }
 
-// syncPatchToConfigFile 把 PATCH /configs 里的 mode / log-level 两个键写回 config.yaml,
-// 只改这两键、保留 secret/端口/订阅等其余字段; 不 reload(运行时已由 PATCH 改好)。
-// 供 /api/status.config 读取, 解决「PATCH 只改运行时、刷新回退」的状态不一致。
+// syncPatchToConfigFile 把面板(MetaCubeXD)经 PATCH /configs 改的运行时键
+// 全部同步回 config.yaml —— 之前只同步 mode / log-level 两个键, 实测 20 个可改键
+// 里有 12 个"仅运行时生效、重启回退"(allow-lan / 各端口 / ipv6 / sniffer / tun /
+// find-process-mode / bind-address / interface-name 等)。
+// 浏览器版面板走上游原生 PATCH /configs, 不带文件持久化(setConfigSection 只在
+// 桌面 agent 分支); 持久化责任必须落在引擎代理层, 否则用户按面板改完一重启全丢。
+//
+// 跳过 external-controller / secret: 改这两个会让引擎持有的控制面地址与 Bearer
+// 失效、后续所有 API 直接 401/502; 它们由 install.sh / EnsureConfig 固定, 不属于
+// 面板可改的运行时键。其余顶层键按运行时语义整体替换(与 Mihomo PATCH 一致)。
 func syncPatchToConfigFile(cfgPath string, patch map[string]any) error {
-	keys := []string{"mode", "log-level"}
+	skip := map[string]bool{"external-controller": true, "secret": true}
 	updates := map[string]any{}
-	for _, k := range keys {
-		if v, ok := patch[k]; ok {
+	for k, v := range patch {
+		if !skip[k] {
 			updates[k] = v
 		}
 	}

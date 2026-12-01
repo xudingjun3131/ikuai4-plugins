@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"io/fs"
 	"mime"
 	"net/http"
 	"net/http/httputil"
@@ -64,15 +63,14 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/ui":
 		http.Redirect(w, r2, proxyPrefix+"/ui/", http.StatusFound)
 	case strings.HasPrefix(p, "/ui/"):
-		a.serveDashboard(w, r2, "mxd", strings.TrimPrefix(p, "/ui/"))
-	case p == "/yacd":
-		http.Redirect(w, r2, proxyPrefix+"/yacd/", http.StatusFound)
-	case strings.HasPrefix(p, "/yacd/"):
-		a.serveDashboard(w, r2, "yacd", strings.TrimPrefix(p, "/yacd/"))
+		a.serveDashboard(w, r2, strings.TrimPrefix(p, "/ui/"))
+	case p == "/yacd" || strings.HasPrefix(p, "/yacd/"):
+		// YACD 已下线, 只保留 MetaCubeXD; 老链接统一回面板首页
+		http.Redirect(w, r2, proxyPrefix+"/ui/", http.StatusFound)
 	case strings.HasPrefix(p, "/api/") || p == "/api":
 		a.apiMux.ServeHTTP(w, r2)
 	case r2.Method == http.MethodPatch && p == "/clash/configs":
-		// 面板(MetaCubeXD/YACD)切模式/日志等级走的是 Mihomo 原生 PATCH /configs,
+		// 面板(MetaCubeXD)切模式/日志等级走的是 Mihomo 原生 PATCH /configs,
 		// 这里复用 /api/configs 的 handler: 转发到内核 + 成功后把 mode/log-level
 		// 同步回 config.yaml, 保证面板切换即时生效且刷新/重启不回退。
 		a.hPatchConfigs(w, r2)
@@ -83,11 +81,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) serveLanding(w http.ResponseWriter, r *http.Request) {
-	_, st := a.Store.Snapshot()
-	dash := proxyPrefix + "/ui/"
-	if st.Dashboard == "yacd" {
-		dash = proxyPrefix + "/yacd/"
-	}
+	ver, src := dashboardCurrent(a)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenClash</title>
@@ -100,15 +94,16 @@ code{background:#f3f4f6;padding:2px 5px;border-radius:4px;font-size:12px}</style
 <body><div class="wrap"><h1>OpenClash</h1>
 <div class="sub">Mihomo 内核 · 引擎版本 %s · 内核 %s · <a href="%s/api/health">健康检查</a></div>
 <a class="card" href="%s"><b>MetaCubeXD 面板</b><span>功能完整的 Clash.Meta 控制台 · 代理 / 规则 / 连接 / 日志 / 配置</span></a>
-<a class="card" href="%s/yacd/"><b>YACD 面板</b><span>轻量经典面板 · 节点切换与连接管理</span></a>
-<a class="card" href="/plugins/openclash/index.html"><b>插件管理页</b><span>订阅、配置编辑、备份、定时更新与端口设置</span></a>
-<p style="margin-top:24px;color:#6b7280;font-size:13px">两个面板都已预置后端地址 <code>%s/clash</code>，密钥由引擎在代理层注入，无需手填。</p>
-<p style="color:#9ca3af;font-size:12px">默认面板：<a href="%s">%s</a>（可在插件管理页「高级」里切换）</p>
-</div></body></html>`, Version, a.Core.CoreVersion(), proxyPrefix, proxyPrefix+"/ui/", proxyPrefix, proxyPrefix, dash, st.Dashboard)
+<a class="card" href="/plugins/openclash/index.html"><b>插件管理页</b><span>订阅、自定义规则、备份、面板更新与端口设置</span></a>
+<p style="margin-top:24px;color:#6b7280;font-size:13px">面板已预置后端地址 <code>%s/clash</code>，密钥由引擎在代理层注入，无需手填。运行时配置(模式 / 日志等级 / 端口 / TUN / Sniffer 等)在面板里改，引擎会同步写回 config.yaml。</p>
+<p style="color:#9ca3af;font-size:12px">面板版本 %s（%s）；在插件管理页「高级」里可在线更新到上游最新版或回退到内嵌版。</p>
+</div></body></html>`, Version, a.Core.CoreVersion(), proxyPrefix, proxyPrefix+"/ui/", proxyPrefix, ver, src)
 }
 
-// serveDashboard 从 embed FS 提供面板静态文件, 并注入同源后端地址。
-func (a *App) serveDashboard(w http.ResponseWriter, r *http.Request, which, name string) {
+// serveDashboard 提供 MetaCubeXD 面板文件: 优先 <DataDir>/webui/mxd/ (在线更新
+// 产物, 存存储卷、升级保留), 缺失回退编译时 embed。config.js 始终由服务端注入
+// 同源后端地址, 不读包内文件, 避免更新后面板指回 127.0.0.1:9090。
+func (a *App) serveDashboard(w http.ResponseWriter, r *http.Request, name string) {
 	if name == "" {
 		name = "index.html"
 	}
@@ -116,7 +111,7 @@ func (a *App) serveDashboard(w http.ResponseWriter, r *http.Request, which, name
 		http.NotFound(w, r)
 		return
 	}
-	if which == "mxd" && name == "config.js" {
+	if name == "config.js" {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		fmt.Fprintf(w, `window.__METACUBEXD_CONFIG__ = { defaultBackendURL: location.origin + %q, githubToken: '' };
@@ -124,29 +119,17 @@ window.metacubexd = { endpoint: { url: location.origin + %q, secret: '' } };
 `, proxyPrefix+"/clash", proxyPrefix+"/clash")
 		return
 	}
-	var fsys fs.FS
-	if which == "mxd" {
-		fsys = a.mxdFS
-	} else {
-		fsys = a.yacdFS
-	}
-	b, err := fs.ReadFile(fsys, name)
+	b, err := readDashboardFile(a, name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
-	}
-	if which == "yacd" && name == "index.html" {
-		// yacd 在 #app 上读 data-base-url; 该内联脚本在 body 解析期执行,
-		// 早于 head 里的 defer 模块脚本, 因此模块读到的是注入后的地址。
-		const old = `<div id="app" data-base-url="http://127.0.0.1:9090"></div>`
-		inject := old + "\n<script>document.getElementById('app').setAttribute('data-base-url', location.origin + \"" + proxyPrefix + "/clash\");</script>"
-		b = []byte(strings.Replace(string(b), old, inject, 1))
 	}
 	ct := mime.TypeByExtension(filepath.Ext(name))
 	if ct == "" {
 		ct = http.DetectContentType(b)
 	}
 	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Cache-Control", "public, max-age=3600")
+	// 面板更新后需能立刻生效, 不用长缓存; 由浏览器按 ETag 自行协商。
+	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, name, time.Now(), bytes.NewReader(b))
 }
