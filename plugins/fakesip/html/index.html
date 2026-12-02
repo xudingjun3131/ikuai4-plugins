@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="../../static/css/plugin.css">
 <link rel="stylesheet" href="../../static/css/element.css">
 <style>
-/* ===== FakeSIP · 插件页视觉层 v1.0.1 (2026-12-01) =====
+/* ===== FakeSIP · 插件页视觉层 v1.0.2 (2026-12-02) =====
    对齐 NetFence v1.1.3 的房间统一风格: 全套固件静态资源、CSS 变量配色、
    白底无阴影无圆角卡片、header(标题左/状态 pill 右) + actions(按钮行+完整说明块)
    + 五等宽 KPI + 分区标题 + 等宽分段 tab + 卡片化面板/表格/说明块/代码块,
@@ -156,6 +156,9 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
       <button v-else type="button" class="btn btn_red rounded height26" @click="ctl(false)" :disabled="busy">停止引擎</button>
       <button type="button" class="btn btn_default rounded height26" @click="loadAll">刷新状态</button>
       <button type="button" class="btn btn_blue rounded height26" @click="save" :disabled="busy">保存并热重载</button>
+      <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;cursor:pointer;">
+        <input type="checkbox" :checked="autostart===1" @change="setAuto" :disabled="busy">开机自启
+      </label>
       <span class="fs-actions-hint">引擎只额外注入低 TTL 的 SIP INVITE 伪装包, 不改动真实 UDP 报文、不做代理; 效果取决于运营商 DPI 策略, 需真机验证。管理口仅监听 127.0.0.1, 页面经固件同源代理访问, 不产生跨域与混合内容。配置保存后热重载, 不重启进程。</span>
     </div>
 
@@ -237,6 +240,7 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
         <thead><tr><th>项目</th><th>当前值</th><th>说明</th></tr></thead>
         <tbody>
           <tr><td>运行状态</td><td class="mono">{{ st.running?'running':'stopped' }}</td><td>引擎进程是否在注入</td></tr>
+          <tr><td>开机自启</td><td class="mono">{{ autostart===1?'开启':'关闭' }}</td><td>开机时由 install.sh 按标志拉起引擎, 关闭则保持停止态</td></tr>
           <tr><td>版本 / 启用</td><td class="mono">{{ st.version||'-' }} / {{ st.enabled?'on':'off' }}</td><td>与包内 metadata 一致</td></tr>
           <tr><td>监听接口</td><td class="mono">{{ (st.interfaces||[]).join(', ') || '-' }}</td><td>all 表示全部接口</td></tr>
           <tr><td>方向 / 协议族</td><td class="mono">{{ st.direction||'-' }} / IPv4 {{ st.ipv4?'on':'off' }} · IPv6 {{ st.ipv6?'on':'off' }}</td><td>热重载后立即生效</td></tr>
@@ -301,11 +305,18 @@ function req(path, method, body){
       });
     });
 }
+/* [autostart] 插件级控制走固件 /Action/call（func_name=plugin_fakesip），
+   与 NetFence/OpenClash 一致；引擎内部配置仍走 /plugin_proxy/fakesip/api。 */
+function call(action, param, cb){
+  AjaxPost('/Action/call', {func_name:'plugin_fakesip', action:action, param:param||{}}, function(res){
+    cb && cb(res);
+  });
+}
 new Vue({
   el:'#fs-app',
   data:{tab:'config',
     cfg:{enabled:true,interfaces:['all'],direction:'both',ipv4:true,ipv6:true,ttl:3,repeat:2,max_packets:5,sip_uri:'',payload_file:'',log_level:'info'},
-    st:{},ifaces:[],logs:'',msg:'',msgType:'ok',busy:false,apiUp:false},
+    st:{},ifaces:[],logs:'',msg:'',msgType:'ok',busy:false,apiUp:false,autostart:0},
   computed:{ isAll:function(){ return this.cfg.interfaces.length===0 || this.cfg.interfaces.indexOf('all')>=0; } },
   created:function(){ this.loadAll(); var self=this; setInterval(function(){ self.loadStatus(); self.loadLogs(); },15000); },
   methods:{
@@ -316,7 +327,23 @@ new Vue({
       if(k>=0) a.splice(k,1); else a.push(i);
       this.cfg.interfaces=a.length?a:['all'];
     },
-    loadAll:function(){ this.loadConfig(); this.loadIfaces(); this.loadStatus(); this.loadLogs(); },
+    loadAll:function(){ this.loadConfig(); this.loadIfaces(); this.loadStatus(); this.loadLogs(); this.loadAuto(); },
+    loadAuto:function(){
+      var s=this;
+      call('show', {TYPE:'data'}, function(res){
+        var d=(res&&(res.Data||res.results))||{};
+        if(typeof d==='string'){ try{ d=JSON.parse(d); }catch(e){ d={}; } }
+        s.autostart=d.autostart||0;
+      });
+    },
+    setAuto:function(e){
+      var v=e.target.checked?1:0, s=this; s.busy=true;
+      call('set_auto_start', {enabled:v}, function(){
+        s.autostart=v; s.busy=false;
+        s.show(v?'已开启开机自启':'已关闭开机自启','ok');
+        s.loadAuto();
+      });
+    },
     loadConfig:function(){ var s=this; req('/config').then(function(d){ s.cfg=d; }).catch(function(e){ s.show(e.message,'err'); }); },
     loadIfaces:function(){ var s=this; req('/ifaces').then(function(d){ s.ifaces=d.interfaces||[]; }).catch(function(){}); },
     loadStatus:function(){ var s=this; req('/status').then(function(d){ s.st=d; s.apiUp=true; }).catch(function(e){ s.apiUp=false; s.st={last_error:e.message}; }); },

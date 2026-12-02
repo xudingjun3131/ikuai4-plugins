@@ -11,6 +11,7 @@ chmod +x $INSTALL_DIR/script/* $INSTALL_DIR/bin/* 2>/dev/null
 
 install()
 {
+    local type="${1-boot}"
     rm -f /tmp/iktmp/plugins/${PLUGIN_NAME}_installed
     rm -rf /usr/ikuai/www/plugins/$PLUGIN_NAME
     ln -sf $INSTALL_DIR/html /usr/ikuai/www/plugins/$PLUGIN_NAME
@@ -21,8 +22,17 @@ install()
 
     # 升级分支: 先停旧引擎, 保留数据目录(config.json 不动)
     /usr/ikuai/function/plugin_$PLUGIN_NAME stop >/dev/null 2>&1
-    # 与 openclash v1.0.2 同纪律: 无论 autostart 是否开启, 装完都拉回运行态
-    /usr/ikuai/function/plugin_$PLUGIN_NAME start >/dev/null 2>&1
+    if [ "$type" = "boot" ]; then
+        # [autostart] 开机: 只按「开机自启」标志拉起; 未开启则保持停止态,
+        # 与 NetFence / 房间内其它插件的 boot 分支一致。
+        if [ -f "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/autostart" ]; then
+            /usr/ikuai/function/plugin_$PLUGIN_NAME start >/dev/null 2>&1 || true
+        fi
+    else
+        # 新装/升级/重装: 无论标志如何都拉回运行态(BUG-2 纪律),
+        # 用户随后可在页面关掉自启, 下次开机生效。
+        /usr/ikuai/function/plugin_$PLUGIN_NAME start >/dev/null 2>&1
+    fi
     touch /tmp/iktmp/plugins/${PLUGIN_NAME}_installed
 }
 
@@ -33,9 +43,17 @@ __uninstall()
     rm -f /tmp/iktmp/plugin_web/${PLUGIN_NAME}
     rm -rf /usr/ikuai/www/plugins/$PLUGIN_NAME
     rm -f /usr/ikuai/function/plugin_$PLUGIN_NAME
+    # 与 NetFence 等插件一致: 清掉安装目录本身(带护栏, 防路径异常误删)
+    if [ -n "$INSTALL_DIR" ] && [ "$INSTALL_DIR" != "/" ] && [ -d "$INSTALL_DIR" ]; then
+        rm -rf "$INSTALL_DIR"
+    fi
 }
 
-case "$1" in
-    uninstall|remove) __uninstall ;;
-    *) install "$1" ;;
-esac
+# [uninstall-dispatch] 与 NetFence 同款: 软链 uninstall.sh 调用时 $1 为空,
+# 旧写法会落进 install 分支把插件重装一遍; 用 BASH_SOURCE 的文件名判定。
+__proc=$(basename "$BASH_SOURCE")
+if [ "$1" = "uninstall" ] || [ "$1" = "remove" ] || [ "$__proc" = "uninstall.sh" ]; then
+    __uninstall
+else
+    install "${1-boot}"
+fi

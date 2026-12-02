@@ -690,3 +690,28 @@ TTL 3 × repeat 2 / 真实包不动。差异与配置映射见 README §6。
 真 Chromium + 固件 Vue 2 渲染 13 项 ALL PASS；`validate_metadata` 与 `check_engine_version` 双门禁过，
 ipk 包内 6 个文件路径齐备。**未在 iKuai 真机刷入验证**（AF_PACKET 权限、接口名、实际解锁效果待真机）。
 交付件已同步 `/opt/ikuai4/fakesip/`。
+
+## FakeSIP v1.0.2 补齐开机自启（2026-12-02）
+
+admin「fakesip 没有开机自启动选项，和其他插件保持一致」。
+
+- **先查后端再补 UI**：`script/service.sh` 早已有 `set_auto_start()` 与 `__show_data()` 回读
+  `autostart`，`func_api.sh` 也能分发这两个 action；缺的只是页面从不调 `/Action/call`
+  （它只走 `/plugin_proxy/fakesip/api/*` 引擎内部接口）和 `install.sh` 的 `boot` 分支无条件 start。
+  别急着新加 Go 端点或改 service.sh。对照 NetFence 的 `.el-checkbox` +
+  `show TYPE=data` 回填 + `set_auto_start {enabled}` 照抄即可。
+- **boot 与其它安装类型必须分开**：框架每次开机跑 `install.sh boot`，
+  `new/upgrade/reinstall` 是安装/升级。`boot` 只按 `-f .../autostart` 拉起，
+  其余仍按 BUG-2 纪律无条件拉回运行态；否则「关掉自启」在开机后毫无作用。
+- **连带修**：`uninstall.sh` 是 `install.sh` 的软链，`case "$1" in uninstall|remove)`
+  在软链调用时 `$1` 为空 → 落进 install 分支把插件重装一遍；必须按 `BASH_SOURCE`
+  的文件名判定（NetFence 同款）。`__uninstall()` 还要清 `$INSTALL_DIR` 本身。
+- **版本门禁**：前端/脚本改动只要 bump metadata.version，
+  `check_engine_version` 就要求 Go 二进制内嵌 `-X main.Version=<ver>` 一致，
+  必须重编引擎（只注入版本号，逻辑零改动）再打包；不 bump 则设备不提示更新、用户拿不到修复。
+- **验证**：真 Chromium UI 两向 A/B（autostart=1/0 回填与切换）、真框架 chroot 下
+  `set_auto_start`/`show` 回读与 boot 三分支（无标志 0 次 / 有标志 1 次 / upgrade 1 次）、
+  Go test/vet/race、`bash -n`、包内 10 项断言、线上 ipk 六文件逐字节一致。
+  CI `46778951198` success，gh-pages fakesip `1.0.2 / Build202612020027 / upgrade`；
+  **真机未验**（测试侧当时在做固件 0756 只读侦察）。详见
+  `docs/FIX-REPORT-2026-12-02-fakesip-v1.0.2-autostart.md`。
