@@ -72,13 +72,13 @@
 
 ## 6. 发布链复核（CI / gh-pages）
 
-- 提交 `c5f7a97`（仅 fakesip 4 个文件 + 本报告 + 2 个验证脚本；工作树里 openclash 另一工作线的未提交改动未被触碰）。
-- `git push origin main` → `9c39b05..c5f7a97`；CI run `46778951198` **completed success**。
-- gh-pages 权威清单（contents API）：**fakesip 1.0.2 / Build202612020027 / upgrade / [x86_64]**，共 31 个插件。
-  本次 CI 又是全量重建，`distinct builds` 落在 `202612020027` 与 `202612020028` 两个值（跨分钟边界，历史已证，与内容无关）；
+- 提交 `bf4e622`（`c5f7a97`  amend 而来，为把发布复核与 AGENTS 结论一并入仓）（仅 fakesip 4 个文件 + 本报告 + 2 个验证脚本；工作树里 openclash 另一工作线的未提交改动未被触碰）。
+- `git push origin main` → `9c39b05..bf4e622`；末次 CI run `46779985912` **completed success**（前一次 `46778951198` 亦 success，但其产物已被末次全量重建覆盖）。
+- gh-pages 权威清单（contents API）：**fakesip 1.0.2 / Build202612020035 / upgrade / [x86_64]**，共 31 个插件。
+  本次 CI 又是全量重建，`distinct builds` 出现跨分钟边界的两个值（历史已证，与内容无关）；
   raw CDN 仍可能回旧内容，取真值以 contents API 为准。
-- 线上 ipk `http=200` 2,533,378 B，md5 `7ff980fe13dc99c86ba22ab62d188343`；
+- 线上 ipk `http=200` 2,533,367 B，md5 `f72d8c314812d434b6ca80490ac39162`（Build202612020035）；
   与本地出件**六个文件逐字节一致**；包内 10 项断言全 PASS（metadata 1.0.2 / upgrade、HTML 复选框与
   `/Action/call`、install.sh boot 分支与 uninstall 判定、引擎内嵌 1.0.2、releasenotes 无禁用字符）。
-- 工作区 `/opt/ikuai4/fakesip/` 已放权威 `plugins.json`、线上 ipk 与本报告；
+- 工作区 `/opt/ikuai4/fakesip/` 已放权威 `plugins.json`、最终线上 ipk 与本报告；
   `/opt/ikuai4/openclash/plugins.json` 与 `/opt/ikuai4/netfence/plugins.json` 只同步了 fakesip 条目。

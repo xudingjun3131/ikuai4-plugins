@@ -712,6 +712,6 @@ admin「fakesip 没有开机自启动选项，和其他插件保持一致」。
 - **验证**：真 Chromium UI 两向 A/B（autostart=1/0 回填与切换）、真框架 chroot 下
   `set_auto_start`/`show` 回读与 boot 三分支（无标志 0 次 / 有标志 1 次 / upgrade 1 次）、
   Go test/vet/race、`bash -n`、包内 10 项断言、线上 ipk 六文件逐字节一致。
-  CI `46778951198` success，gh-pages fakesip `1.0.2 / Build202612020027 / upgrade`；
+  CI `46779985912` success，gh-pages fakesip `1.0.2 / Build202612020035 / upgrade`；
   **真机未验**（测试侧当时在做固件 0756 只读侦察）。详见
   `docs/FIX-REPORT-2026-12-02-fakesip-v1.0.2-autostart.md`。
