@@ -7,32 +7,48 @@
 PLUGIN_NAME="openclash"
 . /usr/ikuai/script/plugin_env.sh 2>/dev/null || . /etc/mnt/plugins/configs/config.sh 2>/dev/null
 
-# [self-locate] 框架经软链调用, $0 可能是软链路径; 解析后回推插件目录与安装根
-__slf="$0"
+# [self-locate] 框架经软链调用。注意: 本脚本 shebang 是
+#   #!/bin/bash /etc/ikcommon, ikcommon 末尾用 `. $1 ""` **source** 本文件,
+# 此时 `$0` 是 /etc/ikcommon(不是软链!), 不是软链 -> 不进 readlink ->
+# dirname=/etc -> cd .. = / -> INSTALL_DIR 被推成根 "/" -> 引擎拿到
+# -install-dir "/" -> transparentScript() 拼成 /script/transparent.sh
+# -> 真机 GET/POST /api/transparent 全 500「transparent.sh 不存在」。
+# (BUG-OC1011-1, 与 netfence v1.0.1 self-locate 同类坑, 但根因是 source 下
+#  $0 语义)。source 场景下唯一指向本软链的是 ${BASH_SOURCE[0]}, 必须以它为
+# 起点; 直接执行脚本时 BASH_SOURCE[0]==$0, 兼容两种调用。
+__src="${BASH_SOURCE[0]:-$0}"
+__slf="$__src"
 if [ -L "$__slf" ]; then
     __t=$(readlink "$__slf" 2>/dev/null)
     if [ -n "$__t" ]; then
         case "$__t" in
             /*) __slf="$__t" ;;
-            *)  __slf="$(dirname "$0")/$__t" ;;
+            *)  __slf="$(dirname "$__src")/$__t" ;;
         esac
     fi
 fi
-[ -n "$__slf" ] || __slf="$0"
+[ -n "$__slf" ] || __slf="$__src"
 __slfdir=$(cd "$(dirname "$__slf")" 2>/dev/null && pwd)
 __pdir=$(cd "$__slfdir/.." 2>/dev/null && pwd)
 __idir=$(cd "$__slfdir/../.." 2>/dev/null && pwd)
+# 健全性校验: 解析出的插件目录必须真含引擎二进制。若不含(例如又推成 /),
+# 回退到 plugin_env.sh 提供的权威安装根, 绝不把 "/" 传给 -install-dir。
 if [ -n "$__pdir" ] && [ -f "$__pdir/bin/openclashd" ]; then
     [ -n "$__idir" ] && [ "$__idir" != "$EXT_PLUGIN_INSTALL_DIR" ] && EXT_PLUGIN_INSTALL_DIR="$__idir"
+    INSTALL_DIR="$__pdir"
+elif [ -n "$EXT_PLUGIN_INSTALL_DIR" ] && [ -f "$EXT_PLUGIN_INSTALL_DIR/$PLUGIN_NAME/bin/openclashd" ]; then
+    INSTALL_DIR="$EXT_PLUGIN_INSTALL_DIR/$PLUGIN_NAME"
+else
+    INSTALL_DIR="$__pdir"
 fi
-INSTALL_DIR="$__pdir"
-unset __slf __t __slfdir __pdir __idir
+unset __src __slf __t __pdir __idir
+# 保留 __slfdir: BIN 兜底候选要用脚本真实目录(不能用 source 下的 $0)
 
 BIN=""
 for __cand in \
     "$INSTALL_DIR/bin/openclashd" \
     "$EXT_PLUGIN_INSTALL_DIR/$PLUGIN_NAME/bin/openclashd" \
-    "$(dirname "$0")/../bin/openclashd"; do
+    "$__slfdir/../bin/openclashd"; do
     if [ -f "$__cand" ]; then BIN="$__cand"; break; fi
 done
 [ -n "$BIN" ] || BIN="$INSTALL_DIR/bin/openclashd"

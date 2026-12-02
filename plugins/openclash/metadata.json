@@ -2,12 +2,14 @@
     "name": "openclash",
     "alias": "OpenClash",
     "manufacturer": "iKuai",
-    "version": "1.0.11",
+    "version": "1.0.12",
     "type": "external",
     "upgradetype": "upgrade",
-    "include": ["ext"],
+    "include": [
+        "ext"
+    ],
     "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与双 Dashboard(MetaCubeXD / YACD), 提供订阅管理、配置编辑与校验、模式切换、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新。管理口只绑本机回环, 页面经固件同源代理访问。",
-    "releasenotes": "v1.0.11 落地 admin 要求的把 iptables 加上，nftables 如实标注加不了。用固件同源的 iptables 1.8.3 源码与 uClibc 1.0.40 运行时交叉编译出 libipt_REDIRECT.so、libxt_TPROXY.so、libxt_socket.so 三个用户态扩展，ELF 与固件自带扩展同构（NEEDED libxtables.so.12、libc.so.0、libgcc_s.so.1，DT_INIT，无 PT_INTERP，无 GLIBC 版本符号），并在真固件 userspace（chroot uClibc 加载器加 libxtables.so.12 加 xtables-legacy-multi）实证三个扩展可加载、完整 REDIRECT 与 TPROXY 与 socket 规则集经 iptables-restore --test 解析通过。随包放在 ext 目录，运行时经 XTABLES_LIBDIR 指向固件原有 64 个加本插件 3 个的合并目录，不写固件 /usr/lib/iptables，只读也能用。新增流量接管页与 api transparent：按需下发或撤除 nat REDIRECT TCP 与 mangle TPROXY UDP 规则、仅解析不落规则的校验、创建 /dev/net/tun 节点、能力状态。install.sh 幂等自建 tun 节点。nftables 加不了是内核无 nf_tables 子系统，非插件可补，除非重编内核。既有功能契约不变，Go test vet race 全绿，引擎纯静态，升级走保留配置分支。",
+    "releasenotes": "v1.0.12 修复 BUG-OC1011-1：真机 GET 与 POST 的 api transparent 全 500，报 transparent.sh 不存在于根目录下的 script 路径。根因是 service.sh 的 self-locate 以脚本名变量为起点，而本脚本经 ikcommon 用点命令 source 加载，此时该变量指向 ikcommon 自身而非软链，readlink 不触发，取目录后退两层把 INSTALL_DIR 推成根目录，引擎拿到根目录的 install-dir 后把脚本路径拼错。修法两层：一，service.sh 的 self-locate 改用 BASH_SOURCE 数组首元素作起点（source 场景下唯一指向软链的变量），并增加健全性校验，解析出的插件目录必须真含 bin 下的引擎二进制，否则回退到 plugin_env 提供的权威安装根，绝不把根目录传给 install-dir，二进制兜底候选也随 BASH_SOURCE 推导的脚本目录；二，引擎 main.go 新增 resolveInstallDir 函数，当 install-dir 为空或根目录或缺 script 下的 transparent.sh 时，用 os.Executable 上溯两级（引擎在插件目录 bin 下）独立兜底，App 的 InstallDir 用解析结果。新增 4 个回归测试覆盖运行时 InstallDir 无效这条此前全漏的路径（含可执行文件软链与端到端脚本可定位）。Go test vet race 全绿，引擎纯静态，v1.0.11 全部功能与流量接管动作契约不变，升级走保留配置分支。 并修复开机自启动关闭后重启仍自动拉起引擎的问题: install.sh 的 boot 分支改为只按 autostart 标志拉起, 未开启则保持停止态, 而 new/upgrade/reinstall 仍按 BUG-2 纪律无条件拉回运行态, 避免升级后引擎停机导致 502。开关读写路径本身一致, 缺的是开机分支的消费者。全量 31 个插件的 boot 行为经真框架 chroot 矩阵复核, 仅 openclash 一处关不掉。",
     "arch": [
         "x86_64"
     ],

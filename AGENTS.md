@@ -715,3 +715,34 @@ admin「fakesip 没有开机自启动选项，和其他插件保持一致」。
   CI `46779985912` success，gh-pages fakesip `1.0.2 / Build202612020035 / upgrade`；
   **真机未验**（测试侧当时在做固件 0756 只读侦察）。详见
   `docs/FIX-REPORT-2026-12-02-fakesip-v1.0.2-autostart.md`。
+
+
+## openclash 开机自启动关闭后仍自动启动（2026-12-02，全量 31 插件生命周期核查）
+
+admin「还有些插件的比如 openclash 的开机自启动关闭后还是一样会自动服务启动，其他插件可能也有类似问题」。
+
+- **开机的唯一拉起入口是 `install.sh boot`**：固件 `init_plugins.sh boot()` 对每个已装插件只跑
+  `$script boot`，`rc` / `monitor_process.sh` 没有插件 watchdog 自动拉起。所以「关了自启仍启动」
+  只可能是该插件 `install()` 不读 autostart 标志就无条件 start。
+- **根因**：openclash `service.sh` 的 `set_auto_start()` 写 `$DATA_DIR/autostart`、
+  `__show_data()` 读同一文件，读写一致、`show()` 也不拉起；缺的是 install.sh 的消费者。
+  旧 `install()` 不区分类型无条件 start，`boot` 也走它 → 开关形同虚设。这与 fakesip v1.0.1 同类，
+  fakesip v1.0.2 修过时漏了 openclash。
+- **修法**：`install()` 加 `local type="${1-boot}"`，`boot` 只按 autostart 标志拉起，
+  `new/upgrade/reinstall` 仍按 BUG-2 纪律无条件 start；结尾分发必须改成
+  **`install "${1-boot}"`**——旧写法不传参，install() 里 `$1` 为空被默认成 boot，升级会被误判成开机，
+  等于把「升级后引擎停机 502」引回来。
+- **全量核查分类**（真框架 chroot + 桩 service.sh 数 start 调用，boot 无标志/有标志）：
+  16 个插件 0/1 正确（adguard/clash/ddnsgo/fakesip/gecoos/lucky/netfence/openp2p/reqable/runhooks/
+  socks5/uu/vidblock/vnt/vnts/vremote）；**openclash 1/1 关不掉 → 修复后 0/1**；
+  14 个 0/0 且无 autostart 读写与页面开关（frpc/frps/linkease/mds/npc/nps/pppoe-scan/smartdns/
+  socat/socks5-extapi/syslog/tailscale/vlmcsd/zerotier），非本次症状。
+- **相邻缺陷未改**：那 16 个正确插件多数不区分 boot 与其它类型，autostart=0 时 `upgrade` 也按标志
+  不启动（BUG-2 反例）；统一收敛需 16 个插件 bump 版本，超本轮范围，按实标注交 admin 定。
+- **版本合并**：本版 openclash **v1.0.12** 同时带上此前已验证但未发布的工作线
+  （BUG-OC1011-1：`service.sh` self-locate 在 ikcommon source 场景把 INSTALL_DIR 推成根导致
+  transparent.sh 500）；本轮只新增 install.sh 生命周期修复与 releasenotes 说明，未改那条工作线源码。
+- **验证**：`bash -n`、Go test/vet/race、引擎 1.0.12 版本门禁、四类型×两标志矩阵
+  （boot 0/1，new/upgrade/reinstall 1/1）、全量 31 插件 boot 矩阵无回归。
+  **真机未验**（关自启→重启→保持停止需真机重启 A/B），按挂账口径交测试。详见
+  `docs/FIX-REPORT-2026-12-02-openclash-autostart-boot-matrix.md`。

@@ -13,6 +13,9 @@ chmod +x $INSTALL_DIR/script/* $INSTALL_DIR/bin/* 2>/dev/null
 
 install()
 {
+    # [autostart-fix] 框架每次开机跑 install.sh boot；new/upgrade/reinstall 是安装升级。
+    # 旧版不区分类型、无条件 start → 关掉开机自启后重启仍自动起来(用户实报)。
+    local type="${1-boot}"
     rm -f /tmp/iktmp/plugins/${PLUGIN_NAME}_installed
     rm -rf /usr/ikuai/www/plugins/$PLUGIN_NAME
     ln -sf $INSTALL_DIR/html /usr/ikuai/www/plugins/$PLUGIN_NAME
@@ -38,7 +41,15 @@ install()
     # autostart 文件存在才 start: 设备 autostart=0 时升级完引擎是停的, stop()
     # 已删掉 /tmp/iktmp/plugin_web/openclash, 固件 /plugin_proxy 回 502 纯文本
     # plugin web ui not available, 页面点「添加订阅」直接抛 SyntaxError。
-    /usr/ikuai/function/plugin_$PLUGIN_NAME start >/dev/null 2>&1
+    if [ "$type" = "boot" ]; then
+        # 开机: 只按「开机自启」标志拉起, 未开启则保持停止态。
+        if [ -f "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/autostart" ]; then
+            /usr/ikuai/function/plugin_$PLUGIN_NAME start >/dev/null 2>&1 || true
+        fi
+    else
+        # 新装/升级/重装: 无条件拉回运行态, 避免 502；用户随后可在页面关自启。
+        /usr/ikuai/function/plugin_$PLUGIN_NAME start >/dev/null 2>&1
+    fi
     touch /tmp/iktmp/plugins/${PLUGIN_NAME}_installed
 }
 
@@ -62,7 +73,7 @@ uninstall()
 
 procname=$(basename $BASH_SOURCE)
 if [ "$procname" = "install.sh" ];then
-        install
+        install "${1-boot}"
 elif [ "$procname" = "uninstall.sh" ];then
         uninstall
 fi

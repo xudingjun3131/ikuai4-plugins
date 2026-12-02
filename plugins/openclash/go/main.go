@@ -29,6 +29,33 @@ const proxyPrefix = "/plugin_proxy/openclash"
 
 var _ fs.FS = webuiFS
 
+// resolveInstallDir 返回引擎应使用的插件安装目录。
+//   - flagVal 是 service.sh 传入的 -install-dir。有效判据: 非空、非根 "/",
+//     且其下确实有 script/transparent.sh(插件目录标志)。
+//   - 无效时(BUG-OC1011-1: ikcommon source 把 $0 语义弄错, 常传空或 "/"),
+//     用自身可执行文件路径 <plugin>/bin/openclashd 上溯两级到插件根目录。
+//
+// exePath 由调用方传 os.Executable() 结果, 抽成参数便于单测注入。
+func resolveInstallDir(flagVal, exePath string) string {
+	if flagVal != "" && filepath.Clean(flagVal) != "/" {
+		if _, err := os.Stat(filepath.Join(flagVal, "script", "transparent.sh")); err == nil {
+			return flagVal
+		}
+	}
+	if exePath == "" {
+		return flagVal
+	}
+	if real, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = real
+	}
+	// <plugin>/bin/openclashd -> Dir=<plugin>/bin -> Dir=<plugin>
+	candidate := filepath.Dir(filepath.Dir(exePath))
+	if candidate == "" || filepath.Clean(candidate) == "/" {
+		return flagVal
+	}
+	return candidate
+}
+
 type App struct {
 	DataDir    string
 	InstallDir string
@@ -68,11 +95,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "mkdir data dir:", err)
 		os.Exit(1)
 	}
-	cb := *coreBin
-	if cb == "" {
-		cb = filepath.Join(*installDir, "bin", "mihomo")
-	}
-
 	lf, err := os.OpenFile(filepath.Join(dd, "logs", "engine.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "open engine log:", err)
@@ -80,6 +102,21 @@ func main() {
 	}
 	defer lf.Close()
 	logger := log.New(io.MultiWriter(os.Stdout, lf), "[openclash] ", log.LstdFlags)
+
+	// [BUG-OC1011-1] service.sh 经 ikcommon source 时 $0 语义会把 -install-dir
+	// 推成空或根 "/"(详见 service.sh self-locate 注释), 导致 transparentScript()
+	// 拼出 /script/transparent.sh -> /api/transparent 全 500。引擎侧独立兜底:
+	// install-dir 无效时, 用自身可执行文件路径 <plugin>/bin/openclashd 上溯
+	// 两级得到插件安装目录(脚本在 <plugin>/script/transparent.sh)。
+	exePath, _ := os.Executable()
+	instDir := resolveInstallDir(*installDir, exePath)
+	if instDir != *installDir {
+		logger.Printf("install-dir %q 无效, 已从可执行文件回退到 %s", *installDir, instDir)
+	}
+	cb := *coreBin
+	if cb == "" {
+		cb = filepath.Join(instDir, "bin", "mihomo")
+	}
 
 	store := NewStore(filepath.Join(dd, "subscriptions.json"), filepath.Join(dd, "settings.json"))
 	if err := store.Load(); err != nil {
@@ -92,7 +129,7 @@ func main() {
 
 	app := &App{
 		DataDir:    dd,
-		InstallDir: *installDir,
+		InstallDir: instDir,
 		APIAddr:    *apiAddr,
 		CorePort:   *corePort,
 		PortFile:   *portFile,
