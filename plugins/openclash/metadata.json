@@ -2,14 +2,14 @@
     "name": "openclash",
     "alias": "OpenClash",
     "manufacturer": "iKuai",
-    "version": "1.0.14",
+    "version": "1.0.15",
     "type": "external",
     "upgradetype": "upgrade",
     "include": [
         "ext"
     ],
     "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板, 规则/全局/直连三模式, 订阅管理、配置编辑与校验、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新、面板在线更新。管理口只绑本机回环, 页面经固件同源代理访问并校验登录会话与插件权限。",
-    "releasenotes": "v1.0.14 修复同版本中间包冲突并完善真机发布: 设备若已装旧内容但同号的 1.0.13, 现可正常检测并升级到本次正式构建。包含 MetaCubeXD 同源端点注入与缓存治理、规则/全局/直连模式及配置修改持久化、tun/dns/sniffer 等配置自动重载、CDN 优先与 GitHub 回退的面板更新、SHA256 校验、仅新窗口打开、精简流量引导、停止时撤除透明规则。插件读/执行权限需搭配 Build202612031402 或更新固件。",
+    "releasenotes": "v1.0.15 修复真机 MetaCubeXD 首次打开仍停在后端输入页的问题: selectedEndpoint 按面板字符串存储格式写入纯端点 ID, 不再写成带引号的 JSON 字符串; 保留同源后端自动注入、CDN 面板更新、三种模式与配置持久化等 v1.0.14 全部功能。",
     "arch": [
         "x86_64"
     ],

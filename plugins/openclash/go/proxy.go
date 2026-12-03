@@ -106,7 +106,7 @@ func dashboardBootstrap() string {
 	return fmt.Sprintf(`<script>(function(){
 var backend=location.origin+%q,id="ikuai-openclash";
 window.__METACUBEXD_CONFIG__={defaultBackendURL:backend,githubToken:""};
-try{localStorage.setItem("endpointList",JSON.stringify([{id:id,url:backend,secret:"",label:"iKuai OpenClash"}]));localStorage.setItem("selectedEndpoint",JSON.stringify(id));}catch(e){}
+try{localStorage.setItem("endpointList",JSON.stringify([{id:id,url:backend,secret:"",label:"iKuai OpenClash"}]));localStorage.setItem("selectedEndpoint",id);}catch(e){}
 if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){if(r.scope.indexOf(%q)>=0)r.update();});}).catch(function(){});}
 })();</script>`, proxyPrefix+"/clash", proxyPrefix+"/ui/")
 }
