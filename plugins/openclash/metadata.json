@@ -2,14 +2,14 @@
     "name": "openclash",
     "alias": "OpenClash",
     "manufacturer": "iKuai",
-    "version": "1.0.13",
+    "version": "1.0.14",
     "type": "external",
     "upgradetype": "upgrade",
     "include": [
         "ext"
     ],
     "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板, 规则/全局/直连三模式, 订阅管理、配置编辑与校验、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新、面板在线更新。管理口只绑本机回环, 页面经固件同源代理访问并校验登录会话与插件权限。",
-    "releasenotes": "v1.0.13 面板与权限完善: ① 控制面板只保留新窗口打开, 去掉当前窗口跳转入口; ② 面板更新改双通道, 优先从软件源 CDN(与 ipk 同通道)拉取并做 SHA256 校验, 不再要求设备直连 GitHub, 修复更新面板版本失败; ③ 面板配置页全部项真生效: 运行时 PATCH 后全量写回 config.yaml(嵌套键合并不丢同级配置), 含 tun/dns/sniffer 等内核运行时忽略的键时自动重载内核; ④ 面板 HTML 注入后端地址与 endpoint 预置, 免手填密钥; ⑤ 插件页流量引导说明精简为可用方法清单; ⑥ 停止引擎时自动撤除透明接管规则。访问控制需搭配带 plugin_proxy 插件权限校验的固件: 校验登录 sess_key 与 plugin_openclash 读/执行权限, 未授权一律 403。",
+    "releasenotes": "v1.0.14 修复同版本中间包冲突并完善真机发布: 设备若已装旧内容但同号的 1.0.13, 现可正常检测并升级到本次正式构建。包含 MetaCubeXD 同源端点注入与缓存治理、规则/全局/直连模式及配置修改持久化、tun/dns/sniffer 等配置自动重载、CDN 优先与 GitHub 回退的面板更新、SHA256 校验、仅新窗口打开、精简流量引导、停止时撤除透明规则。插件读/执行权限需搭配 Build202612031402 或更新固件。",
     "arch": [
         "x86_64"
     ],
