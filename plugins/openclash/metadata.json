@@ -2,14 +2,14 @@
     "name": "openclash",
     "alias": "OpenClash",
     "manufacturer": "iKuai",
-    "version": "1.0.12",
+    "version": "1.0.13",
     "type": "external",
     "upgradetype": "upgrade",
     "include": [
         "ext"
     ],
-    "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与双 Dashboard(MetaCubeXD / YACD), 提供订阅管理、配置编辑与校验、模式切换、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新。管理口只绑本机回环, 页面经固件同源代理访问。",
-    "releasenotes": "v1.0.12 修复 BUG-OC1011-1：真机 GET 与 POST 的 api transparent 全 500，报 transparent.sh 不存在于根目录下的 script 路径。根因是 service.sh 的 self-locate 以脚本名变量为起点，而本脚本经 ikcommon 用点命令 source 加载，此时该变量指向 ikcommon 自身而非软链，readlink 不触发，取目录后退两层把 INSTALL_DIR 推成根目录，引擎拿到根目录的 install-dir 后把脚本路径拼错。修法两层：一，service.sh 的 self-locate 改用 BASH_SOURCE 数组首元素作起点（source 场景下唯一指向软链的变量），并增加健全性校验，解析出的插件目录必须真含 bin 下的引擎二进制，否则回退到 plugin_env 提供的权威安装根，绝不把根目录传给 install-dir，二进制兜底候选也随 BASH_SOURCE 推导的脚本目录；二，引擎 main.go 新增 resolveInstallDir 函数，当 install-dir 为空或根目录或缺 script 下的 transparent.sh 时，用 os.Executable 上溯两级（引擎在插件目录 bin 下）独立兜底，App 的 InstallDir 用解析结果。新增 4 个回归测试覆盖运行时 InstallDir 无效这条此前全漏的路径（含可执行文件软链与端到端脚本可定位）。Go test vet race 全绿，引擎纯静态，v1.0.11 全部功能与流量接管动作契约不变，升级走保留配置分支。 并修复开机自启动关闭后重启仍自动拉起引擎的问题: install.sh 的 boot 分支改为只按 autostart 标志拉起, 未开启则保持停止态, 而 new/upgrade/reinstall 仍按 BUG-2 纪律无条件拉回运行态, 避免升级后引擎停机导致 502。开关读写路径本身一致, 缺的是开机分支的消费者。全量 31 个插件的 boot 行为经真框架 chroot 矩阵复核, 仅 openclash 一处关不掉。",
+    "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板, 规则/全局/直连三模式, 订阅管理、配置编辑与校验、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新、面板在线更新。管理口只绑本机回环, 页面经固件同源代理访问并校验登录会话与插件权限。",
+    "releasenotes": "v1.0.13 面板与权限完善: ① 控制面板只保留新窗口打开, 去掉当前窗口跳转入口; ② 面板更新改双通道, 优先从软件源 CDN(与 ipk 同通道)拉取并做 SHA256 校验, 不再要求设备直连 GitHub, 修复更新面板版本失败; ③ 面板配置页全部项真生效: 运行时 PATCH 后全量写回 config.yaml(嵌套键合并不丢同级配置), 含 tun/dns/sniffer 等内核运行时忽略的键时自动重载内核; ④ 面板 HTML 注入后端地址与 endpoint 预置, 免手填密钥; ⑤ 插件页流量引导说明精简为可用方法清单; ⑥ 停止引擎时自动撤除透明接管规则。访问控制需搭配带 plugin_proxy 插件权限校验的固件: 校验登录 sess_key 与 plugin_openclash 读/执行权限, 未授权一律 403。",
     "arch": [
         "x86_64"
     ],

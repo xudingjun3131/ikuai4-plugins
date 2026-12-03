@@ -60,6 +60,26 @@ jobs:
           ls -lah build/geoip/
           head -2 build/geoip/geolite2-country-ipv4.csv
 
+      - name: Fetch MetaCubeXD dashboard (openclash 面板同源更新通道)
+        run: |
+          set -e
+          mkdir -p build/dashboard
+          # 设备往往不能直连 github.com → 把上游最新面板资产随本仓库 Pages 发布,
+          # 引擎 /api/dashboard/update 优先从这里拉(与装 ipk 同一 CDN), GitHub 仅作回退。
+          tag=$(curl -fsSL --retry 3 --max-time 60 \
+            https://api.github.com/repos/MetaCubeX/metacubexd/releases/latest | jq -r '.tag_name')
+          [ -n "$tag" ] && [ "$tag" != "null" ]
+          echo "metacubexd latest: $tag"
+          curl -fsSL --retry 3 --max-time 300 -o build/dashboard/mxd.tgz \
+            "https://github.com/MetaCubeX/metacubexd/releases/download/${tag}/compressed-dist.tgz"
+          # 完整性门禁: 必须是合法 tgz 且含 index.html, 否则本次发布直接失败(不产出坏清单)
+          tar -tzf build/dashboard/mxd.tgz | grep -q 'index.html'
+          sha=$(sha256sum build/dashboard/mxd.tgz | awk '{print $1}')
+          size=$(stat -c %s build/dashboard/mxd.tgz)
+          printf '{"version":"%s","file":"mxd.tgz","size":%s,"sha256":"%s"}\n' \
+            "$tag" "$size" "$sha" > build/dashboard/mxd.json
+          cat build/dashboard/mxd.json
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:

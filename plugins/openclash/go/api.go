@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -545,30 +546,110 @@ func (a *App) hProxyDelay(w http.ResponseWriter, r *http.Request) {
 	path := "/proxies/" + url.PathEscape(r.PathValue("name")) + "/delay?url=" + url.QueryEscape(testURL) + "&timeout=5000"
 	a.forward(w, "GET", path, nil, 20*time.Second)
 }
+
+var configPatchMu sync.Mutex
+
+// patchNeedsReload 判定 PATCH /configs 里的键是否需要重载内核才真生效。
+// Mihomo 的运行时 PATCH 只应用它认识的键(端口/mode/log-level/allow-lan/ipv6 等),
+// 对 tun/dns/sniffer/listeners 这类键**静默忽略**——面板配置页改了它们, 运行时不
+// 变、只写回文件, 用户视角就是「这个功能不能用」。写回 config.yaml 后对这些键
+// 主动 Reload(PUT /configs?force=true 重读文件), 保证面板所有配置项立即生效;
+// 纯运行时键(mode/端口/日志等级)不 Reload, 避免不必要的连接闪断。
+var configReloadKeys = map[string]bool{
+	"tun": true, "dns": true, "sniffer": true, "listeners": true,
+	"ntp": true, "hosts": true, "rule-providers": true, "proxy-providers": true,
+	"rules": true, "proxies": true, "proxy-groups": true,
+	"geox-url": true, "geo-auto-update": true, "geo-update-interval": true,
+	"profile": true, "external-ui": true, "external-ui-url": true,
+}
+
+func patchNeedsReload(patch map[string]any) bool {
+	for k := range patch {
+		if configReloadKeys[k] {
+			return true
+		}
+	}
+	return false
+}
+
+func mergeConfigPatch(dst, patch map[string]any) {
+	for k, v := range patch {
+		pm, pok := v.(map[string]any)
+		dm, dok := dst[k].(map[string]any)
+		if pok && dok {
+			mergeConfigPatch(dm, pm)
+			continue
+		}
+		dst[k] = v
+	}
+}
+
+func writeConfigAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-patch-*.yaml")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
 func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
 	b, err := bodyBytes(r)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
-	// [BUG-1] 不再用 a.forward(它把 204 空 body 直接透传): 先拿内核响应状态码,
-	// 2xx 成功时把 PATCH 里的 mode / log-level 同步回 config.yaml, 让 /api/status.config
-	// (读文件) 与 Mihomo 运行时一致, 避免刷新后模式回退 rule。
+	var patch map[string]any
+	if err := json.Unmarshal(b, &patch); err != nil || patch == nil {
+		fail(w, 400, "配置修改必须是 JSON 对象")
+		return
+	}
+	delete(patch, "external-controller")
+	delete(patch, "secret")
+	if len(patch) == 0 {
+		fail(w, 400, "external-controller 与 secret 由插件安全管理，不能修改")
+		return
+	}
+	b, err = json.Marshal(patch)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
 	resp, code, err := a.Core.clashReq("PATCH", "/configs", bytes.NewReader(b), 8*time.Second)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "内核 API 不可达: "+err.Error())
 		return
 	}
 	if code >= 200 && code < 300 {
-		var patch map[string]any
-		if json.Unmarshal(b, &patch) == nil {
-			if e := syncPatchToConfigFile(a.Core.ConfigPath, patch); e != nil {
-				// 同步失败不阻断: 运行时已生效, 仅记服务端日志, 前端仍能靠乐观更新显示
-				fmt.Fprintf(os.Stderr, "openclash: sync PATCH /configs to config.yaml: %v\n", e)
+		if err := syncPatchToConfigFile(a.Core.ConfigPath, patch); err != nil {
+			fail(w, 500, "运行时已生效，但写回 config.yaml 失败: "+err.Error())
+			return
+		}
+		if patchNeedsReload(patch) {
+			// tun/dns/sniffer 等键运行时 PATCH 不生效, 必须重载内核重读文件。
+			if err := a.Core.Reload(); err != nil {
+				fail(w, 500, "配置已写回 config.yaml，但内核重载失败: "+err.Error())
+				return
 			}
 		}
 	}
-	if len(resp) > 0 && (json.Valid(resp) || strings.Contains(string(resp), "{")) {
+	if len(resp) > 0 && json.Valid(resp) {
 		w.Header().Set("Content-Type", "application/json")
 	} else {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -577,27 +658,18 @@ func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(resp)
 }
 
-// syncPatchToConfigFile 把面板(MetaCubeXD)经 PATCH /configs 改的运行时键
-// 全部同步回 config.yaml —— 之前只同步 mode / log-level 两个键, 实测 20 个可改键
-// 里有 12 个"仅运行时生效、重启回退"(allow-lan / 各端口 / ipv6 / sniffer / tun /
-// find-process-mode / bind-address / interface-name 等)。
-// 浏览器版面板走上游原生 PATCH /configs, 不带文件持久化(setConfigSection 只在
-// 桌面 agent 分支); 持久化责任必须落在引擎代理层, 否则用户按面板改完一重启全丢。
-//
-// 跳过 external-controller / secret: 改这两个会让引擎持有的控制面地址与 Bearer
-// 失效、后续所有 API 直接 401/502; 它们由 install.sh / EnsureConfig 固定, 不属于
-// 面板可改的运行时键。其余顶层键按运行时语义整体替换(与 Mihomo PATCH 一致)。
 func syncPatchToConfigFile(cfgPath string, patch map[string]any) error {
-	skip := map[string]bool{"external-controller": true, "secret": true}
 	updates := map[string]any{}
 	for k, v := range patch {
-		if !skip[k] {
+		if k != "external-controller" && k != "secret" {
 			updates[k] = v
 		}
 	}
 	if len(updates) == 0 {
 		return nil
 	}
+	configPatchMu.Lock()
+	defer configPatchMu.Unlock()
 	b, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return err
@@ -606,14 +678,12 @@ func syncPatchToConfigFile(cfgPath string, patch map[string]any) error {
 	if yaml.Unmarshal(b, &m) != nil || m == nil {
 		return fmt.Errorf("config.yaml 不是合法 YAML map")
 	}
-	for k, v := range updates {
-		m[k] = v
-	}
+	mergeConfigPatch(m, updates)
 	out, err := yaml.Marshal(m)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(cfgPath, out, 0o644)
+	return writeConfigAtomic(cfgPath, out)
 }
 func (a *App) hClashRaw(w http.ResponseWriter, r *http.Request) {
 	rest := r.PathValue("path")

@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/http/httputil"
@@ -93,16 +95,40 @@ a.card:hover{border-color:#2563eb;background:#f0f6ff}.card b{font-size:16px}.car
 code{background:#f3f4f6;padding:2px 5px;border-radius:4px;font-size:12px}</style></head>
 <body><div class="wrap"><h1>OpenClash</h1>
 <div class="sub">Mihomo 内核 · 引擎版本 %s · 内核 %s · <a href="%s/api/health">健康检查</a></div>
-<a class="card" href="%s"><b>MetaCubeXD 面板</b><span>功能完整的 Clash.Meta 控制台 · 代理 / 规则 / 连接 / 日志 / 配置</span></a>
+<a class="card" href="%s" target="_blank" rel="noopener noreferrer"><b>MetaCubeXD 面板</b><span>功能完整的 Clash.Meta 控制台 · 代理 / 规则 / 连接 / 日志 / 配置（只新窗口打开，需已登录并具备 OpenClash 权限）</span></a>
 <a class="card" href="/plugins/openclash/index.html"><b>插件管理页</b><span>订阅、自定义规则、备份、面板更新与端口设置</span></a>
 <p style="margin-top:24px;color:#6b7280;font-size:13px">面板已预置后端地址 <code>%s/clash</code>，密钥由引擎在代理层注入，无需手填。运行时配置(模式 / 日志等级 / 端口 / TUN / Sniffer 等)在面板里改，引擎会同步写回 config.yaml。</p>
 <p style="color:#9ca3af;font-size:12px">面板版本 %s（%s）；在插件管理页「高级」里可在线更新到上游最新版或回退到内嵌版。</p>
 </div></body></html>`, Version, a.Core.CoreVersion(), proxyPrefix, proxyPrefix+"/ui/", proxyPrefix, ver, src)
 }
 
-// serveDashboard 提供 MetaCubeXD 面板文件: 优先 <DataDir>/webui/mxd/ (在线更新
-// 产物, 存存储卷、升级保留), 缺失回退编译时 embed。config.js 始终由服务端注入
-// 同源后端地址, 不读包内文件, 避免更新后面板指回 127.0.0.1:9090。
+func dashboardBootstrap() string {
+	return fmt.Sprintf(`<script>(function(){
+var backend=location.origin+%q,id="ikuai-openclash";
+window.__METACUBEXD_CONFIG__={defaultBackendURL:backend,githubToken:""};
+try{localStorage.setItem("endpointList",JSON.stringify([{id:id,url:backend,secret:"",label:"iKuai OpenClash"}]));localStorage.setItem("selectedEndpoint",JSON.stringify(id));}catch(e){}
+if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){if(r.scope.indexOf(%q)>=0)r.update();});}).catch(function(){});}
+})();</script>`, proxyPrefix+"/clash", proxyPrefix+"/ui/")
+}
+
+func injectDashboardBootstrap(b []byte) []byte {
+	s := string(b)
+	bootstrap := dashboardBootstrap()
+	if strings.Contains(s, "<head>") {
+		return []byte(strings.Replace(s, "<head>", "<head>"+bootstrap, 1))
+	}
+	return []byte(bootstrap + s)
+}
+
+func serveDashboardServiceWorker(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, `self.addEventListener("install",function(e){self.skipWaiting()});
+self.addEventListener("activate",function(e){e.waitUntil(caches.keys().then(function(keys){return Promise.all(keys.map(function(k){return caches.delete(k)}))}).then(function(){return self.clients.claim()}))});
+self.addEventListener("fetch",function(e){e.respondWith(fetch(e.request))});
+`)
+}
+
 func (a *App) serveDashboard(w http.ResponseWriter, r *http.Request, name string) {
 	if name == "" {
 		name = "index.html"
@@ -115,21 +141,37 @@ func (a *App) serveDashboard(w http.ResponseWriter, r *http.Request, name string
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		fmt.Fprintf(w, `window.__METACUBEXD_CONFIG__ = { defaultBackendURL: location.origin + %q, githubToken: '' };
-window.metacubexd = { endpoint: { url: location.origin + %q, secret: '' } };
-`, proxyPrefix+"/clash", proxyPrefix+"/clash")
+`, proxyPrefix+"/clash")
+		return
+	}
+	if name == "sw.js" {
+		serveDashboardServiceWorker(w)
 		return
 	}
 	b, err := readDashboardFile(a, name)
+	if err != nil && filepath.Ext(name) == "" {
+		name = "index.html"
+		b, err = readDashboardFile(a, name)
+	}
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	ct := mime.TypeByExtension(filepath.Ext(name))
+	ext := filepath.Ext(name)
+	ct := mime.TypeByExtension(ext)
 	if ct == "" {
 		ct = http.DetectContentType(b)
 	}
+	if ext == ".html" {
+		b = injectDashboardBootstrap(b)
+		ct = "text/html; charset=utf-8"
+		w.Header().Set("Cache-Control", "no-store")
+	} else if strings.HasPrefix(name, "_nuxt/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	w.Header().Set("Content-Type", ct)
-	// 面板更新后需能立刻生效, 不用长缓存; 由浏览器按 ETag 自行协商。
-	w.Header().Set("Cache-Control", "no-cache")
-	http.ServeContent(w, r, name, time.Now(), bytes.NewReader(b))
+	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(b)))
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(b))
 }

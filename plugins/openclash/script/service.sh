@@ -133,6 +133,9 @@ start()
 stop()
 {
     rm -f "$PP_PORT_FILE"
+    if [ -f "$INSTALL_DIR/script/transparent.sh" ]; then
+        OC_DATA_DIR="$DATA_DIR" OC_INSTALL_DIR="$INSTALL_DIR" /bin/bash "$INSTALL_DIR/script/transparent.sh" remove >/dev/null 2>&1 || true
+    fi
     if [ -f "$PIDFILE" ]; then
         kill "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
     fi

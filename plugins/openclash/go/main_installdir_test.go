@@ -12,6 +12,18 @@ import (
 // 这些用例覆盖的是「运行时 InstallDir 无效」这条此前测试全漏的路径
 // (transparent_test.go 里所有 App 都用显式有效 dir 构造)。
 
+// canonicalPath 统一符号链接解析后的真实路径。macOS 的 t.TempDir() 返回
+// /var/folders/... 而 /var 是指向 /private/var 的软链, resolveInstallDir 内部
+// 对 exePath 做 EvalSymlinks 后结果带 /private 前缀; 设备(Linux)无此差异。
+// 断言前两边都过 EvalSymlinks, 保证跨平台一致。
+func canonicalPath(t *testing.T, p string) string {
+	t.Helper()
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return p
+}
+
 func TestResolveInstallDir_ValidFlagKept(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "script"), 0o755); err != nil {
@@ -45,7 +57,7 @@ func TestResolveInstallDir_EmptyOrRootFallsBackToExe(t *testing.T) {
 	}
 	for _, bad := range []string{"", "/", ".", "/etc"} {
 		got := resolveInstallDir(bad, exe)
-		if got != dir {
+		if canonicalPath(t, got) != canonicalPath(t, dir) {
 			t.Fatalf("install-dir=%q 应回退到插件根 %q, got %q", bad, dir, got)
 		}
 	}
@@ -67,7 +79,7 @@ func TestResolveInstallDir_ExeSymlinkResolved(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := resolveInstallDir("", link)
-	if got != dir {
+	if canonicalPath(t, got) != canonicalPath(t, dir) {
 		t.Fatalf("经软链应回退到真实插件根 %q, got %q", dir, got)
 	}
 }
