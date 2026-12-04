@@ -51,7 +51,14 @@ __pid_matches() {
 __all_pids() {
     {
         __pid 2>/dev/null
-        pgrep -f "$BIN" 2>/dev/null
+        local exe target p
+        for exe in /proc/[0-9]*/exe; do
+            target=$(readlink "$exe" 2>/dev/null) || continue
+            if [ "$target" = "$BIN" ] || [ "$target" = "$BIN (deleted)" ]; then
+                p=${exe#/proc/}
+                printf '%s\n' "${p%/exe}"
+            fi
+        done
     } | awk 'NF && !seen[$1]++'
 }
 
