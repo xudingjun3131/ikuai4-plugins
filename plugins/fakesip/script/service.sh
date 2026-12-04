@@ -99,9 +99,9 @@ start() {
         return 1
     fi
     rm -f "$PIDFILE" "$PP_PORT_FILE"
-    start-stop-daemon -S -x "$BIN" -b -- \
-        -api "127.0.0.1:$API_PORT" -config "$CONFIG" -data-dir "$DATA_DIR" \
-        -port-file "$PP_PORT_FILE" -pid-file "$PIDFILE" >>"$LOGFILE" 2>&1 </dev/null || return 1
+    "$BIN" -api "127.0.0.1:$API_PORT" -config "$CONFIG" -data-dir "$DATA_DIR" \
+        -port-file "$PP_PORT_FILE" -pid-file "$PIDFILE" >>"$LOGFILE" 2>&1 </dev/null &
+    echo $! > "$PIDFILE"
     local i=0
     while [ $i -lt 50 ]; do
         if __alive && __health; then
@@ -175,7 +175,7 @@ set_ports() {
 __json_escape() { printf '%s' "$1" | tr -d '\n\r' | sed 's/\\/_/g; s/"/_/g'; }
 
 __show_data() {
-    local status=0 autostart=0 version="unknown" st pid=0 p
+    local status=0 autostart=0 version="unknown" st pid=0 p bootlog=""
     p=$(__find_pid)
     if [ -n "$p" ]; then
         pid="$p"
@@ -188,8 +188,12 @@ __show_data() {
     [ -z "$version" ] && version="unknown"
     st=$(wget -q -O - -T2 "http://127.0.0.1:$API_PORT/api/status" 2>/dev/null)
     [ -z "$st" ] && st="{\"running\":false,\"last_error\":\"engine api unreachable\"}"
+    if [ "$status" = "0" ] && [ -f "$LOGFILE" ]; then
+        bootlog=$(tail -n 20 "$LOGFILE" 2>/dev/null)
+    fi
     version=$(__json_escape "$version")
-    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"apiPort\":$API_PORT,\"version\":\"$version\",\"pid\":$pid,\"detail\":$st}"
+    bootlog=$(__json_escape "$bootlog")
+    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"apiPort\":$API_PORT,\"version\":\"$version\",\"pid\":$pid,\"detail\":$st,\"startup_log\":\"$bootlog\"}"
     return 0
 }
 

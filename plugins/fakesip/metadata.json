@@ -2,7 +2,7 @@
     "name": "fakesip",
     "alias": "FakeSIP 伪装",
     "manufacturer": "iKuai",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "type": "external",
     "upgradetype": "upgrade",
     "include": [
@@ -11,7 +11,7 @@
         "UPSTREAM"
     ],
     "description": "Go 静态实现的 UDP/SIP 伪装插件, 使用 AF_PACKET 旁路注入低 TTL 报文。支持接口、方向、IPv4/IPv6、TTL、重复次数和自定义 payload。新装默认不注入, 管理口仅监听回环。实际 DPI 效果需按运营商与网络拓扑验证。",
-    "releasenotes": "v1.0.4 修复真机发现的 PID 文件与实际引擎进程不一致问题: 引擎监听成功后自行写入真实 PID, 服务按 proc/exe 找回并清理进程, 启停与健康状态保持一致, 陈旧 PID 不误杀其他进程; health 返回 PID 供核对。包含 v1.0.3 离线启动、死锁、端口冲突、日志、payload 和默认安全修复。",
+    "releasenotes": "v1.0.5 修复真机启动链: 使用完整标准输入输出重定向的后台启动方式, 引擎自行写真实 PID, 服务按 proc/exe 找回并清理进程, 避免 start-stop-daemon 后台 PID 不一致。离线启动、错误接口、健康检查、配置恢复与停止均纳入真实浏览器验收; show 增加启动失败日志回传。",
     "arch": [
         "x86_64"
     ],
