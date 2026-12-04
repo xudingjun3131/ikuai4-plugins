@@ -66,7 +66,12 @@ jobs:
           mkdir -p build/dashboard
           # 设备往往不能直连 github.com → 把上游最新面板资产随本仓库 Pages 发布,
           # 引擎 /api/dashboard/update 优先从这里拉(与装 ipk 同一 CDN), GitHub 仅作回退。
-          tag=$(curl -fsSL --retry 3 --max-time 60 \
+          # 匿名调 api.github.com 在 CI 共享出口常撞 60/h 限流(403 → tag 为空 → set -e
+          # 阻断整个发布, 2026-12-04 run 47293341668 实踩)。用 Actions 自动注入的
+          # GITHUB_TOKEN 走认证通道(1000/h), 消除这类与插件内容无关的发布失败。
+          tag=$(curl -fsSL --retry 3 --retry-all-errors --max-time 60 \
+            -H "Authorization: Bearer ${{ github.token }}" \
+            -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/MetaCubeX/metacubexd/releases/latest | jq -r '.tag_name')
           [ -n "$tag" ] && [ "$tag" != "null" ]
           echo "metacubexd latest: $tag"
