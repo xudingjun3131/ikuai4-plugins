@@ -40,12 +40,21 @@ __pid() {
     printf '%s\n' "$p"
 }
 
+__exe_matches() {
+    local target="${1% (deleted)}"
+    [ "$target" = "$BIN" ] && return 0
+    case "$target" in
+        */fakesip/bin/fakesipd) return 0 ;;
+    esac
+    return 1
+}
+
 __pid_matches() {
     local p="$1" exe
     case "$p" in ''|*[!0-9]*) return 1 ;; esac
     [ -d "/proc/$p" ] || return 1
     exe=$(readlink "/proc/$p/exe" 2>/dev/null) || return 1
-    [ "$exe" = "$BIN" ] || [ "$exe" = "$BIN (deleted)" ]
+    __exe_matches "$exe"
 }
 
 __all_pids() {
@@ -54,7 +63,7 @@ __all_pids() {
         local exe target p
         for exe in /proc/[0-9]*/exe; do
             target=$(readlink "$exe" 2>/dev/null) || continue
-            if [ "$target" = "$BIN" ] || [ "$target" = "$BIN (deleted)" ]; then
+            if __exe_matches "$target"; then
                 p=${exe#/proc/}
                 printf '%s\n' "${p%/exe}"
             fi
