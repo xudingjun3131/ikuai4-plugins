@@ -232,32 +232,8 @@
     </div>
   </div>
 
-  <!-- 连接/规则 -->
+  <!-- 规则 -->
   <div v-show="tab==='conn'">
-    <div class="card">
-      <h2>连接（{{ conns.length }}）</h2>
-      <div class="row"><button class="btn" @click="loadConns">刷新</button><button class="btn danger" @click="closeAll">断开全部连接</button></div>
-      <table>
-        <thead><tr><th>ID</th><th>源</th><th>目标</th><th>规则 / 链</th><th>上下行</th></tr></thead>
-        <tbody>
-          <tr v-for="c in conns.slice(0,100)" :key="c.id">
-            <td><button class="btn" @click="closeConn(c.id)" title="断开">×</button> {{ c.id }}</td>
-            <td>{{ (c.metadata && c.metadata.sourceIP) || '-' }}:{{ (c.metadata&&c.metadata.sourcePort)||'-' }}</td>
-            <td>{{ (c.metadata && (c.metadata.host || c.metadata.destinationIP)) || '-' }}:{{ (c.metadata&&c.metadata.destinationPort)||'-' }}</td>
-            <td>{{ c.rule }} / {{ (c.chains||[]).slice(-1)[0] || '-' }}</td>
-            <td>{{ fmtBytes(c.upload) }} / {{ fmtBytes(c.download) }}</td>
-          </tr>
-          <tr v-if="!conns.length"><td colspan="5" style="color:#9ca3af">暂无活动连接</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="card">
-      <h2>规则（{{ rules.length }}）</h2>
-      <div class="row"><button class="btn" @click="loadRules">刷新</button></div>
-      <table><thead><tr><th>#</th><th>类型</th><th>载荷</th><th>代理</th></tr></thead>
-        <tbody><tr v-for="(r,i) in rules.slice(0,200)" :key="i"><td>{{ i+1 }}</td><td>{{ r.type }}</td><td>{{ r.payload }}</td><td>{{ r.proxy }}</td></tr>
-        <tr v-if="!rules.length"><td colspan="4" style="color:#9ca3af">暂无规则</td></tr></tbody></table>
-    </div>
     <div class="card">
       <h2>自定义规则（写入 config.yaml 的 rules，保存后校验 + 热重载）</h2>
       <p class="hint">每行一条 Clash 规则，如 DOMAIN-SUFFIX,example.com,PROXY / GEOIP,CN,DIRECT / MATCH,DIRECT；# 开头为注释行。MetaCubeXD 面板只能查看规则，编辑必须在这里落盘。</p>
@@ -421,7 +397,7 @@ new Vue({
   el:'#app',
   data(){
     return {
-      tabs:[{id:'home',name:'概览'},{id:'subs',name:'订阅'},{id:'conn',name:'连接/规则'},
+      tabs:[{id:'home',name:'概览'},{id:'subs',name:'订阅'},{id:'conn',name:'规则'},
             {id:'tp',name:'流量接管'},{id:'logs',name:'日志'},{id:'backup',name:'备份'},{id:'adv',name:'高级'}],
       tab:'home', msg:'', msgOk:true,
       dashInfo:{}, dashBusy:false, customRulesText:'', customRulesCount:0,
@@ -453,7 +429,7 @@ new Vue({
     updateDashboard(){ var self=this; this.dashBusy=true; this.jpost('/api/dashboard/update',{}).then(function(d){ return self.clearPanelCache().then(function(){ self.note('面板已更新到 '+(d.version||'最新版')+'，请关闭旧面板窗口后重新打开'); self.loadDashInfo(); }); }).catch(function(e){ self.note('面板更新失败: '+e,false); }).then(function(){ self.dashBusy=false; }); },
     resetDashboard(){ var self=this; this.jpost('/api/dashboard',{},'DELETE').then(function(){ return self.clearPanelCache(); }).then(function(){ self.note('已回退到内嵌面板，请重新打开控制面板'); self.loadDashInfo(); }).catch(function(e){ self.note('回退失败: '+e,false); }); },
     loadCustomRules(){ var self=this; this.jget('/api/rules/custom').then(function(d){ self.customRulesText=(d&&d.text)||''; self.customRulesCount=(d&&d.count)||0; }).catch(function(e){ self.note('自定义规则读取失败: '+e,false); }); },
-    saveCustomRules(){ var self=this; this.jpost('/api/rules/custom',{text:this.customRulesText},'PUT').then(function(d){ self.note('自定义规则已保存并热重载（'+(d.count||0)+' 条）'); self.loadCustomRules(); self.loadRules(); }).catch(function(e){ self.note('规则保存失败: '+e,false); }); },
+    saveCustomRules(){ var self=this; this.jpost('/api/rules/custom',{text:this.customRulesText},'PUT').then(function(d){ self.note('自定义规则已保存并热重载（'+(d.count||0)+' 条）'); self.loadCustomRules(); }).catch(function(e){ self.note('规则保存失败: '+e,false); }); },
     // ---- 流量接管 (v1.0.11) ----
     loadTp(){ var self=this; this.jget('/api/transparent').then(function(d){ self.tp=d||{}; }).catch(function(e){ self.tp={error:String(e)}; }); },
     tpAct(act){
@@ -566,7 +542,7 @@ new Vue({
         cb && cb(res,self);
       });
     },
-    refreshAll(){ this.loadStatus(); this.loadSubs(); this.loadConfigRaw(); this.loadConfigItems(); this.loadSettings(); this.loadProxies(); this.loadConns(); this.loadRules(); this.loadLogs(); this.loadTp(); },
+    refreshAll(){ this.loadStatus(); this.loadSubs(); this.loadConfigRaw(); this.loadConfigItems(); this.loadSettings(); this.loadProxies(); this.loadLogs(); this.loadTp(); },
     loadStatus(){
       var self=this;
       this.call('show',{TYPE:'data'},function(res){

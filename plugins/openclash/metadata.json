@@ -2,14 +2,14 @@
     "name": "openclash",
     "alias": "OpenClash",
     "manufacturer": "iKuai",
-    "version": "1.0.15",
+    "version": "1.0.16",
     "type": "external",
     "upgradetype": "upgrade",
     "include": [
         "ext"
     ],
-    "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板, 规则/全局/直连三模式, 订阅管理、配置编辑与校验、代理组选节点与延迟测试、连接与规则查看、日志、备份恢复、定时订阅更新、面板在线更新。管理口只绑本机回环, 页面经固件同源代理访问并校验登录会话与插件权限。",
-    "releasenotes": "v1.0.15 修复真机 MetaCubeXD 首次打开仍停在后端输入页的问题: selectedEndpoint 按面板字符串存储格式写入纯端点 ID, 不再写成带引号的 JSON 字符串; 保留同源后端自动注入、CDN 面板更新、三种模式与配置持久化等 v1.0.14 全部功能。",
+    "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板, 规则/全局/直连三模式, 订阅管理、配置编辑与校验、代理组选节点与延迟测试、自定义规则编辑、日志、备份恢复、定时订阅更新、面板在线更新。连接与内核规则由 MetaCubeXD 管理, 管理口只绑本机回环, 页面经固件同源代理访问并校验登录会话与插件权限。",
+    "releasenotes": "v1.0.16 精简插件规则页: 原连接/规则标签改为规则, 页面只保留可编辑并热重载的自定义规则; 删除连接列表和内核规则列表, 刷新流程不再请求这两类数据。连接与内核规则统一在 MetaCubeXD 查看和管理。",
     "arch": [
         "x86_64"
     ],
