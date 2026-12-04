@@ -1192,6 +1192,8 @@
 .nl-set-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;border-bottom:1px solid #eef3f0;padding-bottom:9px;margin-bottom:11px;}
 .nl-set-card-head h3{margin:0;font-size:12.5px;font-weight:700;color:#14332a;}
 .nl-set-card-head p{margin:3px 0 0;font-size:11px;color:#7a8a83;line-height:1.5;}
+.nl-set-card .nl-btn{border-color:#c7ddd2;background:#edf7f2;color:#176b54;}
+.nl-set-card .nl-btn:hover{border-color:#8ebfad;background:#def0e7;color:#0d503e;}
 .nl-set-card-body{display:flex;flex-direction:column;gap:11px;}
 .nl-set-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;}
 .nl-set-field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:11px;color:#5b6f67;}

@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.33",
+  "version": "1.1.34",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。",
-  "releasenotes": "v1.1.33 运维工具箱修正为 12 个唯一 tab: 脚本 / 订阅 / 服务与端口 / 使用说明依次排列并同步 hash 深链。使用说明补齐 Windows macOS Linux Android 非 Root 与 Root 的 CA 安装和信任步骤, CA 下载兼容同源代理与直连。菜单功能补齐断点运行时配置回填及 204 响应处理、订阅规则只读提示、订阅脚本与范围启动热重载、脚本模板错误提示、网络范围保存失败提示。升级保留配置规则订阅与 CA。",
+  "releasenotes": "v1.1.34 修复真实嵌套页面验收发现的视觉问题: 使用说明 CA 下载按钮在白色卡片内改用浅色底与深色文字, 避免继承顶部深色 ribbon 的白字导致按钮几乎不可见; 保留 v1.1.33 工具箱排序、跨平台 CA 指南和菜单功能修复。",
   "arch": [
     "x86_64"
   ],
