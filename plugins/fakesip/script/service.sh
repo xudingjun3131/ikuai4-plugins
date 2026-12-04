@@ -1,27 +1,20 @@
 #!/bin/bash /etc/ikcommon
-# FakeSIP · 插件服务脚本
-# 契约: 经 /usr/ikuai/function/plugin_fakesip 软链被 ikcommon 调用。
-# 管理口只绑回环(新固件) / 直连(旧固件), 端口文件供 OpenResty 同源代理转发。
 PLUGIN_NAME="fakesip"
 . /usr/ikuai/script/plugin_env.sh 2>/dev/null || . /etc/mnt/plugins/configs/config.sh 2>/dev/null
 
-# [self-locate] 框架经软链调用, $0 可能是软链路径; 解析后回推插件目录
-__slf="$0"
+__slf="${BASH_SOURCE[0]:-$0}"
 if [ -L "$__slf" ]; then
     __t=$(readlink "$__slf" 2>/dev/null)
-    if [ -n "$__t" ]; then
-        case "$__t" in
-            /*) __slf="$__t" ;;
-            *) __slf="$(dirname "$0")/$__t" ;;
-        esac
-    fi
+    case "$__t" in
+        /*) __slf="$__t" ;;
+        *) __slf="$(dirname "${BASH_SOURCE[0]:-$0}")/$__t" ;;
+    esac
 fi
-[ -n "$__slf" ] || __slf="$0"
 __slfdir=$(cd "$(dirname "$__slf")" 2>/dev/null && pwd)
 __pdir=$(cd "$__slfdir/.." 2>/dev/null && pwd)
 __idir=$(cd "$__slfdir/../.." 2>/dev/null && pwd)
-if [ -f "$__pdir/bin/fakesipd" ]; then
-    [ -n "$__idir" ] && [ "$__idir" != "$EXT_PLUGIN_INSTALL_DIR" ] && EXT_PLUGIN_INSTALL_DIR="$__idir"
+if [ -f "$__pdir/bin/fakesipd" ] && [ -n "$__idir" ] && [ "$__idir" != "/" ]; then
+    EXT_PLUGIN_INSTALL_DIR="$__idir"
 fi
 INSTALL_DIR="$__pdir"
 unset __slf __t __slfdir __pdir __idir
@@ -38,73 +31,98 @@ API_PORT=19092
 PORTS_CONF="$DATA_DIR/ports.conf"
 [ -f "$PORTS_CONF" ] && . "$PORTS_CONF"
 PP_PORT_FILE=/tmp/iktmp/plugin_web/$PLUGIN_NAME
+mkdir -p "$DATA_DIR" "$(dirname "$PP_PORT_FILE")" "$(dirname "$LOGFILE")" 2>/dev/null
 
-mkdir -p "$DATA_DIR" "$(dirname "$PP_PORT_FILE")" 2>/dev/null
-
-__web_bind_addr()
-{
-    local __bd
-    __bd=$(grep '^BUILD_DATE=' /etc/release 2>/dev/null | cut -d= -f2)
-    case "$__bd" in ''|*[!0-9]*) echo 0.0.0.0; return ;; esac
-    if [ "$__bd" -ge 202611181800 ]; then echo 127.0.0.1; else echo 0.0.0.0; fi
+__pid() {
+    local p
+    p=$(cat "$PIDFILE" 2>/dev/null)
+    case "$p" in ''|*[!0-9]*) return 1 ;; esac
+    printf '%s\n' "$p"
 }
 
-__write_port_file()
-{
+__alive() {
+    local p exe
+    p=$(__pid) || return 1
+    [ -d "/proc/$p" ] || return 1
+    exe=$(readlink "/proc/$p/exe" 2>/dev/null) || return 1
+    [ "$exe" = "$BIN" ] || [ "$exe" = "$BIN (deleted)" ]
+}
+
+__health() {
+    wget -q -O - -T1 "http://127.0.0.1:$API_PORT/api/health" 2>/dev/null | grep -q '"ok":true'
+}
+
+__write_port_file() {
     mkdir -p "$(dirname "$PP_PORT_FILE")" 2>/dev/null
     echo "$API_PORT" > "$PP_PORT_FILE" 2>/dev/null
 }
 
-__alive() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; }
-
-__bin_check()
-{
+__bin_check() {
     if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
-        echo "引擎二进制缺失或不可执行: $BIN (argv0=$0)" >&1
+        echo "引擎二进制缺失或不可执行: $BIN" >&2
         return 1
     fi
     return 0
 }
 
-start()
-{
+start() {
     __bin_check || return 1
-    if __alive; then __write_port_file; return 0; fi
-    local __web_bind
-    __web_bind=$(__web_bind_addr)
-    "$BIN" -api "$__web_bind:$API_PORT" -config "$CONFIG" -data-dir "$DATA_DIR" \
-        -port-file "$PP_PORT_FILE" >>"$LOGFILE" 2>&1 </dev/null &
-    echo $! > "$PIDFILE"
-    __write_port_file
-    local i=0
-    while [ $i -lt 25 ]; do
-        __alive && break
-        i=$((i+1)); sleep 0.2
-    done
-    if ! __alive; then
-        echo "引擎启动失败: 进程未存活, 详见 $LOGFILE" >&1
-        rm -f "$PP_PORT_FILE"
+    if __alive; then
+        if __health; then
+            __write_port_file
+            return 0
+        fi
+        echo "引擎进程存在但健康检查失败: $(__pid)" >&2
         return 1
     fi
-    return 0
+    rm -f "$PIDFILE" "$PP_PORT_FILE"
+    start-stop-daemon -S -x "$BIN" -b -m -p "$PIDFILE" -- \
+        -api "127.0.0.1:$API_PORT" -config "$CONFIG" -data-dir "$DATA_DIR" -port-file "$PP_PORT_FILE" \
+        >>"$LOGFILE" 2>&1 </dev/null || return 1
+    local i=0
+    while [ $i -lt 50 ]; do
+        if __alive && __health; then
+            __write_port_file
+            return 0
+        fi
+        __alive || break
+        i=$((i+1))
+        sleep 0.2
+    done
+    echo "引擎启动失败，最近日志：" >&2
+    tail -n 20 "$LOGFILE" >&2 2>/dev/null
+    stop
+    return 1
 }
 
-stop()
-{
+stop() {
     rm -f "$PP_PORT_FILE"
-    [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
-    local i=0
-    while [ $i -lt 25 ] && __alive; do i=$((i+1)); sleep 0.2; done
-    __alive && kill -9 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+    if __alive; then
+        kill "$(__pid)" 2>/dev/null
+        local i=0
+        while [ $i -lt 25 ] && __alive; do
+            i=$((i+1))
+            sleep 0.2
+        done
+        if __alive; then
+            kill -9 "$(__pid)" 2>/dev/null
+        fi
+    fi
     rm -f "$PIDFILE"
     return 0
 }
 
-restart() { stop; start; }
-reload() { [ -f "$PIDFILE" ] && kill -HUP "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; return 0; }
+restart() {
+    stop
+    start
+}
 
-set_auto_start()
-{
+reload() {
+    __alive || return 1
+    kill -HUP "$(__pid)" 2>/dev/null
+}
+
+set_auto_start() {
     local on="${enabled:-${autostart:-0}}"
     if [ "$on" = "1" ] || [ "$on" = "true" ]; then
         echo 1 > "$DATA_DIR/autostart"
@@ -114,30 +132,33 @@ set_auto_start()
     return 0
 }
 
-set_ports()
-{
-    [ -n "$apiPort" ] && API_PORT="$apiPort"
+set_ports() {
+    case "$apiPort" in ''|*[!0-9]*) echo "API 端口必须是数字" >&2; return 1 ;; esac
+    if [ "$apiPort" -lt 1024 ] || [ "$apiPort" -gt 65535 ]; then
+        echo "API 端口必须在 1024..65535" >&2
+        return 1
+    fi
+    API_PORT="$apiPort"
     printf 'API_PORT=%s\n' "$API_PORT" > "$PORTS_CONF"
+    . "$PORTS_CONF"
     restart
-    return 0
 }
 
 __json_escape() { printf '%s' "$1" | tr -d '\n\r' | sed 's/\\/_/g; s/"/_/g'; }
 
-__show_data()
-{
+__show_data() {
     local status=0 autostart=0 version="unknown" st
-    # [BUG-2] 端口文件在 RAM 盘会被清理, 引擎存活时每次 show 重建
-    if __alive; then __write_port_file; fi
-    __alive && status=1
+    if __alive; then
+        status=1
+        __health && __write_port_file
+    fi
     [ -f "$DATA_DIR/autostart" ] && autostart=1
     version=$("$BIN" -version 2>/dev/null | head -1)
     [ -z "$version" ] && version="unknown"
     st=$(wget -q -O - -T2 "http://127.0.0.1:$API_PORT/api/status" 2>/dev/null)
     [ -z "$st" ] && st="{\"running\":false,\"last_error\":\"engine api unreachable\"}"
-    local v
-    v=$(__json_escape "$version")
-    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"apiPort\":$API_PORT,\"version\":\"$v\",\"detail\":$st}"
+    version=$(__json_escape "$version")
+    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"apiPort\":$API_PORT,\"version\":\"$version\",\"detail\":$st}"
     return 0
 }
 

@@ -12,6 +12,7 @@
 低 TTL 注入、每流前若干包、私有地址排除等协议行为与上游保持一致，详见 README.md §2-§6。
 
 本插件随仓提供 go/ 完整源码。若本实现被视为上游的衍生作品，则按 GPLv3 的条款处理；
-分发二进制时请一并保留本文件与源码获取途径（本仓库）。
+分发二进制时请一并保留本文件与源码获取途径：
+https://github.com/xudingjun3131/ikuai4-plugins/tree/main/plugins/fakesip
 
 logo.png 为工程占位图标（脚本绘制，非 AI 生成图片），可自由替换。

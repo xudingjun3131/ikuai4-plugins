@@ -11,6 +11,7 @@ import (
 
 type flowKey struct {
 	version      int
+	ifindex      int
 	srcHi, srcLo uint64
 	dstHi, dstLo uint64
 	sport, dport uint16
@@ -45,6 +46,7 @@ func ipKey(ip []byte) (uint64, uint64) {
 
 func (k *flowKey) from(p *Packet) {
 	k.version = p.Version
+	k.ifindex = p.IfIndex
 	k.srcHi, k.srcLo = ipKey(p.SrcIP)
 	k.dstHi, k.dstLo = ipKey(p.DstIP)
 	k.sport, k.dport = p.SrcPort, p.DstPort

@@ -145,21 +145,21 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
         <span class="sub">UDP 流量伪装为 SIP 会话 · 规避运营商 DPI 限速 · AF_PACKET 旁路注入</span>
       </div>
       <div class="fs-status">
-        <el-tag size="small" :type="st.running?'success':'info'">{{ st.running?'运行中':'已停止' }}</el-tag>
-        <el-tag size="small" type="info">v{{ st.version||'-' }}</el-tag>
-        <el-tag size="small" :type="apiUp?'success':'warning'">{{ apiUp?'引擎在线':'引擎离线' }}</el-tag>
+        <el-tag size="small" :type="st.running?'success':'info'">{{ st.running?'注入运行中':'注入已停止' }}</el-tag>
+        <el-tag size="small" type="info">v{{ st.version||procVersion||'-' }}</el-tag>
+        <el-tag size="small" :type="apiUp?'success':'warning'">{{ apiUp?'管理服务在线':(procStatus===1?'管理服务异常':'管理服务离线') }}</el-tag>
       </div>
     </div>
 
     <div class="fs-actions">
-      <button v-if="!st.running" type="button" class="btn btn_green rounded height26" @click="ctl(true)" :disabled="busy">启动引擎</button>
-      <button v-else type="button" class="btn btn_red rounded height26" @click="ctl(false)" :disabled="busy">停止引擎</button>
+      <button v-if="procStatus!==1" type="button" class="btn btn_green rounded height26" @click="ctl(true)" :disabled="busy" data-testid="fs-start">启动服务</button>
+      <button v-else type="button" class="btn btn_red rounded height26" @click="ctl(false)" :disabled="busy" data-testid="fs-stop">停止服务</button>
       <button type="button" class="btn btn_default rounded height26" @click="loadAll">刷新状态</button>
-      <button type="button" class="btn btn_blue rounded height26" @click="save" :disabled="busy">保存并热重载</button>
+      <button type="button" class="btn btn_blue rounded height26" @click="save" :disabled="busy||!apiUp" data-testid="fs-save">保存并热重载</button>
       <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;cursor:pointer;">
-        <input type="checkbox" :checked="autostart===1" @change="setAuto" :disabled="busy">开机自启
+        <input type="checkbox" :checked="autostart===1" @change="setAuto" :disabled="busy" data-testid="fs-autostart">开机自启
       </label>
-      <span class="fs-actions-hint">引擎只额外注入低 TTL 的 SIP INVITE 伪装包, 不改动真实 UDP 报文、不做代理; 效果取决于运营商 DPI 策略, 需真机验证。管理口仅监听 127.0.0.1, 页面经固件同源代理访问, 不产生跨域与混合内容。配置保存后热重载, 不重启进程。</span>
+      <span class="fs-actions-hint">顶部按钮管理插件进程；「启用引擎」复选框控制是否实际注入。新装默认不注入，需选择接口并保存。管理口只监听 127.0.0.1，页面经固件同源代理访问。低 TTL 伪装包通常在到达对端前过期，实际效果取决于 TTL、网络拓扑和运营商 DPI 策略。</span>
     </div>
 
     <div class="fs-kpis">
@@ -179,7 +179,7 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
     </div>
 
     <div class="fs-panel" v-show="tab==='config'">
-      <div class="fs-tip">只处理每条 UDP 流的前 N 个包; 入站注入反向伪装包、出站注入同向伪装包。伪装包 TTL 很低, 在第几跳即过期, 不会到达对端也不干扰真实业务。默认 TTL 3 / 每包 2 份 / 每流前 5 包, 对齐上游 FakeSIP。</div>
+      <div class="fs-tip">只处理每条 UDP 流的前 N 个包; 入站注入反向伪装包、出站注入同向伪装包。默认低 TTL 通常使伪装包在到达对端前过期，但实际取决于 TTL、路由和链路；真实报文不被改写。默认 TTL 3 / 每包 2 份 / 每流前 5 包。</div>
       <div class="fs-row">
         <label>启用引擎</label>
         <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;cursor:pointer;"><input type="checkbox" v-model="cfg.enabled"></label>
@@ -264,17 +264,17 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
 
     <div class="fs-panel" v-show="tab==='about'">
       <div class="fs-tip">
-        <b>原理</b>: 运营商 DPI 常对 UDP 大流量限速, 却给 SIP/VoIP 会话高优先级。本插件在每条 UDP 流的开头额外注入几个
-        <code>SIP INVITE</code> 伪装包(源/目的 IP 与端口与真实流一致、TTL 很低), 让 DPI 把该五元组误判为语音会话;
-        伪装包在第几跳就过期丢弃, 真实包照常转发。<b>效果取决于运营商策略, 需真机验证。</b>
+        <b>原理</b>: 本插件在每条 UDP 流的开头额外注入几个与真实流五元组相同的
+        <code>SIP INVITE</code> 伪装包，尝试让运营商 DPI 将其识别为语音会话。
+        默认低 TTL 使伪装包通常在到达对端前过期，真实包仍按原路径转发。<b>实际效果取决于运营商策略，注入计数不代表已经解除限速。</b>
       </div>
       <div class="fs-tip">
-        <b>与上游 C 版差异</b>: 用 <code>AF_PACKET</code> 旁路抓包替代 NFQUEUE、用户态流表替代 connbytes,
-        因此不需要固件缺失的 <code>libxt_connbytes.so</code> / <code>libnetfilter_queue</code>, 也不改防火墙规则。
+        <b>与上游 C 版差异</b>: 使用 <code>AF_PACKET</code> 旁路抓包和用户态流表，不使用 NFQUEUE、fwmark 或动态 TTL。
+        原包不会被持有等待，因此不能保证伪装包先于真实首包到达 DPI；也不配套添加上游的 ICMP Time Exceeded 丢弃规则。
       </div>
       <div class="fs-tip">
-        <b>边界</b>: 只处理 UDP、只处理每流前 N 个包、私有与非 GUA 地址排除; 不改写真实报文、不做代理、不增加延迟。
-        本插件不改变真实 UDP 报文, 只额外注入低 TTL 伪装包。
+        <b>能力边界</b>: 仅支持 Ethernet 上的 UDP IPv4/IPv6，不支持 TCP、PPPoE、显式 VLAN/QinQ 和 IPv6 扩展头。
+        多接口分别计算每流前 N 包；热重载会重建流表。旁路抓包与注包有 CPU 和带宽开销，原包不被插件有意阻塞。
       </div>
       <table class="fs-table">
         <thead><tr><th>前端配置</th><th>配置键</th><th>上游参数</th></tr></thead>
@@ -305,20 +305,29 @@ function req(path, method, body){
       });
     });
 }
-/* [autostart] 插件级控制走固件 /Action/call（func_name=plugin_fakesip），
-   与 NetFence/OpenClash 一致；引擎内部配置仍走 /plugin_proxy/fakesip/api。 */
-function call(action, param, cb){
-  AjaxPost('/Action/call', {func_name:'plugin_fakesip', action:action, param:param||{}}, function(res){
-    cb && cb(res);
+function call(action, param){
+  return new Promise(function(resolve,reject){
+    AjaxPost('/Action/call', {func_name:'plugin_fakesip', action:action, param:param||{}}, function(res){
+      var code=res&&res.code!==undefined?res.code:(res&&res.Result);
+      if(code!==undefined&&code!==null&&code%10000!==0){
+        reject(new Error((res.message||res.ErrMsg||'操作失败')+' (code='+code+')'));
+        return;
+      }
+      var d=(res&&(res.Data||res.results))||{};
+      if(typeof d==='string'){
+        try{d=JSON.parse(d);}catch(e){reject(new Error('插件状态响应不是合法 JSON'));return;}
+      }
+      resolve(d);
+    }, function(){ reject(new Error('固件插件接口请求失败')); });
   });
 }
 new Vue({
   el:'#fs-app',
   data:{tab:'config',
-    cfg:{enabled:true,interfaces:['all'],direction:'both',ipv4:true,ipv6:true,ttl:3,repeat:2,max_packets:5,sip_uri:'',payload_file:'',log_level:'info'},
-    st:{},ifaces:[],logs:'',msg:'',msgType:'ok',busy:false,apiUp:false,autostart:0},
+    cfg:{enabled:false,interfaces:['all'],direction:'both',ipv4:true,ipv6:true,ttl:3,repeat:2,max_packets:5,sip_uri:'',payload_file:'',log_level:'info'},
+    st:{},ifaces:[],logs:'',msg:'',msgType:'ok',busy:false,apiUp:false,autostart:0,procStatus:0,procVersion:''},
   computed:{ isAll:function(){ return this.cfg.interfaces.length===0 || this.cfg.interfaces.indexOf('all')>=0; } },
-  created:function(){ this.loadAll(); var self=this; setInterval(function(){ self.loadStatus(); self.loadLogs(); },15000); },
+  created:function(){ this.loadAll(); var self=this; setInterval(function(){ self.loadStatus(); if(self.apiUp)self.loadLogs(); },15000); },
   methods:{
     toggleAll:function(){ this.cfg.interfaces=['all']; },
     toggleIface:function(i){
@@ -327,36 +336,42 @@ new Vue({
       if(k>=0) a.splice(k,1); else a.push(i);
       this.cfg.interfaces=a.length?a:['all'];
     },
-    loadAll:function(){ this.loadConfig(); this.loadIfaces(); this.loadStatus(); this.loadLogs(); this.loadAuto(); },
+    loadAll:function(){ this.loadAuto(); this.loadConfig(); this.loadIfaces(); this.loadStatus(); this.loadLogs(); },
     loadAuto:function(){
       var s=this;
-      call('show', {TYPE:'data'}, function(res){
-        var d=(res&&(res.Data||res.results))||{};
-        if(typeof d==='string'){ try{ d=JSON.parse(d); }catch(e){ d={}; } }
+      return call('show',{TYPE:'data'}).then(function(d){
         s.autostart=d.autostart||0;
-      });
+        s.procStatus=d.status||0;
+        s.procVersion=String(d.version||'').replace(/^fakesip\s+/,'');
+        if(!s.apiUp&&d.detail&&typeof d.detail==='object')s.st=d.detail;
+      }).catch(function(e){ s.procStatus=0; s.show('插件状态读取失败: '+e.message,'err'); });
     },
     setAuto:function(e){
-      var v=e.target.checked?1:0, s=this; s.busy=true;
-      call('set_auto_start', {enabled:v}, function(){
-        s.autostart=v; s.busy=false;
-        s.show(v?'已开启开机自启':'已关闭开机自启','ok');
-        s.loadAuto();
+      var v=e.target.checked?1:0, old=this.autostart, s=this; s.busy=true;
+      call('set_auto_start',{enabled:v}).then(function(){
+        s.autostart=v; s.show(v?'已开启开机自启':'已关闭开机自启','ok');
+      }).catch(function(e){
+        s.autostart=old; e.target.checked=old===1; s.show('开机自启保存失败: '+e.message,'err');
+      }).then(function(){ s.busy=false; });
+    },
+    loadConfig:function(){ var s=this; return req('/config').then(function(d){ s.cfg=d; }).catch(function(e){ s.show('配置读取失败: '+e.message,'err'); }); },
+    loadIfaces:function(){ var s=this; return req('/ifaces').then(function(d){ s.ifaces=d.interfaces||[]; }).catch(function(e){ s.ifaces=[]; s.show('接口列表读取失败: '+e.message,'err'); }); },
+    loadStatus:function(){
+      var s=this;
+      return req('/status').then(function(d){ s.st=d; s.apiUp=true; s.procStatus=1; }).catch(function(e){
+        s.apiUp=false; s.st={running:false,version:s.procVersion,last_error:e.message};
       });
     },
-    loadConfig:function(){ var s=this; req('/config').then(function(d){ s.cfg=d; }).catch(function(e){ s.show(e.message,'err'); }); },
-    loadIfaces:function(){ var s=this; req('/ifaces').then(function(d){ s.ifaces=d.interfaces||[]; }).catch(function(){}); },
-    loadStatus:function(){ var s=this; req('/status').then(function(d){ s.st=d; s.apiUp=true; }).catch(function(e){ s.apiUp=false; s.st={last_error:e.message}; }); },
-    loadLogs:function(){ var s=this; req('/logs?lines=120').then(function(d){ s.logs=(d.lines||[]).join('\n'); }).catch(function(){}); },
+    loadLogs:function(){ var s=this; return req('/logs?lines=120').then(function(d){ s.logs=(d.lines||[]).join('\n'); }).catch(function(e){ s.logs='日志读取失败: '+e.message; }); },
     show:function(m,t){ this.msg=m; this.msgType=t; var s=this; setTimeout(function(){s.msg='';},6000); },
     save:function(){
       var s=this; s.busy=true;
-      req('/config','PUT',s.cfg).then(function(){ s.show('已保存并热重载','ok'); return s.loadAll(); })
+      req('/config','PUT',s.cfg).then(function(){ s.show('已保存并热重载','ok'); s.loadAll(); })
         .catch(function(e){ s.show('保存失败: '+e.message,'err'); }).then(function(){ s.busy=false; });
     },
     ctl:function(on){
       var s=this; s.busy=true;
-      req('/engine/'+(on?'start':'stop'),'POST',{}).then(function(){ s.show(on?'引擎已启动':'引擎已停止','ok'); return s.loadStatus(); })
+      call(on?'start':'stop').then(function(){ s.show(on?'管理服务已启动':'管理服务已停止','ok'); s.loadAll(); })
         .catch(function(e){ s.show('操作失败: '+e.message,'err'); }).then(function(){ s.busy=false; });
     }
   }

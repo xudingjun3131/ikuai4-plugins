@@ -27,7 +27,7 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
-		Enabled:    true,
+		Enabled:    false,
 		Interfaces: []string{"all"},
 		Direction:  "both",
 		IPv4:       true,

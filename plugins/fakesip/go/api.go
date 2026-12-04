@@ -6,10 +6,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 )
+
+const maxConfigBodyBytes int64 = 1 << 20
 
 type API struct {
 	engine   *Engine
@@ -64,8 +67,14 @@ func (a *API) config(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		writeJSON(w, 200, a.engine.Config())
 	case http.MethodPut:
+		r.Body = http.MaxBytesReader(w, r.Body, maxConfigBodyBytes)
 		var c Config
 		if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "请求体超过 1MiB 限制"})
+				return
+			}
 			writeJSON(w, 400, map[string]string{"error": "请求体 JSON 非法: " + err.Error()})
 			return
 		}

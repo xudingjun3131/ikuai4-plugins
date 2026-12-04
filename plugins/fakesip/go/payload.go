@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 )
 
 const (
@@ -61,6 +62,7 @@ func MakeSIPInvite(uri string) ([]byte, error) {
 
 // PayloadProvider 支持多份 payload 轮换（上游 -b/-u 可多次指定，环形链表取下一份）。
 type PayloadProvider struct {
+	mu    sync.Mutex
 	items [][]byte
 	idx   int
 }
@@ -85,6 +87,8 @@ func NewPayloadProvider(c Config) (*PayloadProvider, error) {
 		if err := add(b); err != nil {
 			return nil, err
 		}
+		// 自定义文件是完整 payload，不再追加默认 SIP INVITE。
+		return p, nil
 	}
 	b, err := MakeSIPInvite(c.SIPURI)
 	if err != nil {
@@ -97,6 +101,8 @@ func NewPayloadProvider(c Config) (*PayloadProvider, error) {
 }
 
 func (p *PayloadProvider) Next() []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	b := p.items[p.idx%len(p.items)]
 	p.idx++
 	return b

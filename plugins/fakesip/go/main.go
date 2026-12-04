@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -54,36 +55,56 @@ func main() {
 	}
 
 	log := NewRingLog(500)
+	log.SetLevel(cfg.LogLevel)
 	log.Infof("fakesip %s 启动, config=%s api=%s", Version, *cfgPath, *api)
 	engine := NewEngine(cfg, log)
+
+	// 先同步监听管理口，再初始化 AF_PACKET；监听失败时不能留下端口文件。
+	ln, err := net.Listen("tcp", *api)
+	if err != nil {
+		log.Warnf("HTTP 监听失败: %v", err)
+		fmt.Fprintf(os.Stderr, "fakesip: HTTP 监听失败: %v\n", err)
+		os.Exit(1)
+	}
+	a := &API{engine: engine, cfgPath: *cfgPath, log: log, portFile: *portFile}
+	srv := newHTTPServer(*api, a.Handler())
+	if err := writePortFile(*portFile, ln.Addr().String()); err != nil {
+		_ = ln.Close()
+		_ = os.Remove(*portFile)
+		log.Warnf("端口文件写入失败: %v", err)
+		fmt.Fprintf(os.Stderr, "fakesip: 端口文件写入失败: %v\n", err)
+		os.Exit(1)
+	}
+
 	if cfg.Enabled {
 		if err := engine.Start(); err != nil {
-			// 环境不支持 AF_PACKET 时不要退出：管理页仍可访问并看到错误
+			// 环境不支持 AF_PACKET 时不要退出：管理页仍可访问并看到错误。
 			log.Warnf("引擎自动启动失败: %v (可在管理页手动启动/改配置)", err)
 		}
 	}
 
-	if *portFile != "" {
-		port := portFromAddr(*api)
-		if port > 0 {
-			_ = os.MkdirAll(filepath.Dir(*portFile), 0o755)
-			_ = os.WriteFile(*portFile, []byte(strconv.Itoa(port)+"\n"), 0o644)
-		}
-	}
-
-	a := &API{engine: engine, cfgPath: *cfgPath, log: log, portFile: *portFile}
-	srv := &http.Server{Addr: *api, Handler: a.Handler(), ReadHeaderTimeout: 5 * time.Second}
-
+	httpErrCh := make(chan error, 1)
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Warnf("HTTP 服务退出: %v", err)
-		}
+		httpErrCh <- srv.Serve(ln)
 	}()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	for s := range sigCh {
-		if s == syscall.SIGHUP {
+	var serveErr error
+	stopping := false
+	for !stopping {
+		select {
+		case err := <-httpErrCh:
+			stopping = true
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				serveErr = err
+				log.Warnf("HTTP 服务退出: %v", err)
+			}
+		case s := <-sigCh:
+			if s != syscall.SIGHUP {
+				stopping = true
+				continue
+			}
 			c, err := LoadConfig(*cfgPath)
 			if err != nil {
 				log.Warnf("SIGHUP 重载失败: %v", err)
@@ -94,19 +115,50 @@ func main() {
 			} else {
 				log.Infof("SIGHUP 配置重载完成")
 			}
-			continue
 		}
-		break
 	}
+	signal.Stop(sigCh)
 
-	engine.Stop()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(ctx)
+	// 先撤销代理入口并停止接收/完成 HTTP 请求，再关闭数据面，避免请求与引擎关停交错。
 	if *portFile != "" {
 		_ = os.Remove(*portFile)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Warnf("HTTP 优雅关闭失败: %v", err)
+		_ = srv.Close()
+	}
+	cancel()
+	engine.Stop()
+	if serveErr != nil {
+		os.Exit(1)
+	}
 	log.Infof("fakesip 退出")
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+}
+
+func writePortFile(path, addr string) error {
+	if path == "" {
+		return nil
+	}
+	port := portFromAddr(addr)
+	if port <= 0 {
+		return fmt.Errorf("监听地址中没有有效端口: %q", addr)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(strconv.Itoa(port)+"\n"), 0o644)
 }
 
 func portFromAddr(addr string) int {

@@ -25,6 +25,7 @@ type Packet struct {
 	TTL       uint8
 	SrcMAC    [6]byte
 	DstMAC    [6]byte
+	IfIndex   int // 收包接口；流表据此隔离不同接口上的相同五元组
 	IPOffset  int // IP 头在帧中的偏移
 	UDPOffset int // UDP 头在帧中的偏移
 	Payload   []byte
@@ -62,9 +63,20 @@ func parseIPv4(p *Packet, b []byte) (*Packet, error) {
 	if len(b) < 20 {
 		return nil, fmt.Errorf("IPv4 头过短")
 	}
+	if b[0]>>4 != 4 {
+		return nil, fmt.Errorf("IPv4 version 非法 %d", b[0]>>4)
+	}
 	ihl := int(b[0]&0x0f) * 4
 	if ihl < 20 || len(b) < ihl+8 {
-		return nil, fmt.Errorf("IPv4 ihl 非法 %d", ihl)
+		return nil, fmt.Errorf("IPv4 ihl 非法或 UDP 头不完整 %d", ihl)
+	}
+	totalLen := int(binary.BigEndian.Uint16(b[2:4]))
+	if totalLen < ihl+8 || totalLen > len(b) {
+		return nil, fmt.Errorf("IPv4 total length 非法 %d (ihl=%d, 实际=%d)", totalLen, ihl, len(b))
+	}
+	fragment := binary.BigEndian.Uint16(b[6:8])
+	if fragment&0x1fff != 0 {
+		return nil, fmt.Errorf("不支持 IPv4 非首片 (offset=%d)", fragment&0x1fff)
 	}
 	if b[9] != 17 {
 		return nil, fmt.Errorf("非 UDP (proto=%d)", b[9])
@@ -73,12 +85,8 @@ func parseIPv4(p *Packet, b []byte) (*Packet, error) {
 	p.TTL = b[8]
 	p.SrcIP = append(net.IP(nil), b[12:16]...)
 	p.DstIP = append(net.IP(nil), b[16:20]...)
-	udphLen := int(binary.BigEndian.Uint16(b[2:4]))
-	if udphLen < ihl+8 || udphLen > len(b) {
-		udphLen = len(b)
-	}
 	p.UDPOffset = p.IPOffset + ihl
-	u := b[ihl:udphLen]
+	u := b[ihl:totalLen]
 	if err := parseUDP(p, u); err != nil {
 		return nil, err
 	}
@@ -97,11 +105,11 @@ func parseIPv6(p *Packet, b []byte) (*Packet, error) {
 	p.SrcIP = append(net.IP(nil), b[8:24]...)
 	p.DstIP = append(net.IP(nil), b[24:40]...)
 	p.UDPOffset = p.IPOffset + 40
-	plen := 40 + int(binary.BigEndian.Uint16(b[4:6]))
-	if plen < 48 || plen > len(b) {
-		plen = len(b)
+	payloadLen := int(binary.BigEndian.Uint16(b[4:6]))
+	if payloadLen < 8 || 40+payloadLen > len(b) {
+		return nil, fmt.Errorf("IPv6 payload length 非法 %d (实际=%d)", payloadLen, len(b)-40)
 	}
-	if err := parseUDP(p, b[40:plen]); err != nil {
+	if err := parseUDP(p, b[40:40+payloadLen]); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -111,9 +119,13 @@ func parseUDP(p *Packet, u []byte) error {
 	if len(u) < 8 {
 		return fmt.Errorf("UDP 头过短")
 	}
+	udpLen := int(binary.BigEndian.Uint16(u[4:6]))
+	if udpLen < 8 || udpLen > len(u) {
+		return fmt.Errorf("UDP length 非法 %d (可用=%d)", udpLen, len(u))
+	}
 	p.SrcPort = binary.BigEndian.Uint16(u[0:2])
 	p.DstPort = binary.BigEndian.Uint16(u[2:4])
-	p.Payload = u[8:]
+	p.Payload = u[8:udpLen]
 	return nil
 }
 
