@@ -40,13 +40,33 @@ __pid() {
     printf '%s\n' "$p"
 }
 
-__alive() {
-    local p exe
-    p=$(__pid) || return 1
+__pid_matches() {
+    local p="$1" exe
+    case "$p" in ''|*[!0-9]*) return 1 ;; esac
     [ -d "/proc/$p" ] || return 1
     exe=$(readlink "/proc/$p/exe" 2>/dev/null) || return 1
     [ "$exe" = "$BIN" ] || [ "$exe" = "$BIN (deleted)" ]
 }
+
+__all_pids() {
+    {
+        __pid 2>/dev/null
+        pgrep -f "$BIN" 2>/dev/null
+    } | awk 'NF && !seen[$1]++'
+}
+
+__find_pid() {
+    local p
+    for p in $(__all_pids); do
+        if __pid_matches "$p"; then
+            printf '%s\n' "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+__alive() { __find_pid >/dev/null; }
 
 __health() {
     wget -q -O - -T1 "http://127.0.0.1:$API_PORT/api/health" 2>/dev/null | grep -q '"ok":true'
@@ -67,18 +87,21 @@ __bin_check() {
 
 start() {
     __bin_check || return 1
-    if __alive; then
+    local p
+    p=$(__find_pid)
+    if [ -n "$p" ]; then
+        echo "$p" > "$PIDFILE"
         if __health; then
             __write_port_file
             return 0
         fi
-        echo "引擎进程存在但健康检查失败: $(__pid)" >&2
+        echo "引擎进程存在但健康检查失败: $p" >&2
         return 1
     fi
     rm -f "$PIDFILE" "$PP_PORT_FILE"
-    start-stop-daemon -S -x "$BIN" -b -m -p "$PIDFILE" -- \
-        -api "127.0.0.1:$API_PORT" -config "$CONFIG" -data-dir "$DATA_DIR" -port-file "$PP_PORT_FILE" \
-        >>"$LOGFILE" 2>&1 </dev/null || return 1
+    start-stop-daemon -S -x "$BIN" -b -- \
+        -api "127.0.0.1:$API_PORT" -config "$CONFIG" -data-dir "$DATA_DIR" \
+        -port-file "$PP_PORT_FILE" -pid-file "$PIDFILE" >>"$LOGFILE" 2>&1 </dev/null || return 1
     local i=0
     while [ $i -lt 50 ]; do
         if __alive && __health; then
@@ -97,17 +120,21 @@ start() {
 
 stop() {
     rm -f "$PP_PORT_FILE"
-    if __alive; then
-        kill "$(__pid)" 2>/dev/null
-        local i=0
-        while [ $i -lt 25 ] && __alive; do
-            i=$((i+1))
-            sleep 0.2
-        done
-        if __alive; then
-            kill -9 "$(__pid)" 2>/dev/null
+    local p i=0
+    for p in $(__all_pids); do
+        if __pid_matches "$p"; then
+            kill "$p" 2>/dev/null
         fi
-    fi
+    done
+    while [ $i -lt 25 ] && __alive; do
+        i=$((i+1))
+        sleep 0.2
+    done
+    for p in $(__all_pids); do
+        if __pid_matches "$p"; then
+            kill -9 "$p" 2>/dev/null
+        fi
+    done
     rm -f "$PIDFILE"
     return 0
 }
@@ -118,8 +145,9 @@ restart() {
 }
 
 reload() {
-    __alive || return 1
-    kill -HUP "$(__pid)" 2>/dev/null
+    local p
+    p=$(__find_pid) || return 1
+    kill -HUP "$p" 2>/dev/null
 }
 
 set_auto_start() {
@@ -147,9 +175,12 @@ set_ports() {
 __json_escape() { printf '%s' "$1" | tr -d '\n\r' | sed 's/\\/_/g; s/"/_/g'; }
 
 __show_data() {
-    local status=0 autostart=0 version="unknown" st
-    if __alive; then
+    local status=0 autostart=0 version="unknown" st pid=0 p
+    p=$(__find_pid)
+    if [ -n "$p" ]; then
+        pid="$p"
         status=1
+        echo "$p" > "$PIDFILE"
         __health && __write_port_file
     fi
     [ -f "$DATA_DIR/autostart" ] && autostart=1
@@ -158,7 +189,7 @@ __show_data() {
     st=$(wget -q -O - -T2 "http://127.0.0.1:$API_PORT/api/status" 2>/dev/null)
     [ -z "$st" ] && st="{\"running\":false,\"last_error\":\"engine api unreachable\"}"
     version=$(__json_escape "$version")
-    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"apiPort\":$API_PORT,\"version\":\"$version\",\"detail\":$st}"
+    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"apiPort\":$API_PORT,\"version\":\"$version\",\"pid\":$pid,\"detail\":$st}"
     return 0
 }
 

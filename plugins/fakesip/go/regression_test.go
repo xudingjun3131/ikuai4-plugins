@@ -414,6 +414,78 @@ func TestCaptureDonePublishesErrorState(t *testing.T) {
 	}
 }
 
+func TestPIDFileContentAndOwnedCleanup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "fakesip.pid")
+	pid := os.Getpid()
+	if err := writePIDFile(path, pid); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != strconv.Itoa(pid)+"\n" {
+		t.Fatalf("PID 文件内容错误: %q", content)
+	}
+	if err := removeOwnedPIDFile(path, pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("本进程 PID 文件未清理: %v", err)
+	}
+	if err := removeOwnedPIDFile(path, pid); err != nil {
+		t.Fatalf("重复清理应安全成功: %v", err)
+	}
+}
+
+func TestPIDFileCleanupPreservesReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fakesip.pid")
+	pid := os.Getpid()
+	if err := writePIDFile(path, pid); err != nil {
+		t.Fatal(err)
+	}
+	replacement := []byte(strconv.Itoa(pid+1) + "\n")
+	if err := os.WriteFile(path, replacement, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeOwnedPIDFile(path, pid); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("新进程 PID 文件被误删: %v", err)
+	}
+	if !bytes.Equal(content, replacement) {
+		t.Fatalf("新进程 PID 文件被修改: %q", content)
+	}
+}
+
+func TestAPIHealthIncludesPIDAndExistingFields(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Enabled = false
+	log := NewRingLog(20)
+	engine := NewEngine(cfg, log)
+	a := &API{engine: engine, log: log}
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	rec := httptest.NewRecorder()
+	a.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("health 状态码=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		OK      bool   `json:"ok"`
+		Version string `json:"version"`
+		Running bool   `json:"running"`
+		PID     int    `json:"pid"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !body.OK || body.Version != Version || body.Running || body.PID != os.Getpid() {
+		t.Fatalf("health 字段不符合预期: %+v, want pid=%d", body, os.Getpid())
+	}
+}
+
 func TestWritePortFileUsesBoundAddress(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

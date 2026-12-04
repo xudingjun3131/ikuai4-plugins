@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -19,16 +20,21 @@ import (
 var Version = "dev"
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	api := flag.String("api", "127.0.0.1:19092", "管理 API 监听地址")
 	cfgPath := flag.String("config", "", "配置文件路径 (JSON)")
 	portFile := flag.String("port-file", "", "写回端口号供固件 /plugin_proxy 使用")
+	pidFile := flag.String("pid-file", "", "写入当前进程 PID 供服务脚本管理")
 	dataDir := flag.String("data-dir", "", "数据目录 (默认取 -config 所在目录)")
 	ver := flag.Bool("version", false, "打印版本后退出")
 	flag.Parse()
 
 	if *ver {
 		fmt.Println("fakesip " + Version)
-		return
+		return 0
 	}
 
 	dir := *dataDir
@@ -47,11 +53,11 @@ func main() {
 	cfg, err := LoadConfig(*cfgPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "fakesip: 配置加载失败: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	if err := SaveConfig(*cfgPath, cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "fakesip: 默认配置写入失败: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 
 	log := NewRingLog(500)
@@ -64,8 +70,24 @@ func main() {
 	if err != nil {
 		log.Warnf("HTTP 监听失败: %v", err)
 		fmt.Fprintf(os.Stderr, "fakesip: HTTP 监听失败: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
+	pid := os.Getpid()
+	if err := writePIDFile(*pidFile, pid); err != nil {
+		_ = ln.Close()
+		_ = removeOwnedPIDFile(*pidFile, pid)
+		log.Warnf("PID 文件写入失败: %v", err)
+		fmt.Fprintf(os.Stderr, "fakesip: PID 文件写入失败: %v\n", err)
+		return 1
+	}
+	if *pidFile != "" {
+		defer func() {
+			if err := removeOwnedPIDFile(*pidFile, pid); err != nil {
+				log.Warnf("PID 文件清理失败: %v", err)
+			}
+		}()
+	}
+
 	a := &API{engine: engine, cfgPath: *cfgPath, log: log, portFile: *portFile}
 	srv := newHTTPServer(*api, a.Handler())
 	if err := writePortFile(*portFile, ln.Addr().String()); err != nil {
@@ -73,7 +95,7 @@ func main() {
 		_ = os.Remove(*portFile)
 		log.Warnf("端口文件写入失败: %v", err)
 		fmt.Fprintf(os.Stderr, "fakesip: 端口文件写入失败: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 
 	if cfg.Enabled {
@@ -131,9 +153,10 @@ func main() {
 	cancel()
 	engine.Stop()
 	if serveErr != nil {
-		os.Exit(1)
+		return 1
 	}
 	log.Infof("fakesip 退出")
+	return 0
 }
 
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
@@ -145,6 +168,38 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+}
+
+func writePIDFile(path string, pid int) error {
+	if path == "" {
+		return nil
+	}
+	if pid <= 0 {
+		return fmt.Errorf("PID 非法: %d", pid)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(strconv.Itoa(pid)+"\n"), 0o644)
+}
+
+// removeOwnedPIDFile 只删除仍记录本进程 PID 的文件；文件已被替换时保留。
+func removeOwnedPIDFile(path string, pid int) error {
+	if path == "" {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	owner, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || owner != pid {
+		return nil
+	}
+	return os.Remove(path)
 }
 
 func writePortFile(path, addr string) error {

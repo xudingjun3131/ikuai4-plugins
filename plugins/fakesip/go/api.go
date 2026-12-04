@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -59,7 +60,12 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func (a *API) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"ok": true, "version": Version, "running": a.engine.Running()})
+	writeJSON(w, 200, map[string]any{
+		"ok":      true,
+		"version": Version,
+		"running": a.engine.Running(),
+		"pid":     os.Getpid(),
+	})
 }
 
 func (a *API) config(w http.ResponseWriter, r *http.Request) {
