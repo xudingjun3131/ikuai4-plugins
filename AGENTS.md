@@ -746,3 +746,14 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
   （boot 0/1，new/upgrade/reinstall 1/1）、全量 31 插件 boot 矩阵无回归。
   **真机未验**（关自启→重启→保持停止需真机重启 A/B），按挂账口径交测试。详见
   `docs/FIX-REPORT-2026-12-02-openclash-autostart-boot-matrix.md`。
+
+## 2026-12-04 当前交付与真实页面验收纪律
+
+- 当前发布版本：OpenClash **1.0.16**、NetLoom/runhooks **1.1.34**、FakeSIP **1.0.7**。版本只以本仓 `metadata.json`、线上 `plugins.json` 和实际下载 ipk 三方一致为准；同版本号但包内容不同仍属于发布事故，必须升 patch 重新发布，不能让设备用旧中间包覆盖正式版。
+- OpenClash 的 Mihomo 配置统一走 MetaCubeXD；插件页「规则」只保留自定义规则编辑，连接与内核规则列表已删除。MetaCubeXD 只保留新窗口入口，配置 PATCH 做嵌套合并与持久化，tun/dns/sniffer 等键触发内核热重载，`external-controller/secret` 由插件保护。
+- MetaCubeXD 自动后端由 `serveDashboard` 注入。`endpointList` 用 JSON 数组，**`selectedEndpoint` 必须写纯字符串 ID，不能用 `JSON.stringify(id)`**；后者会把 ID 变成带引号字符串，导致真机仍停在后端输入页。面板更新优先软件源 CDN `dashboard/mxd.json` + `mxd.tgz` 并校验 SHA256，GitHub 仅作回退；HTML/SW/config 禁止长缓存，更新后清旧 SW。
+- NetLoom 运维工具箱当前 12 个唯一 tab，末尾固定为「脚本 → 订阅 → 服务与端口 → 使用说明」；hash 使用 `#tool=<id>`。使用说明覆盖 Windows、macOS、Linux、Android 非 Root/Root 的 CA 安装，必须明确用户 CA、系统 CA、Firefox 独立证书库和证书固定边界。
+- FakeSIP 是独立 Go/AF_PACKET 实现，不是直接编译上游 C/NFQUEUE。当前管理口只绑回环，新装默认 `enabled=false`；页面顶部 start/stop 走 `/Action/call plugin_fakesip`，不能调用只有活进程才提供的 `/api/engine/start`。
+- FakeSIP 进程治理由引擎在管理口监听成功后自行写真实 PID，health 同步返回 PID；服务脚本用 `/proc/[0-9]*/exe` 识别当前和历史安装路径下的 `*/fakesip/bin/fakesipd`，可清理旧存储路径及 deleted inode。**不要依赖 `start-stop-daemon -b -m` 的包装 PID**。完整 stdio 重定向的后台启动必须经真机 Action 超时/PID/停止三连验证，不能只凭本机编译判断。
+- 真实浏览器验收必须走完整宿主路径：登录 → `#/pluginStore` → 已安装插件 → 打开插件 → 操作详情/多层 iframe → 返回列表。只打开 `/plugin_proxy/<name>/` 独立面板不算覆盖插件详情页。检查实际 DOM、计算样式、后端前后状态、脚本错误和混屏；截图用图片显示工具直接展示，不能只给 `.work` 相对路径。
+- 192.168.9.1 当前配套固件为 Build202612040857。OpenClash 三模式与显式代理、MetaCubeXD 配置页、CDN 更新、NetLoom 工具箱与 CA 下载、FakeSIP 离线启动/停止及 PID 一致性均已做真机验证；FakeSIP 的 DPI 绕过或解除限速效果仍未证明，协议排行具体名称仍需真实 LAN 终端流量复验。
