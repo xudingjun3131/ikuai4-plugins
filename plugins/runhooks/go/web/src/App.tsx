@@ -82,6 +82,12 @@ function App() {
     setView("sessions")
   }
 
+  const changeTool = (next: ToolId): void => {
+    setTool(next)
+    const hash = `#tool=${next}`
+    if (window.location.hash !== hash) window.location.hash = hash
+  }
+
   return (
     <div className="nl-app">
       <ConsoleHeader
@@ -98,7 +104,7 @@ function App() {
         onChange={setView}
         flowCount={ctx.flows.length}
         tool={tool}
-        onToolChange={setTool}
+        onToolChange={changeTool}
       />
 
       <main className="nl-main">

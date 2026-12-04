@@ -148,6 +148,18 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	subs.OnScopeChanged = func() {
 		scope.Reload()
 	}
+	reloadScripts := func() {
+		if err := scr.Reload(); err != nil {
+			log.Error("reload scripts", "err", err)
+			return
+		}
+		eng.SetScriptSlot(scr)
+	}
+	subs.OnScriptsChanged = reloadScripts
+	// NewManager 在回调注册前已重建订阅产物；启动时主动重载内存态，
+	// 否则重启后页面能看到订阅，但 scope/scripts 仍可能是启动前的旧内容。
+	subs.OnScopeChanged()
+	reloadScripts()
 
 	a := &App{
 		cfg:       cfg,
@@ -184,20 +196,17 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 			eng.SetPolicy(chain)
 			reloadReverse()
 		},
-		Breakpoints:  bp,
-		ScriptRunner: scr,
-		REST:         restSvc,
-		Scripts:      gallery,
-		OnScriptChange: func() {
-			_ = scr.Reload()
-			eng.SetScriptSlot(scr)
-		},
-		Sessions:  sess,
-		Bookmarks: bmarks,
-		Report:    rep,
-		NetCond:   nc,
-		MCP:       mcpSrv,
-		Subs:      subs,
+		Breakpoints:    bp,
+		ScriptRunner:   scr,
+		REST:           restSvc,
+		Scripts:        gallery,
+		OnScriptChange: reloadScripts,
+		Sessions:       sess,
+		Bookmarks:      bmarks,
+		Report:         rep,
+		NetCond:        nc,
+		MCP:            mcpSrv,
+		Subs:           subs,
 	})
 	return a, nil
 }

@@ -388,13 +388,11 @@ watchdog_loop()
 			rm -f $PIDFILE
 			__spawn_engine >/dev/null 2>&1
 		fi
-		if [ -f $PIDFILE ]; then
-			local want=true cur on
-			[ -f $CAPTURE_FLAG ] && want=false
-			[ "$want" = "false" ] && on=1 || on=0
+		if [ -f $PIDFILE ] && [ ! -f $CAPTURE_FLAG ]; then
+			local cur
 			cur=$(__engine_paused)
-			if [ -n "$cur" ] && [ "$cur" != "$want" ]; then
-				__engine_capture $on >/dev/null 2>&1
+			if [ "$cur" = "false" ]; then
+				__engine_capture 0 >/dev/null 2>&1
 			fi
 		fi
 		if [ -f $CAPTURE_FLAG ] && in_schedule; then

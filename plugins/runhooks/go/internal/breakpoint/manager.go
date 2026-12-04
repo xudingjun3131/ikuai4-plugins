@@ -337,7 +337,7 @@ func (m *Manager) wait(ctx context.Context, id string, editCh chan ResumeEdit, c
 	case edit := <-editCh:
 		return edit, false
 	case <-cancelCh:
-		m.dropReason(id, reasonExpired)
+		// Abort/Stop 已移除并结算该 hold；这里不能再按超时重复计数。
 		return ResumeEdit{}, true
 	case <-timer.C:
 		m.dropReason(id, reasonExpired)

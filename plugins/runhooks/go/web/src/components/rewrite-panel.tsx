@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { apiURL } from "@/lib/api"
 import type { FlowDTO } from "@/lib/types"
@@ -76,7 +76,9 @@ async function sendJSON<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!res.ok) throw new Error(`${method} ${path}: HTTP ${res.status} ${await res.text()}`)
-  return (await res.json()) as T
+  if (res.status === 204) return null as T
+  const text = await res.text()
+  return (text ? JSON.parse(text) : null) as T
 }
 
 function headersToText(h: Record<string, string> | undefined): string {
@@ -123,6 +125,7 @@ export function RewritePanel({ flows }: { readonly flows: readonly FlowDTO[] }) 
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
+  const configLoaded = useRef(false)
 
   const refresh = useCallback(async () => {
     try {
@@ -141,6 +144,15 @@ export function RewritePanel({ flows }: { readonly flows: readonly FlowDTO[] }) 
       setEnabled(bp.enabled)
       setSessions(bp.sessions ?? [])
       setCapacity(bp.capacity ?? null)
+      // 首轮回填运行时配置；后续 1.5s 轮询不能覆盖用户正在编辑的表单。
+      if (!configLoaded.current) {
+        setMatchHost(bp.match?.host ?? "")
+        setMatchPath(bp.match?.path ?? "")
+        setMatchMethods((bp.match?.methods ?? []).join(","))
+        setMaxHolds(String(bp.capacity?.max ?? 32))
+        setTimeoutMs(String(bp.capacity?.timeoutMs ?? 60000))
+        configLoaded.current = true
+      }
       setErrors(diag.scriptErrors ?? [])
       setScriptTimeoutMs(diag.scriptTimeoutMs ?? 0)
       setMapRules((rules.rules ?? []).filter((r) => r.type === "map_local"))
@@ -204,7 +216,7 @@ export function RewritePanel({ flows }: { readonly flows: readonly FlowDTO[] }) 
           max: Number(maxHolds) || 32,
           timeoutMs: Number(timeoutMs) || 60000,
         }),
-      "断点配置与容量已保存",
+      "断点运行时配置已生效（重启引擎后恢复启动参数）",
     )
 
   const toggle = () =>
@@ -317,7 +329,7 @@ export function RewritePanel({ flows }: { readonly flows: readonly FlowDTO[] }) 
             <label>并发上限<input value={maxHolds} onChange={(e) => setMaxHolds(e.target.value)} inputMode="numeric" /></label>
             <label>超时(ms)<input value={timeoutMs} onChange={(e) => setTimeoutMs(e.target.value)} inputMode="numeric" /></label>
             <button type="button" className="nl-btn nl-btn--primary" onClick={saveConfig} disabled={busy} data-testid="bp-save">
-              保存配置
+              保存运行时配置
             </button>
           </div>
         </section>
@@ -340,11 +352,13 @@ export function RewritePanel({ flows }: { readonly flows: readonly FlowDTO[] }) 
                   <span className="nl-rw-spacer" />
                   <button type="button" className="nl-btn" disabled={busy} onClick={() => void resume(s.id, false)} data-testid="bp-resume-plain">原样放行</button>
                   <button type="button" className="nl-btn nl-btn--primary" disabled={busy} onClick={() => void resume(s.id, true)} data-testid="bp-resume-edit">带编辑放行</button>
-                  <button type="button" className="nl-btn nl-btn--danger" disabled={busy} onClick={() => abort(s.id)} data-testid="bp-abort">丢弃</button>
+                  <button type="button" className="nl-btn nl-btn--danger" disabled={busy} onClick={() => abort(s.id)} data-testid="bp-abort">取消断点并原样放行</button>
                 </div>
                 {e ? (
                   <div className="nl-rw-editor">
-                    <label className="nl-rw-status">status<input value={e.status} onChange={(ev) => setEdit(s.id, { status: ev.target.value })} inputMode="numeric" /></label>
+                    {s.phase === "response" ? (
+                      <label className="nl-rw-status">status<input value={e.status} onChange={(ev) => setEdit(s.id, { status: ev.target.value })} inputMode="numeric" /></label>
+                    ) : null}
                     <label className="nl-rw-headers">headers(每行 Key: Value)<textarea value={e.headers} onChange={(ev) => setEdit(s.id, { headers: ev.target.value })} rows={3} /></label>
                     <label className="nl-rw-body">响应/请求 body(明文; Content-Encoding 会自动清理)<textarea value={e.body} onChange={(ev) => setEdit(s.id, { body: ev.target.value })} rows={5} /></label>
                   </div>

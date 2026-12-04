@@ -393,7 +393,7 @@ var app = new Vue({
         openSettings() {
             this.uiUrl = this.baseUiUrl() + '#tool=service';
             this.settingsOpen = false;
-            if (this.status !== 1) this.setCapture(true);
+            if (this.status !== 1) this.startEngine();
             this.setFullscreen(true);
         },
         // [v1.1.30] 工具箱设置页的「保存」: section + values 都走白名单, 复用原有 Vue 方法,
@@ -607,12 +607,17 @@ var app = new Vue({
             this.callPlugin('del_group', {name_b64: this.b64enc(name)}, () => this.loadInitData());
         },
         saveNetwork() {
-            this.callPlugin('set_ports', {ports: this.ports}, () => {
+            this.callPlugin('set_ports', {ports: this.ports}, (response) => {
+                if (response.Result % 10000 !== 0) {
+                    this.$message.error('端口范围保存失败：' + (response.ErrMsg || '未知错误'));
+                    return;
+                }
                 this.callPlugin('set_interfaces', {ifaces: this.interfaces}, (response) => {
                     if (response.Result % 10000 == 0) {
                         this.$message.success('网络范围已保存');
+                        this.loadInitData();
                     } else {
-                        this.$message.error('保存失败：' + (response.ErrMsg || '未知错误'));
+                        this.$message.error('接口保存失败：' + (response.ErrMsg || '未知错误'));
                     }
                 });
             });

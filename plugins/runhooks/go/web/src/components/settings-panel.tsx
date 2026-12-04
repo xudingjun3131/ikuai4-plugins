@@ -3,10 +3,8 @@ import { Check, Download, Plus, RefreshCw, Save, Trash2, X } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  applySettings, requestSettings, settingsAction,
-  type SettingsSnapshot,
-} from "@/lib/parent-bridge"
+import { applySettings, requestSettings, settingsAction, type SettingsSnapshot } from "@/lib/parent-bridge"
+import { caPemURL } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 /* [v1.1.30] 设置项从插件页弹窗迁入运维工具箱。
@@ -188,21 +186,78 @@ export function SettingsPanel({ section }: { section: SectionId }) {
         ) : null}
 
         {section === "help" ? (
-          <Card title="观测步骤" desc="按顺序配置即可开始抓包，数据全部在网关本地处理">
-            <ol className="nl-set-steps">
-              <li>在「服务与端口」确认端口，勾开机自启；引擎随抓包开关自动拉起。</li>
-              <li>在「观测设备」勾选要观测的终端（不选＝不抓任何设备，绝不全局）。</li>
-              <li>用顶部「继续记录」开始／暂停，与总开关等效。</li>
-              <li>在 ribbon 点「CA 证书」下载并在目标设备安装、信任，否则 HTTPS 站点会报证书错误。</li>
-              <li>在「规则订阅」粘贴 QuanX / Surge / 纯列表地址，自动适配解密范围与改写规则。</li>
-              <li>回到总览、设备星图、会话瀑布、域名洞察查看结果；「全屏观测台」在本页内铺满。</li>
-              <li>断点改包、单请求编写、脚本调试都在运维工具箱其它分区。</li>
-            </ol>
-            <p className="nl-set-note">
-              解密范围 / 记录范围可按域名、目标 IP、国家地区、路径、方法、UA、JA3、内容类型、大小精细过滤；
-              路由器自身流量已排除。HSTS 站点必须信任 CA 才能正常打开。
-            </p>
-          </Card>
+          <>
+            <Card title="观测步骤" desc="按顺序配置即可开始抓包，数据全部在网关本地处理">
+              <ol className="nl-set-steps">
+                <li>在「服务与端口」确认端口，按需开启开机自启；顶部抓包总开关负责启动引擎并下发引流规则。</li>
+                <li>在「观测设备」勾选要观测的终端；不选＝不做透明引流，显式代理不受设备列表限制。</li>
+                <li>「暂停/继续记录」只控制报文记录，不启动引擎，也不下发或撤除引流规则。</li>
+                <li>用顶部「CA 证书」下载 netloom-ca.pem，再按下方对应平台步骤安装并信任。</li>
+                <li>在「订阅」粘贴 QuanX / Surge / 纯列表地址，自动适配解密范围与改写规则。</li>
+                <li>回到总览、设备星图、会话瀑布、域名洞察查看结果；全屏按钮可铺满整个平台。</li>
+                <li>断点改包、单请求编写、脚本模板都在运维工具箱其它分区。</li>
+              </ol>
+              <p className="nl-set-note">
+                解密范围 / 记录范围可按域名、目标 IP、国家地区、路径、方法、UA、JA3、内容类型、大小精细过滤；
+                路由器自身流量已排除。HTTP 不需要 CA；HTTPS 解密和 HSTS 站点访问需要信任 CA。
+              </p>
+            </Card>
+
+            <Card title="CA 下载与信任原则" desc="只分发 netloom-ca.pem 公钥证书，不要分享任何 CA 私钥"
+              action={<a className="nl-btn" href={caPemURL()} download="netloom-ca.pem"><Download size={13} /> 下载 CA</a>}>
+              <p className="nl-set-note">
+                安装后仍无法解密的常见原因：浏览器使用了独立证书库、App 不信任用户 CA、证书固定（Certificate Pinning）、
+                当前域名被解密范围排除。Firefox 需在“设置 → 隐私与安全 → 证书 → 查看证书 → 证书机构”中单独导入并允许标识网站。
+              </p>
+            </Card>
+
+            <Card title="Windows 10 / 11" desc="安装到“受信任的根证书颁发机构”，需要管理员权限">
+              <ol className="nl-set-steps">
+                <li>把 netloom-ca.pem 下载到“下载”目录。</li>
+                <li>右键开始菜单，打开“终端（管理员）”或“Windows PowerShell（管理员）”。</li>
+                <li>执行：<code>certutil -addstore -f Root "%USERPROFILE%\Downloads\netloom-ca.pem"</code></li>
+                <li>也可用证书管理器导入：Win+R 运行 certlm.msc → 受信任的根证书颁发机构 → 证书 → 所有任务 → 导入。</li>
+                <li>关闭并重新打开浏览器。仍报错时确认证书位于“受信任的根证书颁发机构”，不要放入“个人”。</li>
+              </ol>
+            </Card>
+
+            <Card title="macOS" desc="写入系统钥匙串并设为信任根证书">
+              <ol className="nl-set-steps">
+                <li>把 netloom-ca.pem 下载到 Downloads 目录。</li>
+                <li>在“终端”执行：<code>sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$HOME/Downloads/netloom-ca.pem"</code></li>
+                <li>输入 Mac 管理员密码。也可双击证书导入“系统”钥匙串，再在“钥匙串访问”中把该证书设为“始终信任”。</li>
+                <li>完全退出并重新打开浏览器；Firefox 仍需按上方说明在其独立证书库中导入。</li>
+              </ol>
+            </Card>
+
+            <Card title="Linux" desc="系统证书库生效后，Chrome/Chromium 等使用系统库的浏览器可直接使用">
+              <ol className="nl-set-steps">
+                <li>Debian / Ubuntu：执行 <code>sudo cp netloom-ca.pem /usr/local/share/ca-certificates/netloom-ca.crt</code>，再执行 <code>sudo update-ca-certificates</code>。这里必须使用 .crt 扩展名。</li>
+                <li>Fedora / RHEL / CentOS：执行 <code>sudo cp netloom-ca.pem /etc/pki/ca-trust/source/anchors/netloom-ca.pem</code>，再执行 <code>sudo update-ca-trust</code>。</li>
+                <li>重新启动浏览器。Chrome/Chromium 如仍报错，打开 <code>chrome://settings/certificates</code>，在“证书机构”中导入并信任。</li>
+                <li>Firefox 默认使用自己的证书库，需要单独导入；curl 等工具若使用自定义 CA 路径，也要同步更新。</li>
+              </ol>
+            </Card>
+
+            <Card title="Android（非 Root）" desc="安装用户 CA，无需 Root，但应用是否采用由 Android 版本和 App 自身配置决定">
+              <ol className="nl-set-steps">
+                <li>把 netloom-ca.pem 下载到手机，进入“设置 → 安全 → 更多安全设置 → 加密与凭据 → 安装证书 → CA 证书”。不同品牌名称可能略有差异。</li>
+                <li>选择 netloom-ca.pem，按提示设置锁屏密码并确认安装；系统会提示“网络可能受到监控”，这是用户 CA 的正常提示。</li>
+                <li>先用系统浏览器验证 HTTPS。Android 7 及以上，面向该版本开发的 App 默认不信任用户 CA；非 Root 无法强制这类 App 使用它。</li>
+                <li>证书固定（Pinning）仍可能导致 App 拒绝连接；安装 CA 不等于绕过 App 的证书固定。</li>
+              </ol>
+            </Card>
+
+            <Card title="Android（Root）" desc="安装为系统 CA，可覆盖默认只信系统 CA 的 App；仍不能保证绕过证书固定">
+              <ol className="nl-set-steps">
+                <li>先用非 Root 步骤保留一份用户 CA，并备份原始证书文件。现代动态分区设备优先使用可信的 Magisk / KernelSU 系统 CA 模块，不要强行挂载只读 system。</li>
+                <li>在电脑或终端执行 <code>openssl x509 -subject_hash_old -in netloom-ca.pem</code>，取得输出的哈希值。</li>
+                <li>把证书重命名为 <code>哈希值.0</code>，Root 后复制到 <code>/system/etc/security/cacerts/</code>。</li>
+                <li>设置所有者为 root:root、权限为 0644，并恢复该目录要求的 SELinux 标签；随后重启手机。</li>
+                <li>在“受信任的凭据 → 系统”确认证书存在。若 system 不可写，停止手动写分区，改用 Magisk / KernelSU 模块方式。</li>
+              </ol>
+            </Card>
+          </>
         ) : null}
 
         {section === "devices" ? (

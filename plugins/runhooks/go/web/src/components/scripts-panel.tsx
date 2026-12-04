@@ -50,8 +50,10 @@ export function ScriptsPanel() {
         return
       }
       const data = (await res.json()) as { file?: string }
-      setMsg(`Applied → ${data.file ?? id}`)
+      setMsg(`已应用并热重载：${data.file ?? id}`)
       setError(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "应用模板失败")
     } finally {
       setBusy(false)
     }
@@ -61,7 +63,7 @@ export function ScriptsPanel() {
     <div className="flex h-full flex-col bg-card/30" data-testid="scripts-panel">
       <header className="flex h-9 items-center gap-2 border-b border-border/80 px-3">
         <Sparkles className="h-3.5 w-3.5 text-violet-300" />
-        <span className="panel-title">Script templates</span>
+        <span className="panel-title">脚本模板</span>
       </header>
       {error ? <p className="px-3 py-2 text-xs text-rose-300">{error}</p> : null}
       {msg ? <p className="px-3 py-2 text-xs text-emerald-300">{msg}</p> : null}
@@ -89,7 +91,7 @@ export function ScriptsPanel() {
           </li>
         ))}
         {templates.length === 0 ? (
-          <li className="py-8 text-center text-xs text-muted-foreground">No templates</li>
+          <li className="py-8 text-center text-xs text-muted-foreground">暂无脚本模板</li>
         ) : null}
       </ul>
     </div>

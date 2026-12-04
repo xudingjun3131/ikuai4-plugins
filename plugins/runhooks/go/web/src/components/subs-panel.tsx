@@ -243,7 +243,7 @@ export function SubsPanel() {
             </div>
           </div>
           <p className="mt-2 text-[10px] text-muted-foreground">
-            支持 QuanX(.conf) / Surge(.conf) / 纯域名列表; 0 = 仅手动更新。订阅规则自动适配为解密范围 + 改写规则 + 脚本, 与手写配置分层存放互不覆盖。
+            支持 QuanX / Surge / Loon / ShadowRocket / Stash / 纯列表及客户端资源索引页; 0 = 仅手动更新。订阅内容适配为解密范围、改写规则与脚本，与手写配置分层存放。
           </p>
         </div>
 

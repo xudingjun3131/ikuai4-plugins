@@ -217,13 +217,20 @@ export function RulesPanel() {
 
   async function toggle(r: Rule) {
     setBusy(true)
+    setError(null)
     try {
-      await fetch(apiURL(`/api/rules/${r.id}`), {
+      const res = await fetch(apiURL(`/api/rules/${r.id}`), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...r, enabled: !r.enabled }),
       })
+      if (!res.ok) {
+        setError(await res.text())
+        return
+      }
       await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "切换规则状态失败")
     } finally {
       setBusy(false)
     }
@@ -304,6 +311,11 @@ export function RulesPanel() {
                   >
                     {TYPE_LABEL[r.type] ?? r.type}
                   </span>
+                  {r.id.startsWith("sub-") ? (
+                    <span className="rounded bg-sky-500/15 px-1 py-0.5 text-[10px] font-medium text-sky-500">
+                      订阅只读
+                    </span>
+                  ) : null}
                   {r.id.startsWith("builtin-") ? (
                     <span className="rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-500">
                       内置
@@ -314,31 +326,37 @@ export function RulesPanel() {
                 <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">{summarize(r)}</p>
               </div>
               <div className="flex shrink-0 items-center gap-0.5">
-                <button
-                  title={r.enabled ? "停用" : "启用"}
-                  className="h-4 w-7 rounded-full border border-border p-0.5 transition-colors"
-                  onClick={() => void toggle(r)}
-                  data-testid={`rules-toggle-${r.id}`}
-                >
-                  <span
-                    className={cn(
-                      "block h-2.5 w-2.5 rounded-full transition-transform",
-                      r.enabled ? "translate-x-3 bg-primary" : "bg-muted-foreground",
-                    )}
-                  />
-                </button>
-                <Button size="icon-xs" variant="ghost" onClick={() => startEdit(r)} data-testid={`rules-edit-${r.id}`}>
-                  <Pencil className="h-3 w-3" />
-                </Button>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => void remove(r.id)}
-                  data-testid={`rules-del-${r.id}`}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </Button>
+                {r.id.startsWith("sub-") ? (
+                  <span className="text-[10px] text-muted-foreground">由订阅管理</span>
+                ) : (
+                  <>
+                    <button
+                      title={r.enabled ? "停用" : "启用"}
+                      className="h-4 w-7 rounded-full border border-border p-0.5 transition-colors"
+                      onClick={() => void toggle(r)}
+                      data-testid={`rules-toggle-${r.id}`}
+                    >
+                      <span
+                        className={cn(
+                          "block h-2.5 w-2.5 rounded-full transition-transform",
+                          r.enabled ? "translate-x-3 bg-primary" : "bg-muted-foreground",
+                        )}
+                      />
+                    </button>
+                    <Button size="icon-xs" variant="ghost" onClick={() => startEdit(r)} data-testid={`rules-edit-${r.id}`}>
+                      <Pencil className="h-3 w-3" />
+                    </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => void remove(r.id)}
+                      data-testid={`rules-del-${r.id}`}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
+                  </>
+                )}
               </div>
             </li>
           ))}

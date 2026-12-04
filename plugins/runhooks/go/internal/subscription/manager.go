@@ -53,8 +53,9 @@ type Manager struct {
 	fetchOnce sync.Once // 惰性初始化, 兼容直接 &Manager{} 构造的测试/调用
 
 	// 变更回调(app 注入: 重挂引擎 slot + 热重载 scope)
-	OnRulesChanged func()
-	OnScopeChanged func()
+	OnRulesChanged   func()
+	OnScopeChanged   func()
+	OnScriptsChanged func()
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
@@ -797,6 +798,9 @@ func (m *Manager) applyAll() {
 	}
 
 	// 4) 热生效
+	if m.OnScriptsChanged != nil {
+		m.OnScriptsChanged()
+	}
 	if m.OnRulesChanged != nil {
 		m.OnRulesChanged()
 	}
