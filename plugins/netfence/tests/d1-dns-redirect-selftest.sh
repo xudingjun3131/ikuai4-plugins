@@ -11,7 +11,9 @@ bad(){ echo "  FAIL  $1"; FAIL=1; }
 cleanup(){ rm -rf "$ROOT"; }
 trap cleanup EXIT
 
-SRC="/opt/ikuai4-plugins/plugins/netfence"
+# [self-locate] 旧版硬编码 /opt/ikuai4-plugins, 换台机器/换 checkout 位置就
+# source 失败、全部函数 command not found。改为按脚本自身位置推导插件根目录。
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
 export EXT_PLUGIN_CONFIG_DIR="$ROOT/config"
 export EXT_PLUGIN_LOG_DIR="$ROOT/log"
 mkdir -p "$ROOT/bin" "$ROOT/config/netfence/lists" "$ROOT/config/netfence/threat" "$ROOT/log"
@@ -46,7 +48,8 @@ chmod +x "$ROOT/fake_engine"
 # 故用 sed 把它改成可 source 的形态(去掉 shebang 行 irrelevant), 并覆盖关键变量。
 SVC="$ROOT/svc.sh"
 cp "$SRC/script/service.sh" "$SVC"
-sed -i "s#^BIN=\".*\"#BIN=\"$ROOT/fake_engine\"#" "$SVC" 2>/dev/null
+# [bsd-sed] -i.bak 写法 GNU/BSD 通用(裸 -i 在 macOS 直接报错)
+sed -i.bak "s#^BIN=\".*\"#BIN=\"$ROOT/fake_engine\"#" "$SVC" 2>/dev/null; rm -f "$SVC.bak"
 # 强制: 二进制路径用桩、DNS 开启、上游用一个明确 IP
 cat >>"$SVC" <<EOF
 BIN="$ROOT/fake_engine"

@@ -133,6 +133,52 @@ __dns_rules_off()
     return 0
 }
 
+# [v1.2.1] 停止/卸载时同步撤销已手工下发的 L3 ACL, 避免「引擎停了但内核还在
+# drop」的状态不透明。只动自有链 NETFENCE_FWD 与自有 nft 表 netfence,
+# 不碰官方 ACL 与其他插件的规则; 与引擎侧 FlushACL 的撤销范围逐条对齐。
+__acl_rules_off()
+{
+    if command -v iptables >/dev/null 2>&1; then
+        local i=0
+        while [ $i -lt 8 ] && iptables -t filter -C FORWARD -j NETFENCE_FWD 2>/dev/null; do
+            iptables -t filter -D FORWARD -j NETFENCE_FWD 2>/dev/null
+            i=$((i+1))
+        done
+        iptables -t filter -F NETFENCE_FWD 2>/dev/null
+        iptables -t filter -X NETFENCE_FWD 2>/dev/null
+    fi
+    if command -v nft >/dev/null 2>&1; then
+        nft delete table inet netfence 2>/dev/null
+    fi
+    return 0
+}
+
+# [v1.2.1] 与其他插件的 DNS 劫持共存检测(只读, 不自动改别人的规则):
+#  - PREROUTING 里非本插件的 53 端口跳转链(adguard / ShellCrash 系等)
+#  - 5353(AdGuardHome) / 1053(Clash/OpenClash/SK5 mihomo) DNS 端口监听
+# 结果经 show 带给页面做黄色提示; 多套 DNS 劫持同时抢 LAN 53 时规则顺序
+# 决定谁生效, 过滤表现会时好时坏, 必须让用户感知。
+__dns_conflict_check()
+{
+    local out=""
+    if command -v iptables >/dev/null 2>&1; then
+        local chains
+        chains=$(iptables -t nat -S PREROUTING 2>/dev/null | grep -- '--dport 53' | grep -v "$IPT_CHAIN" | sed -n 's/.*-j \([A-Za-z0-9_-]*\).*/\1/p' | sort -u | tr '\n' ' ')
+        [ -n "$chains" ] && out="PREROUTING 存在其他 53 劫持链: $chains;"
+    fi
+    local ports p desc=""
+    ports=$( { netstat -lnu 2>/dev/null; netstat -lnt 2>/dev/null; } | awk '{print $4}' | grep -E ':(5353|1053)$' | sed 's/.*://' | sort -u )
+    for p in $ports; do
+        case "$p" in
+            5353) desc="$desc AdGuardHome(5353)";;
+            1053) desc="$desc Clash/OpenClash/SK5(1053)";;
+        esac
+    done
+    [ -n "$desc" ] && out="$out 检测到其他 DNS 服务:$desc"
+    printf '%s' "$out"
+    return 0
+}
+
 # [D5] 威胁情报/过滤列表订阅刷新: feeds.conf 每行 "<文件名> <URL>",
 # busybox wget 下载到 lists/ 与 threat/ 后由引擎 SIGHUP 重载。
 # 旧版页面承诺「service.sh 负责刷新」却无任何下载逻辑, 这里补齐。
@@ -226,6 +272,8 @@ stop()
 {
     # [D1] 先撤重定向再停引擎, 避免窗口期 LAN 53 打到已死的端口
     __dns_rules_off
+    # [v1.2.1] 停止防护同时撤销已下发的 L3 ACL, 不留「停了还在封网」的暗状态
+    __acl_rules_off
     # [plugin-proxy] 停止即摘掉端口文件: 文件在=代理可转发, 不在=明确报插件未运行
     rm -f "$PP_PORT_FILE"
     if [ -f "$PIDFILE" ]; then
@@ -333,7 +381,17 @@ __show_data()
 
     local v
     v=$(__json_escape "$version")
-    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"dnsEnable\":$dnsEnable,\"dnsRedirect\":$dnsRedirect,\"apiPort\":$API_PORT,\"dnsPort\":$DNS_PORT,\"version\":\"$v\",\"apiUp\":$api_up,\"blocked\":$blocked,\"total\":$total,\"rules\":$rules,\"lists\":$lists,\"threat\":$threat}"
+    # [v1.2.1] 共存冲突与实际下发状态: 页面据此显示黄色提示, 不靠用户猜
+    local dc
+    dc=$(__json_escape "$(__dns_conflict_check)")
+    local aclApplied=0
+    if command -v iptables >/dev/null 2>&1; then
+        iptables -t filter -C FORWARD -j NETFENCE_FWD 2>/dev/null && aclApplied=1
+    fi
+    if [ "$aclApplied" = "0" ] && command -v nft >/dev/null 2>&1; then
+        nft list table inet netfence >/dev/null 2>&1 && aclApplied=1
+    fi
+    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"dnsEnable\":$dnsEnable,\"dnsRedirect\":$dnsRedirect,\"apiPort\":$API_PORT,\"dnsPort\":$DNS_PORT,\"version\":\"$v\",\"apiUp\":$api_up,\"blocked\":$blocked,\"total\":$total,\"rules\":$rules,\"lists\":$lists,\"threat\":$threat,\"dnsConflict\":\"$dc\",\"aclApplied\":$aclApplied}"
     return 0
 }
 

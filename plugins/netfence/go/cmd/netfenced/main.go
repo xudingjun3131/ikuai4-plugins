@@ -30,6 +30,9 @@ const dnsMaxConcurrent = 256
 
 var dnsSem = make(chan struct{}, dnsMaxConcurrent)
 
+// [v1.2.1] ARP 缓存: 让策略 Subject.MACs 对真实 DNS 流量生效。
+var arp = newARPCache()
+
 func main() {
 	var (
 		apiAddr  = flag.String("api", "127.0.0.1:18111", "management API listen address")
@@ -193,10 +196,17 @@ func handleDNS(q []byte, upstream string, from net.Addr, eng *core.Engine, sourc
 	case *net.TCPAddr:
 		clientIP = a.IP.String()
 	}
-	req := core.Request{ClientIP: clientIP, Domain: name, Source: source, At: time.Now()}
+	req := core.Request{ClientIP: clientIP, ClientMAC: arp.Lookup(clientIP), Domain: name, Source: source, At: time.Now()}
 	d := eng.Decide(req)
 	if d.Blocked() {
 		return sinkholeResponse(q)
+	}
+
+	// [v1.2.1] redirect 动作落地: 旧版只有数据模型没有数据面分支, 配了 redirect
+	// 仍直接转发上游。现在按 AdGuard/Pi-hole 的 sinkhole 语义处理: A 回 0.0.0.0、
+	// AAAA 回 ::(TTL 60, 撤销策略后快速恢复), 与 block 的 NOERROR 空应答区分开。
+	if d.Action == core.ActionRedirect {
+		return redirectResponse(q)
 	}
 
 	// [v1.2.0] 强制安全搜索(AdGuard Home "Enforce safe search" 思路): 命中搜索
@@ -333,6 +343,39 @@ func dnsQuestion(msg []byte) (string, bool) {
 
 // sinkholeResponse: 被策略/情报拦截时返回无记录的成功应答(域名解析不到)。
 func sinkholeResponse(q []byte) []byte { return responseWithRcode(q, 0) }
+
+// redirectResponse: 策略 redirect 动作的 sinkhole 应答。A 查询回 0.0.0.0、
+// AAAA 回 ::(TTL 60), 其他类型退化为 NOERROR 空应答; 与 block 的语义区分:
+// block=NODATA 静默无记录, redirect=明确解析到黑洞地址让客户端立即失败。
+func redirectResponse(q []byte) []byte {
+	qe := questionEnd(q)
+	if qe < 0 {
+		return sinkholeResponse(q)
+	}
+	qtype := binary.BigEndian.Uint16(q[qe-4 : qe-2])
+	var rd []byte
+	switch qtype {
+	case 1: // A -> 0.0.0.0
+		rd = []byte{0, 0, 0, 0}
+	case 28: // AAAA -> ::
+		rd = make([]byte, 16)
+	default:
+		return sinkholeResponse(q)
+	}
+	r := append([]byte(nil), q[:qe]...)
+	r[2] |= 0x80
+	r[3] = r[3] & 0xf0
+	binary.BigEndian.PutUint16(r[6:8], 1) // ANCOUNT=1
+	binary.BigEndian.PutUint16(r[8:10], 0)
+	binary.BigEndian.PutUint16(r[10:12], 0)
+	r = append(r, 0xc0, 0x0c) // NAME = 指向 QNAME 的压缩指针
+	r = append(r, byte(qtype>>8), byte(qtype))
+	r = append(r, 0x00, 0x01) // CLASS = IN
+	r = append(r, 0x00, 0x00, 0x00, 0x3c) // TTL = 60
+	r = append(r, byte(len(rd)>>8), byte(len(rd)))
+	r = append(r, rd...)
+	return r
+}
 
 // servfailResponse: 上游失败/过载时返回 SERVFAIL, 让客户端明确感知而非空等。
 func servfailResponse(q []byte) []byte { return responseWithRcode(q, 2) }

@@ -41,9 +41,13 @@ func NewAppID() *AppID {
 	return a
 }
 
+// Add 注册一条应用特征。同名 App 后加载的覆盖先加载的(自定义特征覆盖内置),
+// 旧版是单纯 append, 内置 14 条与 app-signatures.json 种子同名条目会在
+// 「应用识别」页出现两行同名应用, 且旧域名索引残留导致分类口径不一致。
 func (a *AppID) Add(s AppSignature) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.removeLocked(s.App)
 	a.sigs = append(a.sigs, s)
 	for _, raw := range s.Domains {
 		d := normalizeDomain(raw)
@@ -59,6 +63,32 @@ func (a *AppID) Add(s AppSignature) {
 	sort.Slice(a.suffixList, func(i, j int) bool {
 		return len(a.suffixList[i].suffix) > len(a.suffixList[j].suffix)
 	})
+}
+
+// removeLocked 移除同名应用的旧特征及其全部索引, 调用方须已持有写锁。
+func (a *AppID) removeLocked(app string) {
+	if app == "" {
+		return
+	}
+	kept := a.sigs[:0]
+	for _, old := range a.sigs {
+		if old.App != app {
+			kept = append(kept, old)
+		}
+	}
+	a.sigs = kept
+	for d, sig := range a.exact {
+		if sig.App == app {
+			delete(a.exact, d)
+		}
+	}
+	sl := a.suffixList[:0]
+	for _, e := range a.suffixList {
+		if e.sig.App != app {
+			sl = append(sl, e)
+		}
+	}
+	a.suffixList = sl
 }
 
 // Classify returns app name + category for a domain. Empty app = unidentified.

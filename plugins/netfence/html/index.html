@@ -153,7 +153,11 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
       <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;cursor:pointer;">
         <input type="checkbox" :checked="autostart===1" @change="setAuto">开机自启
       </label>
-      <span class="nf-actions-hint">默认策略只审计不拦截, 安装后不会断网; 确认分类与策略无误后再启用管控规则。引擎管理口仅监听 127.0.0.1, 页面经同源代理访问, 不产生跨域与混合内容。</span>
+      <span class="nf-actions-hint">默认策略只审计不拦截, 安装后不会断网; 确认分类与策略无误后再启用管控规则。引擎管理口仅监听 127.0.0.1, 页面经同源代理访问, 不产生跨域与混合内容。功能边界: 本插件侧重 DNS 层过滤、防绕过、安全搜索与威胁情报; 五元组 ACL、MAC 黑白名单、终端限速请用官方「ACL规则 / MAC访问控制 / 流控」, 避免重复配置互相覆盖。</span>
+    </div>
+
+    <div v-if="dnsConflict" class="nf-row" style="margin-top:10px;padding:9px 13px;background:#fdf6e8;border:1px solid #f0dfb8;border-left:3px solid #c98218;border-radius:6px;font-size:12px;color:#8a5a10;">
+      共存冲突提示: {{ dnsConflict }} 多套 DNS 劫持同时启用会按规则顺序互相抢流量, 过滤表现时好时坏, 建议只保留一套(本插件 DNS 拦截与 AdGuardHome / Clash / OpenClash / SK5 的 DNS 劫持不要同时开)。
     </div>
 
     <div class="nf-kpis">
@@ -207,7 +211,7 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
       </div>
 
       <div class="nf-panel" v-show="tab==='policy'">
-        <div class="nf-tip">统一策略表: 主体(用户组/IP/MAC) × 客体(应用/分类/域名) × 时间段 → 动作。按优先级从小到大匹配, 命中即停。留空字段表示匹配全部。</div>
+        <div class="nf-tip">统一策略表: 主体(用户组/IP/MAC) × 客体(应用/分类/域名) × 时间段 → 动作。按优先级从小到大匹配, 命中即停。留空字段表示匹配全部。MAC 主体按 ARP 表自动识别客户端(10 秒缓存); 动作语义: allow 放行 / block 返回空应答 / audit 只记录 / redirect 返回 sinkhole 地址(A→0.0.0.0, AAAA→::)。</div>
         <div class="nf-row" style="margin-top:12px;">
           <button type="button" class="btn btn_blue rounded height26" @click="loadPolicy">重新载入</button>
           <button type="button" class="btn btn_green rounded height26" @click="savePolicy">保存并生效</button>
@@ -246,7 +250,7 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
       </div>
 
       <div class="nf-panel" v-show="tab==='apps'">
-        <div class="nf-tip">应用特征库存于 app-signatures.json, 按域名/SNI/Host 后缀识别。可在文件里追加自定义特征(借鉴 OpenAppFilter 可自定义协议签名的思路)。</div>
+        <div class="nf-tip">应用特征库存于 app-signatures.json, 按域名/SNI/Host 后缀识别。可在文件里追加自定义特征(借鉴 OpenAppFilter 可自定义协议签名的思路); 与内置同名的应用会覆盖内置条目及其特征域名, 不再重复显示。</div>
         <table class="nf-table" style="margin-top:12px;">
           <thead><tr><th>应用</th><th>分类</th><th>特征域名</th></tr></thead>
           <tbody><tr v-for="(a,i) in apps" :key="i"><td>{{ a.app }}</td><td>{{ a.category }}</td><td class="mono">{{ a.domains.join(', ') }}</td></tr></tbody>
@@ -272,11 +276,12 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
       </div>
 
       <div class="nf-panel" v-show="tab==='acl'">
-        <div class="nf-tip" style="border-left-color:#e6a23c;">下方是按探测到的后端渲染出的防火墙规则集(nftables / iptables-legacy 两者都给预览)。<strong>默认仅预览</strong>; 下发需二次确认(只 drop 明确列入的 IP/CIDR, 自带放行兜底, 不会切断网络); 可随时按自有表/自有链整链撤销。加固固件无 nft 二进制、内核无 nf_tables, 引擎会自动改用 iptables-legacy(只用内建 DROP/RETURN, 无需扩展 so)。域名级过滤走用户态 DNS, 不需要内核模块。</div>
+        <div class="nf-tip" style="border-left-color:#e6a23c;">下方是按探测到的后端渲染出的防火墙规则集(nftables / iptables-legacy 两者都给预览)。<strong>默认仅预览</strong>; 下发需二次确认(只 drop 明确列入的 IP/CIDR, 自带放行兜底, 不会切断网络); 可随时按自有表/自有链整链撤销。加固固件无 nft 二进制、内核无 nf_tables, 引擎会自动改用 iptables-legacy(只用内建 DROP/RETURN, 无需扩展 so)。域名级过滤走用户态 DNS, 不需要内核模块。<strong>停止防护或卸载插件会同时撤销已下发规则</strong>, 不留内核残留。通用五元组/MAC/端口级管控建议用官方「ACL规则」, 本页主要承载威胁情报 IP 的批量封禁。</div>
         <div class="nf-row" style="margin-top:12px;">
           <button type="button" class="btn btn_blue rounded height26" @click="loadACL">重新渲染</button>
           <button type="button" class="btn btn_green rounded height26" @click="applyACL(true)">下发到内核</button>
           <button type="button" class="btn btn_red rounded height26" @click="applyACL(false)">撤销下发</button>
+          <span style="font-size:12px;" :style="aclApplied?'color:#67c23a;':'color:#909399;'">当前状态: {{ aclApplied ? '已下发到内核' : '仅预览, 未下发' }}</span>
           <span v-if="aclMsg" style="font-size:12px;" :style="aclErr?'color:#f56c6c;':'color:#67c23a;'">{{ aclMsg }}</span>
         </div>
         <div class="nf-pre">{{ aclText }}</div>
@@ -346,6 +351,7 @@ var app = new Vue({
   el: '#nf-app',
   data: {
     status:0, autostart:0, apiUp:0, version:'-', total:0, blocked:0, rules:0, lists:0, threat:0,
+    dnsConflict:'', aclApplied:0,
     tab:'audit', audit:[], policyText:'[]', policyErr:'', policyRev:0, apps:[], listDomains:[], threatIPs:[],
     aclText:'', aclMsg:'', aclErr:false, listFiles:[], threatFiles:[],
     listName:'ads.txt', listBody:'', listMsg:'', listErr:false,
@@ -387,6 +393,8 @@ var app = new Vue({
         if (d.dnsPort) self.dnsPort = d.dnsPort;
         self.dnsEnable = d.dnsEnable === 1;
         self.dnsRedirect = d.dnsRedirect || 0;
+        self.dnsConflict = d.dnsConflict || '';
+        self.aclApplied = d.aclApplied || 0;
       });
     },
     startEngine(){ var s=this; this.call('start',{},function(){ setTimeout(()=>s.loadStatus(),600); }); },

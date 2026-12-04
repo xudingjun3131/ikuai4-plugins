@@ -66,6 +66,12 @@ install()
 
 __uninstall()
 {
+    # [v1.2.1] 先停引擎再删文件: stop 会撤 DNS 重定向与已下发的 L3 ACL
+    # 自有链/表。旧版直接删目录, 运行中卸载会残留 NETFENCE_DNS/NETFENCE_FWD
+    # 内核规则与孤儿进程, 卸载后仍在拦截/重定向。
+    if [ -e /usr/ikuai/function/plugin_$PLUGIN_NAME ]; then
+        /usr/ikuai/function/plugin_$PLUGIN_NAME stop >/dev/null 2>&1 || true
+    fi
     rm -rf $INSTALL_DIR
     rm -rf /usr/ikuai/www/plugins/$PLUGIN_NAME
     rm -rf $EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME

@@ -20,11 +20,15 @@ cleanup(){
 }
 trap cleanup EXIT
 
-SRC="/opt/ikuai4-plugins/plugins/netfence"
+# [self-locate] 旧版硬编码 /opt/ikuai4-plugins, 换 checkout 位置即 source 失败。
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+# [test-bin] 发布二进制是 linux 静态 ELF, macOS 构建机 exec 不了;
+# 允许用 GOOS=darwin 本地编一个同版本引擎做 shell 层回归, 默认仍用发布二进制。
+TEST_BIN="${NETFENCE_TEST_BIN:-$SRC/bins/netfence-x86_64}"
 # 真机同构: <install_root>/netfence/{bin,script,html}
 mkdir -p "$ROOT/store/netfence/bin" "$ROOT/store/netfence/script" "$ROOT/store/netfence/html" \
          "$ROOT/function" "$ROOT/config/netfence/lists" "$ROOT/config/netfence/threat" "$ROOT/log"
-cp "$SRC/bins/netfence-x86_64" "$ROOT/store/netfence/bin/netfenced"
+cp "$TEST_BIN" "$ROOT/store/netfence/bin/netfenced"
 chmod +x "$ROOT/store/netfence/bin/netfenced"
 cp "$SRC/script/service.sh" "$ROOT/store/netfence/script/service.sh"
 cp "$SRC/script/default-policy.json" "$ROOT/store/netfence/script/default-policy.json"
@@ -33,8 +37,10 @@ ln -s "$ROOT/store/netfence/script/service.sh" "$ROOT/function/plugin_netfence"
 
 # service.sh 里 PP_PORT_FILE 固定 /tmp/iktmp/plugin_web/netfence; 用 sed 把测试副本
 # 指到临时目录(不动源码), 其余逻辑逐字保留。
-sed -i "s#^PP_PORT_FILE=.*#PP_PORT_FILE=$ROOT/port_web/netfence#" \
-    "$ROOT/store/netfence/script/service.sh"
+# [bsd-sed] macOS 的 BSD sed 不支持 GNU 的裸 -i(会报 invalid command code),
+# 统一用 -i.bak + 删备份, GNU/BSD 都成立。
+sed -i.bak "s#^PP_PORT_FILE=.*#PP_PORT_FILE=$ROOT/port_web/netfence#" \
+    "$ROOT/store/netfence/script/service.sh" && rm -f "$ROOT/store/netfence/script/service.sh.bak"
 
 export EXT_PLUGIN_CONFIG_DIR="$ROOT/config"
 export EXT_PLUGIN_LOG_DIR="$ROOT/log"

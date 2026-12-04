@@ -2,11 +2,11 @@
   "name": "netfence",
   "alias": "NetFence",
   "manufacturer": "iKuai",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetFence 一体化防火墙与上网行为管理: 域名过滤(广告/恶意/钓鱼)、应用识别、按用户组与时间段的统一策略、威胁情报封禁、防绕过(加密 DNS / VPN / 代理 / Tor 分类)、强制安全搜索、全量行为审计, 以及按固件能力自动选 nftables 或 iptables-legacy 的 L3 规则下发。整合 AdGuardHome/Pi-hole/hagezi 的列表与防绕过思路、nDPI/OpenAppFilter 的 L7 识别思路、OPNsense 的策略分层、CrowdSec 的协同封禁、ntopng/Sniffnet 的行为画像。纯 Go 静态引擎, 无需内核模块。",
-  "releasenotes": "v1.2.0 按新一轮 GitHub 调研改造(2026-12-01 REST API 实拉 15 个项目)。新增防绕过: 内置公共 DoH/DoT 端点与 VPN/代理/Tor 域名两个新分类(种子取自 hagezi/dns-blocklists 与 oneoffdallas/dohservers 的真实清单), 支持自定义域名与按类别写策略, block_bypass 开关打开后在引擎 bypass 层拦截; 完整清单可由既有 feeds.conf 订阅。新增强制安全搜索: 命中 Google/Bing/YouTube/DuckDuckGo 时 DNS 直接回 CNAME 指向官方 restricted 端点, 默认关闭。新增管控开关 API 与第九个防绕过分类 tab, 开关落 controls.json 并热重载, 非法域名明确拒绝。修正防火墙规则落地: 加固固件无 nft 二进制、内核无 nf_tables, 旧版只能跑 nft -f - 必然失败; 本版自动探测后端, 无 nft 时改用固件自带的 iptables-legacy, 只用内建 DROP/RETURN, 保留先预览二次确认与自有链整链撤销, 两种规则集都可预览。既有订阅/策略/审计/面板契约不变, 默认策略仍只审计不拦截, 安装不断网。go test 67 用例全绿, 含 race, 引擎纯静态, 升级走保留配置分支。",
+  "releasenotes": "v1.2.1 插件冲突分析与可靠性优化。修复应用特征内置与自定义同名重复加载(同名覆盖, 旧域名索引同步清除); DNS 数据面按 ARP 表自动填充客户端 MAC(10 秒缓存), 策略 MAC 主体匹配对真实流量生效; redirect 策略动作落地为 DNS sinkhole(A 回 0.0.0.0, AAAA 回 ::, TTL 60), 与 block 的空应答语义区分; 停止防护与卸载现在同时撤销 DNS 重定向和已下发的 L3 ACL 自有链/表, 不再残留内核规则与孤儿进程; 新增与 AdGuardHome(5353)/Clash/OpenClash/SK5(1053) 及其他 53 劫持链的共存检测, 页面顶部黄色提示; 防火墙规则页显示实际下发状态, 策略页补充 MAC 与 redirect 语义说明; 明确与官方功能边界: 五元组 ACL/MAC 黑白名单/限速建议用官方模块, 本插件侧重 DNS 层过滤、防绕过、安全搜索与威胁情报。自测脚本修复硬编码路径与 BSD sed 兼容, 新增 11 项回归测试, 全量测试含 race 全绿。",
   "arch": [
     "x86_64"
   ],
