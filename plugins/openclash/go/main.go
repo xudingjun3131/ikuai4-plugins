@@ -173,6 +173,10 @@ func main() {
 	// 定时订阅更新
 	go app.autoUpdateLoop()
 
+	// v1.0.20: watchdog 周期 tick 交给引擎自身(框架监督的长驻进程)托管,
+	// 取代 1.0.18/1.0.19 里被真机坐实没起来的 setsid 脱离常驻 monitor。
+	app.startWatchdogTicker()
+
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	for s := range sig {

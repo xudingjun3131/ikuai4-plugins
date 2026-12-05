@@ -2,14 +2,14 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.19",
+  "version": "1.0.20",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
     "ext"
   ],
   "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-  "releasenotes": "v1.0.19 为 v1.0.18 看门狗补 Web 只读状态与事件回显: 插件 show func 回读结构化 watchdog 对象含守护存活 tickTs 事件计数与时间线, 看门狗事件镜像进引擎日志供 api logs 读取; 回滚逻辑与 v1.0.17 v1.0.18 修复全部保留, 不新增 API 端点不改控制面键不动鉴权键。用于支撑真开 TUN 断网复验的前置验证。",
+  "releasenotes": "v1.0.20 修复 1.0.19 回显在真机坐实的问题: setsid 脱离常驻 monitor 没起来(tickTs 恒为 0 cMONITOR 0 仅 BOOT)。周期 tick 改由 Go 引擎自身托管(框架监督的长驻进程每 2 秒调用一次), 不再依赖脱离会话进程与 pidfile 防重; 升级停旧引擎时清理旧版遗留 monitor 避免双重边沿检测; 基线改为配置变更时才刷新, 避免真机大配置每 2 秒全量拷贝; 新增 monitor-start 起点事件。回滚边沿超时 disarm 开机自恢复逻辑与 Web 只读回显一律未动, 不新增 API 端点不改控制面键不动鉴权键。v1.0.17 v1.0.18 v1.0.19 全部修复保留。",
   "arch": [
     "x86_64"
   ],

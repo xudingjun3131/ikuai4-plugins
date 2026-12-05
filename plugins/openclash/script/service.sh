@@ -66,6 +66,24 @@ API_PORT=19091
 CORE_PORT=9090
 [ -f "$PORTS_CONF" ] && . "$PORTS_CONF"
 
+# [watchdog v1.0.20] 清理 1.0.18/1.0.19 遗留的脱离会话常驻 monitor。
+# 升级停旧引擎不会杀它; 若旧版 monitor 仍活着, 会与引擎内建 ticker 双重边沿
+# 检测、甚至用旧脚本独立触发回滚。按 /proc cmdline 末参数严格等于 monitor 匹配,
+# 不误伤 tick / monitor-start / boot 这些短命子进程, 也不误伤引擎本人。
+__kill_legacy_watchdog()
+{
+    local p c last
+    for p in /proc/[0-9]*; do
+        [ -r "$p/cmdline" ] || continue
+        c="$(tr '\000' '\n' < "$p/cmdline" 2>/dev/null)"
+        last="$(printf '%s\n' "$c" | tail -n 1 2>/dev/null)"
+        [ "$last" = "monitor" ] || continue
+        printf '%s\n' "$c" | grep -q 'oc_watchdog\.sh' || continue
+        [ "${p##*/}" = "$$" ] && continue
+        kill "${p##*/}" 2>/dev/null || true
+    done
+}
+
 # [plugin-proxy] 固件 OpenResty 按插件名查此文件找本地端口
 PP_PORT_FILE=/tmp/iktmp/plugin_web/$PLUGIN_NAME
 __PROXY_MIN_BUILD=202611181800
@@ -127,25 +145,23 @@ start()
         rm -f "$PP_PORT_FILE"
         return 1
     fi
-    # [watchdog] 设备本地超时自回滚常驻守护。setsid 脱离 install.sh/Web 会话,
-    # pidfile 防重(升级/页面重启引擎不重复拉起)。真机联调须坐实框架不回收。
-    __wd="$INSTALL_DIR/script/oc_watchdog.sh"
-    if [ -f "$__wd" ]; then
-        __wdpid="$DATA_DIR/oc_watchdog.pid"
-        if ! { [ -f "$__wdpid" ] && kill -0 "$(cat "$__wdpid" 2>/dev/null)" 2>/dev/null; }; then
-            OC_DATA_DIR="$DATA_DIR" \
-            OC_WD_REMOVE_CMD="/bin/bash $INSTALL_DIR/script/transparent.sh remove" \
-            OC_WD_RESTART_CMD="/usr/ikuai/function/plugin_openclash restart" \
-              setsid /bin/bash "$__wd" monitor </dev/null >/dev/null 2>&1 &
-            echo $! > "$__wdpid"
-        fi
-    fi
+    # [watchdog v1.0.20] 周期 tick 已交给 Go 引擎自身托管(go/ocwatchdog.go)。
+    # 1.0.18/1.0.19 的 `setsid ... monitor &` 被 1.0.19 的 Web 回显在真机坐实
+    # 没起来(tickTs=0 / cMONITOR=0 / 仅 BOOT): 可能是框架回收, 也可能是升级后
+    # pidfile 残留/PID 复用让 kill -0 防重误判而跳过 spawn。这里不再自行拉起
+    # 脱离进程, 只清掉旧 monitor 与会导致假活的 pidfile, 避免与引擎 ticker 双重 tick。
+    __kill_legacy_watchdog
+    rm -f "$DATA_DIR/oc_watchdog.pid"
     return 0
 }
 
 stop()
 {
     rm -f "$PP_PORT_FILE"
+    # [watchdog v1.0.20] 升级停旧引擎时一并清掉旧版脱离常驻 monitor,
+    # 否则它带着旧脚本 inode 继续跑, 会与新引擎 ticker 双重边沿检测。
+    __kill_legacy_watchdog
+    rm -f "$DATA_DIR/oc_watchdog.pid"
     if [ -f "$INSTALL_DIR/script/transparent.sh" ]; then
         OC_DATA_DIR="$DATA_DIR" OC_INSTALL_DIR="$INSTALL_DIR" /bin/bash "$INSTALL_DIR/script/transparent.sh" remove >/dev/null 2>&1 || true
     fi

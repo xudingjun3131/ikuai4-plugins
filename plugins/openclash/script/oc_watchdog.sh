@@ -1,9 +1,11 @@
 #!/bin/bash
-# oc_watchdog.sh v3 · OpenClash 设备本地自回滚看门狗 + Web 可读状态/事件回显
+# oc_watchdog.sh v4 · OpenClash 设备本地自回滚看门狗 + Web 可读状态/事件回显
 #
-# v2 已上线(1.0.18)。v3 只【新增可观测性】, 不改任何回滚逻辑、不新增端点、不改
-# Go 引擎、不动控制面键、口令零暴露。解决交接单 A: 测试侧无 Web/API 通道证实守护
-# 进程真机在跑、arm/超时/自回滚/disarm 全链生效。
+# v2(1.0.18) 上线、v3(1.0.19) 补 Web 回显。v3 回显在真机坐实了 setsid 脱离
+# 常驻 monitor 没起来(tickTs=0 / cMONITOR=0 / 仅 BOOT)。v4(1.0.20) 把周期 tick
+# 改由 Go 引擎自身托管(go/ocwatchdog.go, 框架监督的长驻进程, 每 2s 调 tick),
+# 不再依赖脱离会话的 bash 常驻进程与 pidfile 防重; 回滚/边沿/超时/disarm/
+# 开机自恢复逻辑一律未动, 只新增 monitor-start 起点事件 + 基线按需刷新。
 #
 # 回显两路(都是设备现成只读通道):
 #   (1) service.sh show() 经 /Action/call show TYPE=data 回读 __json_result__, v3 在其中
@@ -57,7 +59,7 @@ load_status(){
 }
 
 write_status(){
-  local now armed=0 deadline=0 tun=0 baseline=0
+  local now armed=0 deadline=0 tun=0 baseline=0 owner="${OC_WD_OWNER_PID:-$$}"
   now="$(date +%s)"
   [ -f "$PENDING" ] && { armed=1; read -r deadline < "$PENDING" 2>/dev/null || deadline=0; }
   case "$deadline" in ''|*[!0-9]*) deadline=0 ;; esac
@@ -65,7 +67,7 @@ write_status(){
   [ -f "$BASE" ] && baseline=1
   {
     printf 'tickTs=%s\nnowTs=%s\npid=%s\narmed=%s\ndeadline=%s\ntun=%s\nbaseline=%s\n' \
-      "$WD_TICKTS" "$now" "$$" "$armed" "$deadline" "$tun" "$baseline"
+      "$WD_TICKTS" "$now" "$owner" "$armed" "$deadline" "$tun" "$baseline"
     printf 'cARM=%s\ncGUARD=%s\ncREVERT=%s\ncDISARM=%s\ncBOOT=%s\ncMONITOR=%s\n' \
       "$cARM" "$cGUARD" "$cREVERT" "$cDISARM" "$cBOOT" "$cMONITOR"
     printf 'last=%s\ntimeline=%s\ntimeout=%s\ntick=%s\n' \
@@ -111,6 +113,16 @@ tun_flag(){
   ' | head -1)"
   [ -n "$v" ] && printf '%s' "$v" || printf '0'
 }
+# 稳态只在 config.yaml 比基线新时才刷新快照。真机 config.yaml 6.5MB/10万行,
+# 每 2s 全量 cp 会持续写 flash; cp 后对齐 mtime, 后续 tick 不再拷贝。
+# tun.enable=1 的边沿分支绝不刷新基线(基线必须停在开启 TUN 之前的配置)。
+refresh_baseline(){
+  [ -f "$CFG" ] || return 0
+  if [ ! -f "$BASE" ] || [ "$CFG" -nt "$BASE" ]; then
+    cp -f "$CFG" "$BASE" 2>/dev/null || true
+    touch -r "$CFG" "$BASE" 2>/dev/null || true
+  fi
+}
 rollback(){
   local restart="${1:-1}"
   [ -f "$BASE" ] && cp -f "$BASE" "$CFG"
@@ -131,7 +143,7 @@ tick(){
     if [ -f "$PENDING" ]; then
       rm -f "$PENDING"; log DISARM "tun.enable 已回 0(验证通过/Web 仍可达), 取消回滚"
     else
-      [ -f "$CFG" ] && cp -f "$CFG" "$BASE"
+      refresh_baseline
     fi
   else
     if [ ! -f "$PENDING" ]; then
@@ -155,6 +167,14 @@ monitor(){
   load_status; WD_TICKTS="$(date +%s)"
   log MONITOR "启动 timeout=$TIMEOUT tick=$TICK"
   while :; do tick; sleep "$TICK"; done
+}
+# v1.0.20: 周期 tick 改由 Go 引擎(框架监督的长驻进程)托管, 每 2s 调一次 tick。
+# 这里只落一条 MONITOR 事件作为起点, 让 cMONITOR / last / timeline 有明确起点,
+# 不再要求一个脱离会话的常驻 bash 进程活着。
+monitor-start(){
+  load_status
+  WD_TICKTS="$(date +%s)"
+  log MONITOR "引擎内建周期 tick 接管 timeout=$TIMEOUT tick=$TICK (不再依赖 setsid 常驻)"
 }
 boot(){
   local recovered=false
@@ -186,6 +206,7 @@ spawn(){
 case "${1:-status}" in
   arm|disarm) printf '{"ok":true,"action":"%s","note":"v3 自动边沿, 兼容保留"}\n' "$1";;
   tick)     tick;;
+  monitor-start) monitor-start;;
   monitor)  monitor;;
   boot)     boot;;
   status)   status;;
