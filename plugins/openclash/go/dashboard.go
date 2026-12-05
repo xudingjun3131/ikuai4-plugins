@@ -206,96 +206,126 @@ func dashboardLatestRelease() (*dashboardRelease, error) {
 	return nil, fmt.Errorf("CDN: %v; GitHub: %v", cdnErr, ghErr)
 }
 
-// POST /api/dashboard/update — 下载并解压上游最新面板到外部目录
-func (a *App) hDashboardUpdate(w http.ResponseWriter, r *http.Request) {
-	rel, err := dashboardLatestRelease()
-	if err != nil {
-		fail(w, 502, "查询最新版本失败(已依次尝试软件源 CDN 与 GitHub): "+err.Error())
-		return
+// dashboardCandidateReleases 按优先级给出两个可下载通道，供更新时逐个尝试。
+// 旧实现只在「查清单」阶段回退 GitHub，CDN 资产下载/SHA 校验/解压失败就直接
+// 502 —— 真机表现就是「提示有更新、点更新永远不成功」。这里整条通道都参与回退。
+func dashboardCandidateReleases() ([]*dashboardRelease, []string) {
+	var out []*dashboardRelease
+	var errs []string
+	if rel, err := dashboardLatestFromCDN(); err == nil {
+		out = append(out, rel)
+	} else {
+		errs = append(errs, "CDN 清单: "+err.Error())
 	}
-	if rel.URL == "" {
-		fail(w, 502, "最新版本没有可下载的面板资产")
+	if rel, err := dashboardLatestFromGitHub(); err == nil {
+		out = append(out, rel)
+	} else {
+		errs = append(errs, "GitHub: "+err.Error())
+	}
+	return out, errs
+}
+
+// POST /api/dashboard/update — 下载并解压上游最新面板到外部目录。
+// 任一通道的 下载/SHA256/解压/校验 失败都继续尝试下一通道；全部失败才返回，
+// 且现有面板（外部旧版或内嵌版）始终不受影响。
+func (a *App) hDashboardUpdate(w http.ResponseWriter, r *http.Request) {
+	cands, errs := dashboardCandidateReleases()
+	if len(cands) == 0 {
+		fail(w, 502, "查询最新版本失败(已依次尝试软件源 CDN 与 GitHub): "+strings.Join(errs, "; "))
 		return
 	}
 	cli := &http.Client{Timeout: 90 * time.Second}
+	for _, rel := range cands {
+		tag, channel, err := a.installDashboardRelease(cli, rel)
+		if err == nil {
+			writeJSON(w, map[string]any{
+				"ok": true, "version": tag, "source": "external", "channel": channel,
+				"message": "面板已更新，请关闭旧面板窗口后重新打开",
+			})
+			return
+		}
+		errs = append(errs, rel.Channel+": "+err.Error())
+		if a.Log != nil {
+			a.Log.Printf("dashboard update channel %s failed: %v", rel.Channel, err)
+		}
+	}
+	fail(w, 502, "面板更新失败(已依次尝试全部通道，现有面板不受影响): "+strings.Join(errs, "; "))
+}
+
+// installDashboardRelease 把单个通道的包下载、校验、解压并原子换入外部目录。
+// version.txt 取解压后 index.html 里真实的 appVersion，不写上游 tag —— 否则
+// 清单 tag 与资产实际版本不一致时，页面会「更新成功但一直提示有更新」。
+func (a *App) installDashboardRelease(cli *http.Client, rel *dashboardRelease) (string, string, error) {
+	if rel.URL == "" {
+		return "", rel.Channel, fmt.Errorf("最新版本没有可下载的面板资产")
+	}
 	resp, err := cli.Get(rel.URL)
 	if err != nil {
-		fail(w, 502, "下载面板失败(通道 "+rel.Channel+"): "+err.Error())
-		return
+		return "", rel.Channel, fmt.Errorf("下载失败: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		fail(w, 502, fmt.Sprintf("下载面板 HTTP %d (通道 %s)", resp.StatusCode, rel.Channel))
-		return
+		return "", rel.Channel, fmt.Errorf("下载 HTTP %d", resp.StatusCode)
 	}
 	tmp, err := os.MkdirTemp(a.DataDir, "mxd-update-")
 	if err != nil {
-		fail(w, 500, err.Error())
-		return
+		return "", rel.Channel, err
 	}
 	defer os.RemoveAll(tmp)
-	// 先落盘再解压: CDN 清单带 SHA256 时逐字节校验, 损坏/劫持的包直接拒绝,
-	// 不解压进面板目录(内嵌版与旧外部版都不受影响)。
 	pkg := filepath.Join(tmp, ".mxd-download.tgz")
 	f, err := os.OpenFile(pkg, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
-		fail(w, 500, err.Error())
-		return
+		return "", rel.Channel, err
 	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 64<<20)); err != nil {
-		_ = f.Close()
-		fail(w, 502, "面板包下载中断: "+err.Error())
-		return
-	}
+	_, cpErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 64<<20))
 	_ = f.Close()
+	if cpErr != nil {
+		return "", rel.Channel, fmt.Errorf("下载中断: %w", cpErr)
+	}
 	if rel.SHA256 != "" && hex.EncodeToString(h.Sum(nil)) != rel.SHA256 {
-		fail(w, 502, "面板包 SHA256 校验失败, 已放弃更新(现有面板不受影响)")
-		return
+		return "", rel.Channel, fmt.Errorf("SHA256 校验失败")
 	}
 	pf, err := os.Open(pkg)
 	if err != nil {
-		fail(w, 500, err.Error())
-		return
+		return "", rel.Channel, err
 	}
 	err = extractDashboardTGZ(pf, tmp)
 	_ = pf.Close()
 	_ = os.Remove(pkg)
 	if err != nil {
-		fail(w, 500, "解压面板失败: "+err.Error())
-		return
+		return "", rel.Channel, fmt.Errorf("解压失败: %w", err)
 	}
-	if _, err := os.Stat(filepath.Join(tmp, "index.html")); err != nil {
-		fail(w, 500, "面板包里没有 index.html, 已放弃更新(内嵌版本不受影响)")
-		return
+	ib, err := os.ReadFile(filepath.Join(tmp, "index.html"))
+	if err != nil {
+		return "", rel.Channel, fmt.Errorf("面板包里没有 index.html")
 	}
-	tag := rel.Tag
-	_ = os.WriteFile(filepath.Join(tmp, "version.txt"), []byte(tag+"\n"), 0o644)
+	ver := dashboardVersionFromIndex(ib)
+	if ver == "" {
+		ver = rel.Tag
+	}
+	_ = os.WriteFile(filepath.Join(tmp, "version.txt"), []byte(ver+"\n"), 0o644)
 
 	dst := dashboardExternalDir(a)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		fail(w, 500, err.Error())
-		return
+		return "", rel.Channel, err
 	}
-	// 先换名旧目录再放新目录, 失败可回滚; 外部目录在存储卷上, 升级保留。
 	bak := dst + ".bak"
 	_ = os.RemoveAll(bak)
 	if _, err := os.Stat(dst); err == nil {
 		if err := os.Rename(dst, bak); err != nil {
-			fail(w, 500, "备份旧面板失败: "+err.Error())
-			return
+			return "", rel.Channel, fmt.Errorf("备份旧面板失败: %w", err)
 		}
 	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.Rename(bak, dst)
-		fail(w, 500, "安装新面板失败: "+err.Error())
-		return
+		return "", rel.Channel, fmt.Errorf("安装新面板失败: %w", err)
 	}
 	_ = os.RemoveAll(bak)
 	if a.Log != nil {
-		a.Log.Printf("dashboard updated: %s -> %s (source=external, channel=%s)", dashboardEmbeddedVersion(a), tag, rel.Channel)
+		a.Log.Printf("dashboard updated: %s -> %s (source=external, channel=%s)", dashboardEmbeddedVersion(a), ver, rel.Channel)
 	}
-	writeJSON(w, map[string]any{"ok": true, "version": tag, "source": "external", "channel": rel.Channel, "message": "面板已更新，请关闭旧面板窗口后重新打开"})
+	return ver, rel.Channel, nil
 }
 
 // DELETE /api/dashboard — 删除外部面板, 回退到编译时内嵌版本

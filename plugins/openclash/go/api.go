@@ -626,6 +626,24 @@ func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "external-controller 与 secret 由插件安全管理，不能修改")
 		return
 	}
+	// v1.0.17: 面板整块替换 dns/tun，先消毒再转发，避免把无意义的 stack=Mips、
+	// auto-detect-interface 猜错出口、缺少节点 DNS 解析等配置写进内核/落盘。
+	cfg, _ := readConfigMap(a.Core.ConfigPath)
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+	if d, ok := patch["dns"].(map[string]any); ok {
+		sanitizeDNSMap(d, cfg)
+	}
+	tunTouched := false
+	if t, ok := patch["tun"].(map[string]any); ok {
+		sanitizeTunMap(t)
+		tunTouched = true
+	}
+	modeGlobal := false
+	if m, ok := patch["mode"].(string); ok && m == "global" {
+		modeGlobal = true
+	}
 	b, err = json.Marshal(patch)
 	if err != nil {
 		fail(w, 400, err.Error())
@@ -647,6 +665,18 @@ func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
 				fail(w, 500, "配置已写回 config.yaml，但内核重载失败: "+err.Error())
 				return
 			}
+		}
+		// 全局模式别停在 DIRECT（真机 GLOBAL=DIRECT → 国外全挡）。
+		if modeGlobal {
+			a.ensureGlobalProxy()
+		}
+		// TUN 与 iptables 透明规则互斥；切 TUN 时撤规则，关 TUN 时补回引流。
+		if tunTouched || modeGlobal {
+			newCfg, _ := readConfigMap(a.Core.ConfigPath)
+			if newCfg == nil {
+				newCfg = cfg
+			}
+			a.syncTrafficTakeover(tunPatchEnabled(patch, newCfg))
 		}
 	}
 	if len(resp) > 0 && json.Valid(resp) {

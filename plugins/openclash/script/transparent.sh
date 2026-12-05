@@ -30,6 +30,7 @@ MARK=1
 TABLE=100
 TCP_CHAIN=OPENCLASH_TCP
 UDP_CHAIN=OPENCLASH_UDP
+DNS_CHAIN=OPENCLASH_DNS
 BYPASS="0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4"
 EXT_NAMES="libipt_REDIRECT.so libxt_TPROXY.so libxt_socket.so"
 
@@ -51,6 +52,13 @@ cfg_flag(){
   if awk -v k="$1" '$0 ~ "^[[:space:]]*"k"[[:space:]]*:" { v=$0; if (v ~ /true|yes|1/) print 1; else print 0; exit }' "$CFG" | grep -q 1; then printf '1'; else printf '0'; fi
 }
 # 只取 tun: 顶层块内的键，避免和 dns.enable / 其他块同名键混淆
+# v1.0.17: 抄 OpenWrt OpenClash 的 enable_redirect_dns —— LAN 53 端口重定向到内核
+# DNS 监听。没有 dns.listen 时不下发, 避免把 DNS 全部打黑洞。
+cfg_dns_port(){
+  [ -f "$CFG" ] || { printf '0'; return; }
+  awk -F: '/^dns[[:space:]]*:/ {d=1; next} d && /^[^[:space:]#]/ {d=0} \
+    d && /listen/ {gsub(/[^0-9]/,"",$NF); print ($NF==""?0:$NF); exit}' "$CFG" | head -1
+}
 cfg_tun_flag(){
   [ -f "$CFG" ] || { printf '0'; return; }
   local v
@@ -86,10 +94,14 @@ ext_count(){
 
 # ---- 生成待校验规则集（iptables-restore --test 用，不落规则）----
 gen_rules(){
-  local redir="$1" tproxy="$2" d
+  local redir="$1" tproxy="$2" dns="$3" d
   {
-    printf '*nat\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n' "$TCP_CHAIN"
+    printf '*nat\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n:%s - [0:0]\n' "$TCP_CHAIN" "$DNS_CHAIN"
     printf -- '-A PREROUTING -p tcp -j %s\n' "$TCP_CHAIN"
+    printf -- '-A PREROUTING -p udp --dport 53 -j %s\n' "$DNS_CHAIN"
+    printf -- '-A PREROUTING -p tcp --dport 53 -j %s\n' "$DNS_CHAIN"
+    if [ "$dns" != "0" ]; then printf -- '-A %s -p udp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"; fi
+    if [ "$dns" != "0" ]; then printf -- '-A %s -p tcp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"; fi
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
     if [ "$redir" != "0" ]; then printf -- '-A %s -p tcp -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$redir"; fi
     printf 'COMMIT\n*mangle\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n' "$UDP_CHAIN"
@@ -109,6 +121,9 @@ do_remove(){
   local i
   for i in 1 2 3 4 5 6 7 8; do ipt -t nat    -D PREROUTING -p tcp -j "$TCP_CHAIN" || break; done
   for i in 1 2 3 4 5 6 7 8; do ipt -t mangle -D PREROUTING        -j "$UDP_CHAIN" || break; done
+  for i in 1 2 3 4 5 6 7 8; do ipt -t nat -D PREROUTING -p udp --dport 53 -j "$DNS_CHAIN" || break; done
+  for i in 1 2 3 4 5 6 7 8; do ipt -t nat -D PREROUTING -p tcp --dport 53 -j "$DNS_CHAIN" || break; done
+  ipt -t nat    -F "$DNS_CHAIN"; ipt -t nat    -X "$DNS_CHAIN"
   ipt -t nat    -F "$TCP_CHAIN"; ipt -t nat    -X "$TCP_CHAIN"
   ipt -t mangle -F "$UDP_CHAIN"; ipt -t mangle -X "$UDP_CHAIN"
   "$IP" rule  del fwmark "$MARK" table "$TABLE" >>"$LOG" 2>&1
@@ -121,19 +136,27 @@ do_remove(){
 # ---- 应用 ----
 do_apply(){
   ensure_libdir || { fail_json "无法建立 xtables 扩展目录"; return 1; }
-  local redir tproxy d
-  redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port)
+  local redir tproxy dns d
+  redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port); dns=$(cfg_dns_port)
   [ -n "$redir" ]   || redir=0
   [ -n "$tproxy" ]  || tproxy=0
+  [ -n "$dns" ]     || dns=0
   if [ "$redir" = "0" ] && [ "$tproxy" = "0" ]; then
     fail_json "config.yaml 未配置 redir-port 或 tproxy-port，请先在配置页开启透明端口"; return 1
   fi
   if [ "$(ext_count)" -lt 3 ]; then
     fail_json "三个 iptables 用户态扩展未齐备，无法下发透明规则"; return 1
   fi
-  gen_rules "$redir" "$tproxy"
+  gen_rules "$redir" "$tproxy" "$dns"
   "$IPTRESTORE" --test "$RULES" >>"$LOG" 2>&1 || { fail_json "规则集校验未通过，详见 transparent.log"; return 1; }
   do_remove
+  if [ "$dns" != "0" ]; then
+    ipt -t nat -N "$DNS_CHAIN"
+    ipt -t nat -A "$DNS_CHAIN" -p udp --dport 53 -j REDIRECT --to-ports "$dns" || { fail_json "DNS UDP 重定向失败"; return 1; }
+    ipt -t nat -A "$DNS_CHAIN" -p tcp --dport 53 -j REDIRECT --to-ports "$dns" || { fail_json "DNS TCP 重定向失败"; return 1; }
+    ipt -t nat -I PREROUTING 1 -p udp --dport 53 -j "$DNS_CHAIN" || { fail_json "DNS UDP 跳链失败"; return 1; }
+    ipt -t nat -I PREROUTING 1 -p tcp --dport 53 -j "$DNS_CHAIN" || { fail_json "DNS TCP 跳链失败"; return 1; }
+  fi
   if [ "$redir" != "0" ]; then
     ipt -t nat -N "$TCP_CHAIN"
     for d in $BYPASS; do ipt -t nat -A "$TCP_CHAIN" -d "$d" -j RETURN; done
@@ -149,7 +172,7 @@ do_apply(){
     ipt -t mangle -A "$UDP_CHAIN" -p udp -j TPROXY --on-port "$tproxy" --on-ip 0.0.0.0 --tproxy-mark "$MARK" || { fail_json "TPROXY 规则下发失败"; return 1; }
     ipt -t mangle -I PREROUTING 1 -j "$UDP_CHAIN" || { fail_json "mangle 跳链下发失败"; return 1; }
   fi
-  printf 'redir=%s tproxy=%s\n' "$redir" "$tproxy" > "$STATE"
+  printf 'redir=%s tproxy=%s dns=%s\n' "$redir" "$tproxy" "$dns" > "$STATE"
   log "applied redir=$redir tproxy=$tproxy"
   return 0
 }
@@ -188,7 +211,7 @@ case "$ACTION" in
                redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port); \
                [ -n "$redir" ] || redir=0; [ -n "$tproxy" ] || tproxy=0; \
                if [ "$redir" = "0" ] && [ "$tproxy" = "0" ]; then fail_json "config.yaml 未配置 redir-port 或 tproxy-port"; exit 1; fi; \
-               gen_rules "$redir" "$tproxy"; \
+               gen_rules "$redir" "$tproxy" "$(cfg_dns_port)"; \
                if "$IPTRESTORE" --test "$RULES" >>"$LOG" 2>&1; then jout "{\"ok\":true,\"action\":\"validate\",\"ext_deployed\":$(ext_count),\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"note\":\"规则集解析通过，未落任何规则\"}"; else fail_json "规则集校验未通过，详见 transparent.log"; fi ;;
   apply)       do_apply && do_status ;;
   remove)      do_remove && do_status ;;

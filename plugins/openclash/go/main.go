@@ -146,6 +146,13 @@ func main() {
 			logger.Printf("mihomo start failed (management API still up): %v", err)
 		} else {
 			logger.Printf("mihomo started: %s", core.CtrlAddr)
+			// v1.0.17: 老配置补 DNS 监听/节点解析字段后重载；随后按落盘的
+			// tun 开关重建引流（OpenWrt OpenClash 开机即下发防火墙规则）。
+			app.ensureDNSDefaults()
+			if err := app.Core.Reload(); err != nil {
+				logger.Printf("dns defaults reload: %v", err)
+			}
+			go app.syncTrafficTakeover(tunEnabledFromConfig(dd))
 		}
 	} else {
 		logger.Printf("no-core mode: mihomo not started")

@@ -321,6 +321,10 @@ func (a *App) UpdateSubscription(id string) (map[string]any, error) {
 		return map[string]any{"id": id, "ok": false, "error": err.Error()}, err
 	}
 	a.Store.setResult(id, "", counts["proxies"], counts["groups"], counts["rules"])
+	// v1.0.17: 有节点了就按 OpenWrt OpenClash 的做法重建引流，否则面板切
+	// rule/global/direct 都改变不了实际路径（真机 rules_active=0 的实测）。
+	a.ensureDNSDefaults()
+	go a.syncTrafficTakeover(tunEnabledFromConfig(a.DataDir))
 	return map[string]any{"id": id, "ok": true, "name": sub.Name, "proxies": counts["proxies"], "groups": counts["groups"], "rules": counts["rules"]}, nil
 }
 

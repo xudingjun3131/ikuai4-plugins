@@ -81,6 +81,19 @@ dns:
   enable: true
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
+  listen: 0.0.0.0:7874
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+    - localhost
+    - +.msftconnecttest.com
+    - +.msftncsi.com
   nameserver:
     - 223.5.5.5
     - 119.29.29.29

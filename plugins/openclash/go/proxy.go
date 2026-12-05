@@ -76,6 +76,9 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// 这里复用 /api/configs 的 handler: 转发到内核 + 成功后把 mode/log-level
 		// 同步回 config.yaml, 保证面板切换即时生效且刷新/重启不回退。
 		a.hPatchConfigs(w, r2)
+	case r2.Method == http.MethodGet && p == "/clash/configs":
+		// v1.0.17: 回显落盘的 dns/tun/sniffer/profile, 面板配置表单才不落回默认 fake-ip。
+		a.hGetConfigs(w, r2)
 	default:
 		// 未知路径一律转给内核: 面板若用同源根路径调 API 也能工作
 		a.coreProxy.ServeHTTP(w, r2)
@@ -102,18 +105,49 @@ code{background:#f3f4f6;padding:2px 5px;border-radius:4px;font-size:12px}</style
 </div></body></html>`, Version, a.Core.CoreVersion(), proxyPrefix, proxyPrefix+"/ui/", proxyPrefix, ver, src)
 }
 
-func dashboardBootstrap() string {
-	return fmt.Sprintf(`<script>(function(){
-var backend=location.origin+%q,id="ikuai-openclash";
+func dashboardBootstrap(installedVersion string) string {
+	return fmt.Sprintf(`<style data-ikuai-openclash="hide-rules">a[href$="/rules"],a[href="/rules"],[data-rules-nav]{display:none!important}</style><script>(function(){
+var backend=location.origin+%q,id="ikuai-openclash",panelVersion=%q;
 window.__METACUBEXD_CONFIG__={defaultBackendURL:backend,githubToken:""};
+window.__IKUAI_OPENCLASH_PANEL_VERSION__=panelVersion;
 try{localStorage.setItem("endpointList",JSON.stringify([{id:id,url:backend,secret:"",label:"iKuai OpenClash"}]));localStorage.setItem("selectedEndpoint",id);}catch(e){}
+/* v1.0.17: MetaCubeXD 自带版本检查直连 api.github.com, 在路由器页面上必定失败/被限流,
+   表现为「一直提示有更新但点更新不成功」。面板更新统一由插件「高级→面板在线更新」
+   (软件源 CDN, 已可装 ipk 即必可达) 负责; 这里把上游版本查询改成本地已装版本,
+   让面板自身不再弹更新提示, 也不触发它那个必失败的 upgradeUI 通道。 */
+(function(){
+  var nativeFetch=window.fetch;
+  if(typeof nativeFetch!=="function")return;
+  window.fetch=function(input,init){
+    var u=(typeof input==="string")?input:((input&&input.url)||"");
+    if(/api\.github\.com\/repos\/MetaCubeX|github\.com\/MetaCubeX\/metacubexd\/releases/i.test(u)){
+      var tag=(panelVersion&&/^v/.test(panelVersion))?panelVersion:"v"+panelVersion;
+      var body=[{tag_name:tag,name:tag,draft:false,prerelease:false,assets:[],body:""}];
+      return Promise.resolve(new Response(JSON.stringify(body),{status:200,headers:{"Content-Type":"application/json"}}));
+    }
+    return nativeFetch.apply(this,arguments);
+  };
+})();
+/* v1.0.17: 规则页要拉取十万条规则, 整页卡顿。上游面板(含外部在线更新版)一律隐藏
+   规则入口; 直接敲 /rules 地址也送回概览, 避免任何组件触发 /rules 全量请求。 */
+function hideRules(){
+  var as=document.querySelectorAll('a[href]');
+  for(var i=0;i<as.length;i++){
+    var h=as[i].getAttribute('href')||'';
+    if(h==='/rules'||/\/rules$/.test(h)){as[i].style.setProperty('display','none','important');}
+  }
+}
+if(/\/(rules)(\/|\?|$)/.test(location.pathname)){location.replace(location.pathname.replace(/\/(rules)(\/|\?|$)/,'/overview')+location.search);}
+hideRules();
+if(window.MutationObserver){new MutationObserver(hideRules).observe(document.documentElement,{childList:true,subtree:true});}
+document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(a&&/\/rules$/.test(a.getAttribute('href')||'')){e.preventDefault();}},true);
 if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){if(r.scope.indexOf(%q)>=0)r.update();});}).catch(function(){});}
-})();</script>`, proxyPrefix+"/clash", proxyPrefix+"/ui/")
+})();</script>`, proxyPrefix+"/clash", installedVersion, proxyPrefix+"/ui/")
 }
 
-func injectDashboardBootstrap(b []byte) []byte {
+func injectDashboardBootstrap(b []byte, installedVersion string) []byte {
 	s := string(b)
-	bootstrap := dashboardBootstrap()
+	bootstrap := dashboardBootstrap(installedVersion)
 	if strings.Contains(s, "<head>") {
 		return []byte(strings.Replace(s, "<head>", "<head>"+bootstrap, 1))
 	}
@@ -163,7 +197,11 @@ func (a *App) serveDashboard(w http.ResponseWriter, r *http.Request, name string
 		ct = http.DetectContentType(b)
 	}
 	if ext == ".html" {
-		b = injectDashboardBootstrap(b)
+		ver, _ := dashboardCurrent(a)
+		if v := dashboardVersionFromIndex(b); v != "" {
+			ver = v
+		}
+		b = injectDashboardBootstrap(b, ver)
 		ct = "text/html; charset=utf-8"
 		w.Header().Set("Cache-Control", "no-store")
 	} else if strings.HasPrefix(name, "_nuxt/") {
