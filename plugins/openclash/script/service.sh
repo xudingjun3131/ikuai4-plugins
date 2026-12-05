@@ -229,7 +229,28 @@ __show_data()
     fi
     local v cv
     v=$(__json_escape "$version"); cv=$(__json_escape "$coreVersion")
-    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"configReady\":$configReady,\"apiPort\":$API_PORT,\"corePort\":$CORE_PORT,\"version\":\"$v\",\"coreVersion\":\"$cv\",\"apiUp\":$apiUp,\"coreRunning\":$coreRunning,\"subscriptions\":$subs,\"dashboard\":\"/plugin_proxy/openclash/ui/\"}"
+    # [watchdog v3] 只读回显: 从受控 kv 文件经 awk 白名单重排成 JSON 对象。
+    # 数字字段只输出数字, 枚举字段只输出 [A-Z,]; 不把任何原始文本塞进 show 响应,
+    # 避免固件 jq 插值被裸双引号/反斜杠/换行污染整个 installed 列表。
+    local wdObj="{}"
+    if [ -f "$DATA_DIR/watchdog.status" ]; then
+      wdObj="$(awk -F= '
+        /^[A-Za-z][A-Za-z0-9]*=/ {
+        k=$1; v=$2; gsub(/[^0-9A-Z,]/,"",v);
+        if (k=="tickTs"||k=="nowTs"||k=="pid"||k=="armed"||k=="deadline"||k=="tun"||k=="baseline"||k=="cARM"||k=="cGUARD"||k=="cREVERT"||k=="cDISARM"||k=="cBOOT"||k=="cMONITOR"||k=="timeout"||k=="tick") {
+          if (v=="") v="0"; gsub(/[^0-9]/,"",v); if (v=="") v="0";
+          printf "%s\"%s\":%s", s, k, v; s=",";
+        } else if (k=="last"||k=="timeline") {
+          gsub(/[^A-Z,]/,"",v);
+          printf "%s\"%s\":\"%s\"", s, k, v; s=",";
+        }
+      }
+      BEGIN { printf "{" }
+      END { printf "}" }
+    ' "$DATA_DIR/watchdog.status" 2>/dev/null)"
+    fi
+    [ -z "$wdObj" ] && wdObj="{}"
+    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"configReady\":$configReady,\"apiPort\":$API_PORT,\"corePort\":$CORE_PORT,\"version\":\"$v\",\"coreVersion\":\"$cv\",\"apiUp\":$apiUp,\"coreRunning\":$coreRunning,\"subscriptions\":$subs,\"dashboard\":\"/plugin_proxy/openclash/ui/\",\"watchdog\":$wdObj}"
     return 0
 }
 
