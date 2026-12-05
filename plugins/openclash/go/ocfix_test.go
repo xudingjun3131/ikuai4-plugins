@@ -63,7 +63,7 @@ func TestInjectDashboardBootstrap_HidesRulesAndDisablesPanelUpdateCheck(t *testi
 	s := string(b)
 	for _, needle := range []string{
 		"hide-rules", "__IKUAI_OPENCLASH_PANEL_VERSION__", "1.278.1",
-		`api\.github\.com\/repos\/MetaCubeX`, `a[href$="/rules"]`,
+		`api\.github\.com\/repos\/`, `new Response("[]"`, `a[href$="/rules"]`,
 	} {
 		if !strings.Contains(s, needle) {
 			t.Fatalf("bootstrap 缺 %q", needle)

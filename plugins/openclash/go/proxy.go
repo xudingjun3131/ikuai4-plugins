@@ -111,19 +111,19 @@ var backend=location.origin+%q,id="ikuai-openclash",panelVersion=%q;
 window.__METACUBEXD_CONFIG__={defaultBackendURL:backend,githubToken:""};
 window.__IKUAI_OPENCLASH_PANEL_VERSION__=panelVersion;
 try{localStorage.setItem("endpointList",JSON.stringify([{id:id,url:backend,secret:"",label:"iKuai OpenClash"}]));localStorage.setItem("selectedEndpoint",id);}catch(e){}
-/* v1.0.17: MetaCubeXD 自带版本检查直连 api.github.com, 在路由器页面上必定失败/被限流,
-   表现为「一直提示有更新但点更新不成功」。面板更新统一由插件「高级→面板在线更新」
-   (软件源 CDN, 已可装 ipk 即必可达) 负责; 这里把上游版本查询改成本地已装版本,
-   让面板自身不再弹更新提示, 也不触发它那个必失败的 upgradeUI 通道。 */
+/* v1.0.17: MetaCubeXD 自带版本检查直连 api.github.com, 在路由器页面上必定失败/
+   被限流, 表现为「一直提示有更新但点更新不成功」。它还查 repos/MetaCubeX/mihomo
+   检查内核版本, 两个仓库共用一套 release 解析。这里对全部 GitHub 仓库版本查询
+   返回空发布列表 —— isUpdateAvailable 恒为 false, 既不弹提示、不触发必失败的
+   upgradeUI/upgradeBackend, 也不会因伪造 release 缺 published_at 抛校验错误。
+   面板更新统一由插件「高级→面板在线更新」(软件源 CDN, 已可装 ipk 即必可达) 负责。 */
 (function(){
   var nativeFetch=window.fetch;
   if(typeof nativeFetch!=="function")return;
   window.fetch=function(input,init){
     var u=(typeof input==="string")?input:((input&&input.url)||"");
-    if(/api\.github\.com\/repos\/MetaCubeX|github\.com\/MetaCubeX\/metacubexd\/releases/i.test(u)){
-      var tag=(panelVersion&&/^v/.test(panelVersion))?panelVersion:"v"+panelVersion;
-      var body=[{tag_name:tag,name:tag,draft:false,prerelease:false,assets:[],body:""}];
-      return Promise.resolve(new Response(JSON.stringify(body),{status:200,headers:{"Content-Type":"application/json"}}));
+    if(/api\.github\.com\/repos\//i.test(u)){
+      return Promise.resolve(new Response("[]",{status:200,headers:{"Content-Type":"application/json"}}));
     }
     return nativeFetch.apply(this,arguments);
   };

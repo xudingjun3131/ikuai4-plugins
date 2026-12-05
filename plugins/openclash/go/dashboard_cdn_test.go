@@ -320,3 +320,99 @@ func TestPatchConfigs_RejectsControllerAndSecret(t *testing.T) {
 		t.Fatalf("仅含受保护键应 400, got %d", rec.Code)
 	}
 }
+
+// v1.0.17: 旧实现只在「查清单」阶段回退 GitHub，CDN 资产下载/SHA/解压失败就直接
+// 502 —— 真机表现就是「提示有更新、点更新永远不成功」。这里整条通道都必须回退。
+func TestDashboardUpdate_FallsBackToGitHubOnCDNAssetFailure(t *testing.T) {
+	pkg := makePanelTGZ(t)
+	sum := sha256.Sum256(pkg)
+	var ghURL string
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/github":
+			fmt.Fprintf(w, `{"tag_name":"v1.300.0","assets":[{"name":"compressed-dist.tgz","browser_download_url":"%s/gh.tgz"}]}`, ghURL)
+		case "/gh.tgz":
+			_, _ = w.Write(pkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer gh.Close()
+	ghURL = gh.URL
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/dashboard/mxd.json":
+			fmt.Fprintf(w, `{"version":"v1.300.0","file":"mxd.tgz","sha256":"%s"}`, hex.EncodeToString(sum[:]))
+		case "/dashboard/mxd.tgz":
+			w.WriteHeader(500) // 清单正常、资产挂了
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cdn.Close()
+	withDashboardEndpoints(t, cdn.URL, gh.URL+"/github")
+
+	a := newDashboardTestApp(t)
+	rec := httptest.NewRecorder()
+	a.hDashboardUpdate(rec, httptest.NewRequest("POST", "/api/dashboard/update", nil))
+	if rec.Code != 200 {
+		t.Fatalf("CDN 资产失败应回退 GitHub 成功, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp["channel"] != "github" || resp["ok"] != true {
+		t.Fatalf("应报告 github 通道成功: %v", resp)
+	}
+	if _, err := os.Stat(filepath.Join(dashboardExternalDir(a), "index.html")); err != nil {
+		t.Fatalf("外部面板未安装: %v", err)
+	}
+}
+
+// v1.0.17: version.txt 必须写解压后 index.html 的真实 appVersion，而不是上游 tag。
+// 否则清单 tag 与资产实际版本不一致时，页面会「更新成功但一直提示有更新」。
+func TestDashboardUpdate_VersionTxtUsesRealAppVersion(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	html := `<html><head><script>window.__APP__={appVersion:"1.278.1"}</script></head><body>panel</body></html>`
+	files := map[string]string{"index.html": html}
+	for name, content := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = tw.Close()
+	_ = gz.Close()
+	pkg := buf.Bytes()
+	sum := sha256.Sum256(pkg)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/dashboard/mxd.json":
+			fmt.Fprintf(w, `{"version":"v9.9.9","file":"mxd.tgz","sha256":"%s"}`, hex.EncodeToString(sum[:]))
+		case "/dashboard/mxd.tgz":
+			_, _ = w.Write(pkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	withDashboardEndpoints(t, srv.URL, srv.URL+"/unused")
+
+	a := newDashboardTestApp(t)
+	rec := httptest.NewRecorder()
+	a.hDashboardUpdate(rec, httptest.NewRequest("POST", "/api/dashboard/update", nil))
+	if rec.Code != 200 {
+		t.Fatalf("更新应成功, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp["version"] != "1.278.1" {
+		t.Fatalf("响应版本应为真实 appVersion: %v", resp)
+	}
+	if v, _ := os.ReadFile(filepath.Join(dashboardExternalDir(a), "version.txt")); string(v) != "1.278.1\n" {
+		t.Fatalf("version.txt 应写真实 appVersion: %q", v)
+	}
+}
