@@ -181,10 +181,108 @@ body.platform-fullscreen .box_block>.margin_phone{padding:0!important;margin:0!i
   .nl-actions-hint{order:0;}
   #app .runhooks-row>label:not(.el-checkbox){min-width:100%;}
 }
-    </style>
+    
+/* ===== [v1.1.35] 使用说明 · CA 证书安装（外层页面常驻，不依赖引擎状态） ===== */
+.rq-help-btn{position:fixed;right:14px;bottom:14px;z-index:99998;padding:7px 14px;
+  background:#1f6feb;color:#fff;border:0;border-radius:6px;font-size:12px;
+  box-shadow:0 2px 8px rgba(0,0,0,.22);cursor:pointer}
+.rq-help-btn:hover{background:#1858c4}
+.rq-help-mask{position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;
+  background:rgba(15,25,40,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+.rq-help-panel{width:min(780px,96vw);max-height:88vh;background:#fff;color:#243046;
+  border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.3);display:flex;flex-direction:column;overflow:hidden}
+.rq-help-head{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #e3e8f0;
+  background:#f6f8fc;font-size:14px}
+.rq-help-head b{flex:1}
+.rq-help-body{overflow:auto;padding:14px 18px 20px;font-size:12.5px;line-height:1.75}
+.rq-help-lead{margin:0 0 10px;color:#46536b}
+.rq-help-dl{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;
+  background:#f2f7ff;border:1px solid #d7e6ff;border-radius:6px;margin-bottom:14px}
+.rq-help-dl span{color:#5b6a82;font-size:12px}
+.rq-help-body h4{margin:16px 0 6px;padding-bottom:4px;border-bottom:1px solid #eceff5;
+  font-size:13px;color:#1f6feb}
+.rq-help-body ol{margin:0;padding-left:20px}
+.rq-help-body li{margin:3px 0}
+.rq-help-body code{background:#f1f3f7;border:1px solid #e2e6ee;border-radius:3px;
+  padding:1px 4px;font-family:Consolas,Monaco,monospace;font-size:11.5px;color:#b1352c}
+.rq-help-note{margin-top:14px;padding:8px 10px;background:#fff8e6;border:1px solid #f5e2a8;
+  border-radius:5px;color:#7a5b12;font-size:12px}
+@media(max-width:768px){.rq-help-btn{right:8px;bottom:8px;font-size:11px}
+  .rq-help-mask{padding:6px}.rq-help-body{padding:10px 12px 16px}}
+</style>
 </head>
 <body>
 <div id="app" class="wrapper row" v-loading="loading" :element-loading-text="loading_text">
+
+<!-- [v1.1.35] 使用说明 · CA 证书安装：外层页面常驻入口，引擎未启动也能查看 -->
+<button type="button" class="rq-help-btn" @click="showHelp = !showHelp">使用说明 · CA 证书安装</button>
+<div v-if="showHelp" class="rq-help-mask" @click.self="showHelp = false">
+    <div class="rq-help-panel">
+        <div class="rq-help-head">
+            <b>使用说明 · 各平台 CA 证书安装</b>
+            <button type="button" class="btn btn_default rounded height26" @click="showHelp = false">关闭</button>
+        </div>
+        <div class="rq-help-body">
+            <p class="rq-help-lead">HTTP 不需要证书；HTTPS 解密与 HSTS 站点访问，需要客户端安装并信任本插件的 CA 根证书。只分发公钥证书 <code>netloom-ca.pem</code>，不要分享任何 CA 私钥。</p>
+            <div class="rq-help-dl">
+                <button type="button" class="btn btn_green rounded height26" @click="downloadCa()">下载 netloom-ca.pem</button>
+                <span>若提示「CA 尚未生成」，先在插件页开启抓包启动引擎一次；下载走同源通道，不受引擎 HTTP 端口限制。</span>
+            </div>
+
+            <h4>观测步骤</h4>
+            <ol>
+                <li>在插件页开启抓包（自动启动引擎并下发引流规则），在「观测设备」勾选要观测的终端。</li>
+                <li>下载上方 CA 证书，按下面对应平台步骤安装并信任。</li>
+                <li>回到观测台查看总览、会话瀑布、域名画像；路由器自身流量已排除。</li>
+                <li>「暂停/继续记录」只控制报文记录，不启停引擎、不下发或撤除引流规则。</li>
+            </ol>
+
+            <h4>Windows 10 / 11（需要管理员权限）</h4>
+            <ol>
+                <li>把 netloom-ca.pem 下载到「下载」目录。</li>
+                <li>右键开始菜单，打开「终端（管理员）」或「Windows PowerShell（管理员）」。</li>
+                <li>执行：<code>certutil -addstore -f Root "%USERPROFILE%\Downloads\netloom-ca.pem"</code></li>
+                <li>也可用证书管理器导入：Win+R 运行 <code>certlm.msc</code> → 受信任的根证书颁发机构 → 证书 → 所有任务 → 导入。</li>
+                <li>关闭并重新打开浏览器。仍报错时确认证书位于「受信任的根证书颁发机构」，不要放入「个人」。</li>
+            </ol>
+
+            <h4>macOS（写入系统钥匙串并设为信任根证书）</h4>
+            <ol>
+                <li>把 netloom-ca.pem 下载到 Downloads 目录。</li>
+                <li>在「终端」执行：<code>sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$HOME/Downloads/netloom-ca.pem"</code></li>
+                <li>输入 Mac 管理员密码。也可双击证书导入「系统」钥匙串，再在「钥匙串访问」中把该证书设为「始终信任」。</li>
+                <li>完全退出并重新打开浏览器；Firefox 仍需在其独立证书库中单独导入。</li>
+            </ol>
+
+            <h4>Linux（系统证书库）</h4>
+            <ol>
+                <li>Debian / Ubuntu：执行 <code>sudo cp netloom-ca.pem /usr/local/share/ca-certificates/netloom-ca.crt</code>，再执行 <code>sudo update-ca-certificates</code>。这里必须使用 .crt 扩展名。</li>
+                <li>Fedora / RHEL / CentOS：执行 <code>sudo cp netloom-ca.pem /etc/pki/ca-trust/source/anchors/netloom-ca.pem</code>，再执行 <code>sudo update-ca-trust</code>。</li>
+                <li>重新启动浏览器。Chrome/Chromium 如仍报错，打开 <code>chrome://settings/certificates</code>，在「证书机构」中导入并信任。</li>
+                <li>Firefox 默认使用自己的证书库，需要单独导入；curl 等工具若使用自定义 CA 路径，也要同步更新。</li>
+            </ol>
+
+            <h4>Android（非 Root / 用户 CA）</h4>
+            <ol>
+                <li>把 netloom-ca.pem 下载到手机，进入「设置 → 安全 → 更多安全设置 → 加密与凭据 → 安装证书 → CA 证书」。不同品牌名称可能略有差异。</li>
+                <li>选择 netloom-ca.pem，按提示设置锁屏密码并确认安装；系统会提示「网络可能受到监控」，这是用户 CA 的正常提示。</li>
+                <li>先用系统浏览器验证 HTTPS。Android 7 及以上，面向该版本开发的 App 默认不信任用户 CA；非 Root 无法强制这类 App 使用它。</li>
+                <li>证书固定（Certificate Pinning）仍可能导致 App 拒绝连接；安装 CA 不等于绕过 App 的证书固定。</li>
+            </ol>
+
+            <h4>Android（Root / 系统 CA）</h4>
+            <ol>
+                <li>先按非 Root 步骤保留一份用户 CA，并备份原始证书文件。现代动态分区设备优先使用可信的 Magisk / KernelSU 系统 CA 模块，不要强行挂载只读 system。</li>
+                <li>在电脑或终端执行 <code>openssl x509 -subject_hash_old -in netloom-ca.pem</code>，取得输出的哈希值。</li>
+                <li>把证书重命名为 <code>哈希值.0</code>，Root 后复制到 <code>/system/etc/security/cacerts/</code>。</li>
+                <li>设置所有者为 root:root、权限为 0644，并恢复该目录要求的 SELinux 标签；随后重启手机。</li>
+                <li>在「受信任的凭据 → 系统」确认证书存在。若 system 不可写，停止手动写分区，改用 Magisk / KernelSU 模块方式。</li>
+            </ol>
+
+            <p class="rq-help-note">安装后仍无法解密的常见原因：浏览器使用独立证书库、App 不信任用户 CA、证书固定、当前域名被解密范围排除。Firefox 需在「设置 → 隐私与安全 → 证书 → 查看证书 → 证书机构」单独导入并允许标识网站。</p>
+        </div>
+    </div>
+</div>
     <div class="box clearfix">
         <div class="box_block">
             <div class="clearfix margin_phone">
@@ -251,7 +349,7 @@ var app = new Vue({
         status: 0, capture: 0, rulesOn: 0, autostart: 0, caok: 0, flows: 0,
         // autostart 同时用于复选框 v-model(0/1) 和 set_auto_start 传参(true/false)
         proxyPort: 18060, apiPort: 18061, transparentPort: 18062, geoLoaded: 0, inWindow: 0, enginePaused: 0, proxyReady: 0,
-        uiUrl: '', caUrl: '',
+        uiUrl: '', caUrl: '', showHelp: false,
         // 布局折叠态: 2/3/4 是高级筛选, 默认收起省屏幕; 第1段抓包设备始终展开
         activeTab: 'service',
         // [tab-init] 首次 show 数据回来时按引擎状态落一次 tab: 停止态落在「服务与端口」
