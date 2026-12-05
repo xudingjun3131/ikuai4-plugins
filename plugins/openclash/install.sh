@@ -36,6 +36,14 @@ install()
     # 升级分支: 先停旧引擎, 保留数据目录
     /usr/ikuai/function/plugin_$PLUGIN_NAME stop >/dev/null 2>&1
 
+    # [watchdog] 开机/升级拉引擎前, 先做 pending 自恢复(带破坏态重启兜底)。
+    # 引擎随后读回磁盘 config.yaml 基线, 故 boot 不主动 restart。
+    if [ -f "$INSTALL_DIR/script/oc_watchdog.sh" ]; then
+        OC_DATA_DIR="$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME" \
+        OC_WD_REMOVE_CMD="/bin/bash $INSTALL_DIR/script/transparent.sh remove" \
+          /bin/bash "$INSTALL_DIR/script/oc_watchdog.sh" boot >/dev/null 2>&1 || true
+    fi
+
     # [BUG-2] 无论 autostart 是否开启, 安装/升级完成后都必须把引擎拉回运行态。
     # autostart 只决定下次开机是否自启, 不该决定升级后是否启动。旧版仅当
     # autostart 文件存在才 start: 设备 autostart=0 时升级完引擎是停的, stop()

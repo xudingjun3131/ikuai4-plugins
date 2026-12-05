@@ -1,22 +1,22 @@
 {
-    "name": "openclash",
-    "alias": "OpenClash",
-    "manufacturer": "iKuai",
-    "version": "1.0.17",
-    "type": "external",
-    "upgradetype": "upgrade",
-    "include": [
-        "ext"
-    ],
-    "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-    "releasenotes": "v1.0.17 修复四项真机问题: 1) 删除插件与 MetaCubeXD 面板的规则菜单(十万条规则导致卡顿), 直连 /rules 也重定向回概览; 2) 面板配置 PATCH/GET 回显落盘 dns/tun, DNS 增强模式可真正切到 redir-host 并持久化, 补 default-nameserver/proxy-server-nameserver/fake-ip-filter; 3) TUN 消毒合法 stack、关 auto-detect-interface、补 dns-hijack 与 LAN 路由排除, 且与 iptables 透明规则互斥; 4) 订阅导入/开机自动重建 REDIRECT+TPROXY+DNS 引流, 全局模式自动把 GLOBAL 从 DIRECT 切到可用节点; 面板在线更新双通道全程回退, version.txt 取真实 appVersion, 并屏蔽 MetaCubeXD 自带必失败的 GitHub 更新提示。",
-    "arch": [
-        "x86_64"
-    ],
-    "bin": {
-        "x86_64": {
-            "bins/openclash-x86_64": "bin/openclashd",
-            "bins/mihomo-x86_64": "bin/mihomo"
-        }
+  "name": "openclash",
+  "alias": "OpenClash",
+  "manufacturer": "iKuai",
+  "version": "1.0.18",
+  "type": "external",
+  "upgradetype": "upgrade",
+  "include": [
+    "ext"
+  ],
+  "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
+  "releasenotes": "v1.0.18 新增设备本地自回滚看门狗: 常驻监测 config.yaml 的 TUN 开启边沿并锁定基线快照, 超时未复原即由设备本地回基线撤销引流并重启引擎, 全程不依赖 Web 管理面; 开机经 install.sh boot 检测持久化标记自动恢复未收尾的破坏态。用于支撑真开 TUN 断网复验的兜底。纯脚本实现, 未改控制面与鉴权键。本版同时含 v1.0.17 全部修复: 删规则菜单、三模式引流自动重建、TUN 配置消毒与 iptables 互斥、DNS 可切 redir-host 并持久化、面板更新双通道回退与虚假更新提示屏蔽。",
+  "arch": [
+    "x86_64"
+  ],
+  "bin": {
+    "x86_64": {
+      "bins/openclash-x86_64": "bin/openclashd",
+      "bins/mihomo-x86_64": "bin/mihomo"
     }
+  }
 }

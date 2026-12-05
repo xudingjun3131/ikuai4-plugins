@@ -127,6 +127,19 @@ start()
         rm -f "$PP_PORT_FILE"
         return 1
     fi
+    # [watchdog] 设备本地超时自回滚常驻守护。setsid 脱离 install.sh/Web 会话,
+    # pidfile 防重(升级/页面重启引擎不重复拉起)。真机联调须坐实框架不回收。
+    __wd="$INSTALL_DIR/script/oc_watchdog.sh"
+    if [ -f "$__wd" ]; then
+        __wdpid="$DATA_DIR/oc_watchdog.pid"
+        if ! { [ -f "$__wdpid" ] && kill -0 "$(cat "$__wdpid" 2>/dev/null)" 2>/dev/null; }; then
+            OC_DATA_DIR="$DATA_DIR" \
+            OC_WD_REMOVE_CMD="/bin/bash $INSTALL_DIR/script/transparent.sh remove" \
+            OC_WD_RESTART_CMD="/usr/ikuai/function/plugin_openclash restart" \
+              setsid /bin/bash "$__wd" monitor </dev/null >/dev/null 2>&1 &
+            echo $! > "$__wdpid"
+        fi
+    fi
     return 0
 }
 
