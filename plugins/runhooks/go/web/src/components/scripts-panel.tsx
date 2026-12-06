@@ -60,7 +60,7 @@ export function ScriptsPanel() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-card/30" data-testid="scripts-panel">
+    <div className="flex h-full min-h-0 flex-col bg-card/30" data-testid="scripts-panel">
       <header className="flex h-9 items-center gap-2 border-b border-border/80 px-3">
         <Sparkles className="h-3.5 w-3.5 text-violet-300" />
         <span className="panel-title">脚本模板</span>

@@ -402,6 +402,16 @@
   background-image: radial-gradient(rgba(15, 118, 110, 0.075) 1px, transparent 1px);
   background-size: 19px 19px;
 }
+/* [v1.1.41] 运维工具箱长页面可滚动: 视图/工具 tab 在 nl-app 上固定不动,
+   主画布改 flex 列, 工具框 flex:1 精确吃掉剩余高度; 框自身 overflow:auto 兜底,
+   各面板再在框内滚动。旧写法 height:calc(100svh - 250px) + overflow:hidden
+   在窄屏/多行 tab 下会把脚本、使用说明等长页面的下半部分直接裁掉且无滚动条。 */
+.nl-main--toolbox {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.nl-main--toolbox .nl-tool-note { flex: 0 0 auto; }
 .nl-foot {
   display: flex;
   align-items: center;
@@ -1052,12 +1062,21 @@
   background: #ffffff;
   border: 1px solid #d9e3da;
   border-radius: 14px;
-  overflow: hidden;
-  height: calc(100svh - 250px);
-  min-height: 420px;
+  /* [v1.1.41] 不再写死 calc 高度 + hidden: 长页面能被裁死且无滚动条。
+     auto 兜底滚动 + 工具箱视图下 flex:1 精确占满剩余高度。 */
+  overflow: auto;
+  height: auto;
+  min-height: 0;
+}
+.nl-main--toolbox .nl-tool-frame {
+  flex: 1;
+  min-height: 0;
 }
 .nl-tool-grid {
   display: grid;
+  /* 显式给一行定高, 子面板的 height:100% / h-full 才有确定包含块,
+     否则 grid 行是 auto, 面板会随内容长高、内部 overflow:auto 失效。 */
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
@@ -1250,5 +1269,8 @@
 }
 
 /* [v1.1.31] 设置分组改为工具箱横向 tab 下的单栏内容, 不再有左分区导航 */
-.nl-set--single{display:block;}
-.nl-set--single .nl-set-content{width:100%;}
+/* [v1.1.41] 单栏设置页(使用说明/观测设备/服务与端口等)自身要成为定高 flex 列,
+   .nl-set-content 才能 flex:1 + min-height:0 触发它自己的 overflow:auto;
+   否则内容长高后溢出 .nl-set, 被外层工具框裁掉且没有滚动条。 */
+.nl-set--single{display:flex;flex-direction:column;}
+.nl-set--single .nl-set-content{width:100%;flex:1;min-height:0;}

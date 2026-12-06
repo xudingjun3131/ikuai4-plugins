@@ -107,7 +107,7 @@ function App() {
         onToolChange={changeTool}
       />
 
-      <main className="nl-main">
+      <main className={`nl-main${view === "toolbox" ? " nl-main--toolbox" : ""}`}>
         {view === "overview" ? (
           <OverviewPanel stats={stats} onOpenDevices={() => setView("devices")} />
         ) : null}
