@@ -42,7 +42,16 @@ install()
 		fi
 	fi
 	debug "runhooks 插件就绪(类型: ${type:-boot})"
-	# 开机自启: 用户在页面开过"开机自启"才拉引擎(与 lucky 等同构)
+	# [v1.1.37] 升级后引擎必须回到运行态。upgrade_online 会先停旧引擎再解包,
+	# 等 install.sh 跑到这里时 status 已经是 0, 上面「检测到引擎在运行」分支根本不触发;
+	# 而 autostart=0 时下面也没有启动动作 —— 结果每次升级完引擎都是停的,
+	# /plugin_proxy 502, 运维工具箱(含使用说明里的 CA 指南)整个进不去。
+	# 契约: new/upgrade/reinstall 后无条件 start(autostart 只管开机自启, 不管运行态);
+	# start() 自带 __alive 幂等, 上面已经起过也不会重复拉起。
+	if [ "$type" = "new" -o "$type" = "upgrade" -o "$type" = "reinstall" ]; then
+		/usr/ikuai/function/plugin_$PLUGIN_NAME start >/dev/null 2>&1 || true
+	fi
+	# 开机自启: 用户在页面开过"开机自启"才在 boot 分支拉引擎(与 lucky 等同构)。
 	# [exit-code-fix] 原来写成 `[ -f ... ] && ... start` 收尾, 新装时 autostart 文件
 	# 不存在 → `[ -f ]` 返回 1 → && 短路 → install() 返回 1 → 框架判定"安装失败"。
 	# 但文件和软链接早已建好, 重进页面显示已安装 —— 就是用户遇到的
