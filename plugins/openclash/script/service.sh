@@ -111,9 +111,14 @@ __bin_check() {
         echo "引擎二进制缺失或不可执行: $BIN (argv0=$0)" >&1
         return 1
     fi
+    # [v1.0.21 面板与内核解耦] 面板/管理 API 由 Go 引擎静态提供, 不依赖 mihomo。
+    # 内核二进制缺失/不可执行时只告警、不阻断引擎启动: main.go 的 core.Start()
+    # 失败会记录 "mihomo start failed (management API still up)" 并继续写端口文件、
+    # 起 HTTP 服务, 面板与 /api/core/restart 仍可用, 用户能进面板把内核拉起来。
+    # 旧版在这里 return 1 → 引擎根本不起 → /plugin_proxy 502 → 面板进不去、也没
+    # 入口重启内核, 正是 admin 反馈的死锁。
     if [ ! -f "$CORE_BIN" ] || [ ! -x "$CORE_BIN" ]; then
-        echo "Mihomo 内核缺失或不可执行: $CORE_BIN" >&1
-        return 1
+        printf '[openclash] WARN: Mihomo 内核缺失或不可执行: %s —— 仍启动管理引擎与面板, 可在面板/插件页启动内核\n' "$CORE_BIN" >> "$LOGFILE" 2>/dev/null
     fi
     return 0
 }

@@ -108,6 +108,7 @@ code{background:#f3f4f6;padding:2px 5px;border-radius:4px;font-size:12px}</style
 func dashboardBootstrap(installedVersion string) string {
 	return fmt.Sprintf(`<style data-ikuai-openclash="hide-rules">a[href$="/rules"],a[href="/rules"],[data-rules-nav]{display:none!important}</style><script>(function(){
 var backend=location.origin+%q,id="ikuai-openclash",panelVersion=%q;
+var rawFetch=window.fetch;
 window.__METACUBEXD_CONFIG__={defaultBackendURL:backend,githubToken:""};
 window.__IKUAI_OPENCLASH_PANEL_VERSION__=panelVersion;
 try{localStorage.setItem("endpointList",JSON.stringify([{id:id,url:backend,secret:"",label:"iKuai OpenClash"}]));localStorage.setItem("selectedEndpoint",id);}catch(e){}
@@ -142,7 +143,43 @@ hideRules();
 if(window.MutationObserver){new MutationObserver(hideRules).observe(document.documentElement,{childList:true,subtree:true});}
 document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(a&&/\/rules$/.test(a.getAttribute('href')||'')){e.preventDefault();}},true);
 if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){if(r.scope.indexOf(%q)>=0)r.update();});}).catch(function(){});}
-})();</script>`, proxyPrefix+"/clash", installedVersion, proxyPrefix+"/ui/")
+/* v1.0.21 [面板与内核解耦] 面板由 Go 引擎静态提供, 不依赖 mihomo。内核未运行时
+   面板照样加载, 这里给一条常驻可点的恢复条: 轮询 /api/health, 内核掉线就显示
+   「启动 / 重启内核」按钮, POST /api/core/restart(Stop 在停机态是 no-op, 再 Start)。
+   这样内核没起来时用户仍能进面板、仍有入口把内核拉起来, 不会卡死在
+   「面板进不去 → 没地方操作 → 无法恢复」。 */
+(function(){
+  var root=location.origin+%q;
+  var box=null,btn=null,busy=false;
+  function mount(){
+    if(box)return;
+    box=document.createElement('div');
+    box.id='ikuai-openclash-core-guard';
+    box.setAttribute('style','position:fixed;left:0;right:0;top:0;z-index:2147483647;background:#7f1d1d;color:#fff;padding:10px 16px;font:13px/1.7 system-ui,-apple-system,sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.35);display:flex;gap:12px;align-items:center;flex-wrap:wrap');
+    var txt=document.createElement('span');
+    txt.textContent='Mihomo 内核未运行 —— 面板已就绪，点右侧按钮启动内核（不影响面板本身）。';
+    btn=document.createElement('button');
+    btn.textContent='启动 / 重启内核';
+    btn.setAttribute('style','background:#fff;color:#7f1d1d;border:0;border-radius:4px;padding:5px 12px;font-weight:600;cursor:pointer');
+    btn.onclick=function(){
+      if(busy)return;busy=true;btn.textContent='正在启动…';
+      rawFetch(root+'/api/core/restart',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+        .then(function(){btn.textContent='已下发，正在检测…';setTimeout(function(){busy=false;if(btn)btn.textContent='启动 / 重启内核';check();},2500)})
+        .catch(function(){busy=false;if(btn)btn.textContent='启动失败，点此重试'});
+    };
+    box.appendChild(txt);box.appendChild(btn);
+    (document.body||document.documentElement).appendChild(box);
+  }
+  function unmount(){if(box&&box.parentNode){box.parentNode.removeChild(box);box=null;btn=null}}
+  function check(){
+    rawFetch(root+'/api/health',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
+      if(d&&d.core_running)unmount();else mount();
+    }).catch(function(){});
+  }
+  function boot(){check();setInterval(check,5000)}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();
+})();</script>`, proxyPrefix+"/clash", installedVersion, proxyPrefix+"/ui/", proxyPrefix)
 }
 
 func injectDashboardBootstrap(b []byte, installedVersion string) []byte {

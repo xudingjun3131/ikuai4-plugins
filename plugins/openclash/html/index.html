@@ -142,10 +142,12 @@
     </div>
     <div class="card">
       <h2>MetaCubeXD 控制面板</h2>
-      <p class="hint">Mihomo 的模式、端口、DNS、TUN、Sniffer、代理、连接、日志等配置统一在这里管理。面板通过已登录且具备 OpenClash 权限的同源代理访问，修改会持久化到 config.yaml。</p>
+      <p class="hint">面板由插件引擎静态提供，不依赖 Mihomo 内核：内核没起来也能打开面板，并在面板内 / 本页直接把内核拉起来。Mihomo 的模式、端口、DNS、TUN、Sniffer、代理、连接、日志等配置统一在这里管理，修改会持久化到 config.yaml。</p>
       <div class="row" style="margin-top:12px">
-        <a v-if="status && apiUp && coreRunning" class="btn go" :href="dashMxd" target="_blank" rel="noopener noreferrer">打开控制面板（新窗口）</a>
-        <span v-else class="oc-badge bad">插件与内核启动后才能打开控制面板</span>
+        <a class="btn go" :href="dashMxd" target="_blank" rel="noopener noreferrer">打开控制面板（新窗口）</a>
+        <button class="btn" @click="coreActApi('restart')">启动 / 重启内核</button>
+        <span v-if="!apiUp" class="oc-badge bad">插件引擎未运行，请在插件管理页点「启动」；面板与内核操作暂不可用</span>
+        <span v-else-if="!coreRunning" class="oc-badge bad">内核未运行 —— 面板已可打开，点「启动 / 重启内核」或面板顶部提示即可恢复</span>
         <span class="hint" style="margin:0">面板版本 {{ dashInfo.version || dashInfo.embedded_version || '-' }}（{{ dashInfo.source || '-' }}） · 引擎 {{ version }} · 内核 {{ coreVersion || '-' }}</span>
       </div>
     </div>
@@ -550,6 +552,14 @@ new Vue({
     coreAct(act){
       var self=this;
       this.call(act,{},function(res){ self.note('已下发 '+act); setTimeout(()=>self.loadStatus(),1200); });
+    },
+    // [v1.0.21] 只重启 mihomo 内核, 不重启 Go 引擎: 面板/管理 API 始终在线。
+    // /api/core/restart 在停机态是 Stop(no-op)+Start, 所以「启动」与「重启」共用。
+    coreActApi(act){
+      var self=this;
+      this.jpost('/api/core/'+act,{}).then(function(){
+        self.note('内核动作已下发，正在检测…'); setTimeout(function(){self.loadStatus()},2000);
+      }).catch(function(e){ self.note('内核动作失败: '+e+'（若引擎未运行请先在插件管理页点启动）',false); });
     },
     setMode(m){ var self=this; this.jpost('/api/configs',{mode:m},'PATCH').then(()=>{self.cfg.mode=m;self.note('模式已切换为 '+m);self.loadStatus()}).catch(e=>self.note('切换失败: '+e,false)); },
     setLogLevel(l){ var self=this; this.jpost('/api/configs',{'log-level':l},'PATCH').then(()=>{self.cfg.log_level=l;self.note('日志等级已切换为 '+l);self.loadStatus()}).catch(e=>self.note('切换失败: '+e,false)); },

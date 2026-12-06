@@ -64,6 +64,9 @@ func TestInjectDashboardBootstrap_HidesRulesAndDisablesPanelUpdateCheck(t *testi
 	for _, needle := range []string{
 		"hide-rules", "__IKUAI_OPENCLASH_PANEL_VERSION__", "1.278.1",
 		`api\.github\.com\/repos\/`, `new Response("[]"`, `a[href$="/rules"]`,
+		// v1.0.21 面板与内核解耦: 内核停机时面板仍提供拉起内核的入口
+		"ikuai-openclash-core-guard", "/api/health", "/api/core/restart",
+		"启动 / 重启内核", "core_running",
 	} {
 		if !strings.Contains(s, needle) {
 			t.Fatalf("bootstrap 缺 %q", needle)
