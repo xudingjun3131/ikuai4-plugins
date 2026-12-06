@@ -14,20 +14,21 @@ type flowsResponse struct {
 
 // flowDTO is the JSON shape for one captured flow.
 type flowDTO struct {
-	ID         string       `json:"id"`
-	State      string       `json:"state"`
-	StartedAt  time.Time    `json:"startedAt"`
-	DoneAt     *time.Time   `json:"doneAt,omitempty"`
-	ClientAddr string       `json:"clientAddr,omitempty"`
-	Scheme     string       `json:"scheme,omitempty"`
-	Protocol   string       `json:"protocol,omitempty"`
-	Request    messageDTO   `json:"request"`
-	Response   messageDTO   `json:"response"`
+	ID             string       `json:"id"`
+	State          string       `json:"state"`
+	StartedAt      time.Time    `json:"startedAt"`
+	DoneAt         *time.Time   `json:"doneAt,omitempty"`
+	ClientAddr     string       `json:"clientAddr,omitempty"`
+	Scheme         string       `json:"scheme,omitempty"`
+	Protocol       string       `json:"protocol,omitempty"`
+	Request        messageDTO   `json:"request"`
+	Response       messageDTO   `json:"response"`
 	Error          string       `json:"error,omitempty"`
 	Tags           []string     `json:"tags,omitempty"`
 	WSFrames       []wsFrameDTO `json:"wsFrames,omitempty"`
 	HighlightColor string       `json:"highlightColor,omitempty"`
 	HighlightLabel string       `json:"highlightLabel,omitempty"`
+	Domain         string       `json:"domain,omitempty"`
 }
 
 // wsFrameDTO is one captured WebSocket frame in API JSON.
@@ -56,18 +57,19 @@ type messageDTO struct {
 
 func flowToDTO(f store.Flow) flowDTO {
 	dto := flowDTO{
-		ID:         string(f.ID),
-		State:      string(f.State),
-		StartedAt:  f.StartedAt,
-		ClientAddr: f.ClientAddr,
-		Scheme:     f.Scheme,
-		Protocol:   f.Protocol,
-		Request:    messageToDTO(f.Request),
-		Response:   messageToDTO(f.Response),
+		ID:             string(f.ID),
+		State:          string(f.State),
+		StartedAt:      f.StartedAt,
+		ClientAddr:     f.ClientAddr,
+		Scheme:         f.Scheme,
+		Protocol:       f.Protocol,
+		Request:        messageToDTO(f.Request),
+		Response:       messageToDTO(f.Response),
 		Error:          f.Error,
 		Tags:           f.Tags,
 		HighlightColor: f.HighlightColor,
 		HighlightLabel: f.HighlightLabel,
+		Domain:         f.Domain,
 	}
 	if !f.DoneAt.IsZero() {
 		t := f.DoneAt

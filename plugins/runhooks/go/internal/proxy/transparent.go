@@ -106,6 +106,9 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 	scheme := "http"
 	var appReader *bufio.Reader = br
 	var clientWriter io.Writer = clientConn // HTTPS 时必须是 tlsConn(加密后发出), 不能写裸 conn
+	// TLS ClientHello 的 SNI 是透明路径下唯一能拿到真实域名的位置:
+	// 下面 req.URL.Host 必须保持原始目标 IP 才能正确转发, 域名只能另存。
+	var sni string
 	if first[0] == 0x16 {
 		scheme = "https"
 		// 关键: Peek 已把 ClientHello 读进 br, tls.Server 必须经 bufConn 走同一缓冲,
@@ -115,6 +118,7 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 			NextProtos: []string{"http/1.1"},
 			// 按 SNI 动态签发证书（无 SNI 时退化为原始目标 IP）
 			GetConfigForClient: func(hi *tls.ClientHelloInfo) (*tls.Config, error) {
+				sni = hi.ServerName
 				host := hi.ServerName
 				if host == "" {
 					host = origHost
@@ -148,6 +152,7 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 		req.RemoteAddr = clientConn.RemoteAddr().String()
 		rctx := context.WithValue(req.Context(), ctxKeyJA3, ja3)
 		rctx = context.WithValue(rctx, ctxKeyDstIP, origHost)
+		rctx = context.WithValue(rctx, ctxKeySNI, sni)
 		req = req.WithContext(rctx)
 		rw := &connRW{conn: clientConn, w: clientWriter, br: appReader, remoteAddr: req.RemoteAddr}
 		e.px.ServeHTTP(rw, req)
@@ -185,7 +190,7 @@ func (c *bufConn) Read(b []byte) (int, error) { return c.r.Read(b) }
 
 // connRW 把 goproxy 的 http.ResponseWriter 输出写回客户端裸连接。
 type connRW struct {
-	conn       net.Conn // 裸连接(Hijack/Deadline 用)
+	conn       net.Conn  // 裸连接(Hijack/Deadline 用)
 	w          io.Writer // 协议写入侧(HTTPS=tlsConn, HTTP=裸conn)
 	br         *bufio.Reader
 	remoteAddr string

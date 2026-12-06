@@ -2,7 +2,7 @@ import { useMemo } from "react"
 
 import { FilterBar } from "@/components/filter-bar"
 import { TrafficDetail } from "@/components/traffic-detail"
-import { flowHost, flowPath } from "@/lib/api"
+import { flowHost, flowPath, flowRawHost } from "@/lib/api"
 import { bytesOf, durationMs, formatMs, formatSize, shortAddr } from "@/lib/stats"
 import { methodClass, statusClass } from "@/lib/tones"
 import type { FlowDTO, FlowFilter } from "@/lib/types"
@@ -105,7 +105,14 @@ export function SessionsPanel({
                       <span className="nl-row-time">{timeOf(f)}</span>
                       <span className={`nl-badge ${methodClass(method)}`}>{method}</span>
                       <span className="nl-row-main">
-                        <span className="nl-row-host">{flowHost(f) || "—"}</span>
+                        <span className="nl-row-host" title={`${flowRawHost(f)}${f.domain ? ` · ${f.domain}` : ""}`}>
+                          {flowHost(f) || "—"}
+                          {f.domain && flowRawHost(f) && flowRawHost(f) !== f.domain ? (
+                            <small data-testid="session-host-ip" style={{ fontSize: 11, opacity: 0.6, marginLeft: 6 }}>
+                              {flowRawHost(f)}
+                            </small>
+                          ) : null}
+                        </span>
                         <span className="nl-row-path">{flowPath(f)}</span>
                       </span>
                       <span className="nl-row-bar" title={`耗时 ${formatMs(dur)}`}>

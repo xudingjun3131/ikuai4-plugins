@@ -222,15 +222,47 @@ type flowCtx struct {
 	highlightLabel string
 	ja3            string
 	dstIP          string
+	sni            string
+	domain         string
 }
 
-// ctxKey 透明路径附加信息(JA3/目标IP)用的 context key
+// ctxKey 透明路径附加信息(JA3/目标IP/SNI)用的 context key
 type ctxKey int
 
 const (
 	ctxKeyJA3   ctxKey = 1
 	ctxKeyDstIP ctxKey = 2
+	ctxKeySNI   ctxKey = 3
 )
+
+// domainOf 从 HTTP Host 头 / 绝对 URL 主机名 / TLS SNI 里挑出第一个真正的域名。
+// 透明路径下 req.URL.Host 被强制写成原始目标 IP(转发要用), 此时 Host 头或 SNI
+// 才是用户想看的域名; 纯 IP 目标(无域名)返回空串, 前端照旧显示 IP。
+func domainOf(req *http.Request, sni string) string {
+	var candidates []string
+	if req != nil {
+		if req.Host != "" {
+			candidates = append(candidates, req.Host)
+		}
+		if req.URL != nil {
+			candidates = append(candidates, req.URL.Hostname())
+		}
+	}
+	candidates = append(candidates, sni)
+	for _, c := range candidates {
+		h := c
+		if host, _, err := net.SplitHostPort(c); err == nil {
+			h = host
+		}
+		h = strings.Trim(h, "[]")
+		h = strings.TrimSuffix(strings.TrimSpace(h), ".")
+		if h == "" || net.ParseIP(h) != nil {
+			continue
+		}
+		return strings.ToLower(h)
+	}
+	return ""
+}
 
 func (e *Engine) onRequest(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
 	if req == nil || req.Method == http.MethodConnect {
@@ -300,6 +332,11 @@ func (e *Engine) onRequest(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Requ
 	if v, ok := req.Context().Value(ctxKeyDstIP).(string); ok {
 		fc.dstIP = v
 	}
+	if v, ok := req.Context().Value(ctxKeySNI).(string); ok {
+		fc.sni = v
+	}
+	// 域名在请求进入时定格: 后续转发可能改写 Host, 以此时拿到的为准。
+	fc.domain = domainOf(req, fc.sni)
 	if e.policy != nil {
 		if hf, ok := e.policy.(interface {
 			HighlightFor(host, path, method string) (string, string, bool)
@@ -471,6 +508,7 @@ func (e *Engine) onResponse(resp *http.Response, ctx *goproxy.ProxyCtx) *http.Re
 		HighlightLabel: fc.highlightLabel,
 		JA3:            fc.ja3,
 		DstIP:          fc.dstIP,
+		Domain:         fc.domain,
 	}
 	if err != nil {
 		flow.State = store.StateError
@@ -500,19 +538,21 @@ func (e *Engine) onWSResponse(resp *http.Response, ctx *goproxy.ProxyCtx, fc *fl
 				Protocol:   "websocket",
 				Request:    fc.reqMsg,
 				Response:   messageFromResponse(resp, nil, false, 0),
+				Domain:     fc.domain,
 			})
 			ctx.UserData = nil
 		}
 		return resp
 	}
 	var started time.Time
-	var clientAddr, scheme string
+	var clientAddr, scheme, domain string
 	var reqMsg store.Message
 	if fc != nil {
 		started = fc.started
 		clientAddr = fc.clientAddr
 		scheme = fc.scheme
 		reqMsg = fc.reqMsg
+		domain = fc.domain
 	} else {
 		started = time.Now()
 	}
@@ -524,6 +564,7 @@ func (e *Engine) onWSResponse(resp *http.Response, ctx *goproxy.ProxyCtx, fc *fl
 		Protocol:   "websocket",
 		Request:    reqMsg,
 		Response:   messageFromResponse(resp, nil, false, 0),
+		Domain:     domain,
 	})
 	cap := newWSCapture(rw, e.sink, id, e.maxBody)
 	if !okAdd {
@@ -624,6 +665,7 @@ func (e *Engine) captureShortCircuit(req *http.Request, resp *http.Response, ctx
 		Scheme:     schemeOf(req),
 		Request:    messageFromRequest(req, reqBody, reqTrunc, reqSize),
 		Response:   messageFromResponse(resp, rb, rt, rs),
+		Domain:     domainOf(req, ""),
 	})
 	ctx.UserData = nil
 }
@@ -645,6 +687,7 @@ func (e *Engine) finishError(ctx *goproxy.ProxyCtx, msg string) {
 		Scheme:     fc.scheme,
 		Request:    fc.reqMsg,
 		Error:      errMsg,
+		Domain:     fc.domain,
 	})
 	ctx.UserData = nil
 }

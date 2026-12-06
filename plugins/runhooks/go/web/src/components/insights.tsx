@@ -44,7 +44,7 @@ export function InsightsPanel({ stats }: Props) {
             <table className="nl-table">
               <thead>
                 <tr>
-                  <th>域名</th>
+                  <th>域名 / IP</th>
                   <th>会话数</th>
                   <th>热度</th>
                   <th>累计流量</th>
@@ -55,7 +55,14 @@ export function InsightsPanel({ stats }: Props) {
               <tbody>
                 {top.map((h) => (
                   <tr key={h.host}>
-                    <td className="nl-host" title={h.host}>{h.host}</td>
+                    <td className="nl-host" title={h.ip ? `${h.host} · ${h.ip}` : h.host}>
+                      {h.host}
+                      {h.ip ? (
+                        <small data-testid="insight-host-ip" style={{ display: "block", fontSize: 11, opacity: 0.6, marginTop: 2 }}>
+                          {h.ip}
+                        </small>
+                      ) : null}
+                    </td>
                     <td className="nl-mono">{h.count}</td>
                     <td>
                       <span className="nl-mini-track">

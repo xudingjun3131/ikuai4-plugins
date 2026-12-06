@@ -202,14 +202,16 @@ func matchFilter(f *Flow, filter Filter) bool {
 		return false
 	}
 	if filter.Host != "" {
-		host := hostOfURL(f.Request.URL)
-		if !strings.EqualFold(host, filter.Host) && !strings.Contains(strings.ToLower(f.Request.URL), strings.ToLower(filter.Host)) {
+		hay := strings.ToLower(hostOfURL(f.Request.URL) + " " + f.Domain + " " + f.Request.URL)
+		if !strings.EqualFold(f.Domain, filter.Host) &&
+			!strings.EqualFold(hostOfURL(f.Request.URL), filter.Host) &&
+			!strings.Contains(hay, strings.ToLower(filter.Host)) {
 			return false
 		}
 	}
 	if filter.Q != "" {
 		q := strings.ToLower(filter.Q)
-		hay := strings.ToLower(f.Request.Method + " " + f.Request.URL + " " + f.Error)
+		hay := strings.ToLower(f.Request.Method + " " + f.Request.URL + " " + f.Domain + " " + f.Error)
 		if !strings.Contains(hay, q) {
 			return false
 		}
@@ -256,7 +258,10 @@ func matchCond(f *Flow, c Cond) bool {
 	var actual string
 	switch field {
 	case "host":
-		actual = hostOfURL(f.Request.URL)
+		actual = f.Domain
+		if actual == "" {
+			actual = hostOfURL(f.Request.URL)
+		}
 	case "method":
 		actual = f.Request.Method
 	case "status":
@@ -266,7 +271,7 @@ func matchCond(f *Flow, c Cond) bool {
 			actual = fmt.Sprintf("%d", f.Response.Status)
 		}
 	case "q", "url":
-		actual = f.Request.Method + " " + f.Request.URL + " " + f.Error
+		actual = f.Request.Method + " " + f.Request.URL + " " + f.Domain + " " + f.Error
 	case "path":
 		actual = pathOfURL(f.Request.URL)
 	case "header":

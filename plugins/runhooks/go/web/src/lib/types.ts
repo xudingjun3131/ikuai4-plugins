@@ -29,6 +29,8 @@ export type FlowDTO = {
   readonly tags?: readonly string[]
   readonly highlightColor?: string
   readonly highlightLabel?: string
+  /** 目标域名(HTTP Host / TLS SNI / CONNECT 主机名); 透明路径 URL 是 IP 时用它显示域名 */
+  readonly domain?: string
 }
 
 export type FlowsResponse = {

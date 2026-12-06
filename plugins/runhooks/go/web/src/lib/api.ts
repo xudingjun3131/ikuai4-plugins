@@ -102,13 +102,19 @@ export function flowIsTruncated(f: FlowDTO): boolean {
   return Boolean(f.request.truncated || f.response.truncated)
 }
 
-export function flowHost(f: FlowDTO): string {
+/** 原始请求 URL 里的 host(透明路径下是目标 IP)。 */
+export function flowRawHost(f: FlowDTO): string {
   const raw = f.request.url ?? ""
   try {
     return new URL(raw).host || raw
   } catch {
     return raw
   }
+}
+
+/** 展示用主机名: 优先后端解析出的域名, 否则回退到 URL 里的 IP/host。 */
+export function flowHost(f: FlowDTO): string {
+  return f.domain?.trim() || flowRawHost(f)
 }
 
 export function flowPath(f: FlowDTO): string {

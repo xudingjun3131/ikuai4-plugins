@@ -39,14 +39,14 @@ function flowMatchesFilter(f: FlowDTO, filter: FlowFilter): boolean {
   }
   const host = filter.host.trim().toLowerCase()
   if (host) {
-    const url = (f.request.url ?? "").toLowerCase()
-    if (!url.includes(host)) {
+    const hay = `${f.request.url ?? ""} ${f.domain ?? ""}`.toLowerCase()
+    if (!hay.includes(host)) {
       return false
     }
   }
   const q = filter.q.trim().toLowerCase()
   if (q) {
-    const hay = `${f.request.method ?? ""} ${f.request.url ?? ""} ${f.error ?? ""}`.toLowerCase()
+    const hay = `${f.request.method ?? ""} ${f.request.url ?? ""} ${f.domain ?? ""} ${f.error ?? ""}`.toLowerCase()
     if (!hay.includes(q)) {
       return false
     }
@@ -81,7 +81,7 @@ function flowMatchesFilter(f: FlowDTO, filter: FlowFilter): boolean {
       case "host":
       case "url":
       case "q":
-        actual = f.request.url ?? ""
+        actual = `${f.request.url ?? ""} ${f.domain ?? ""}`
         break
       case "highlight":
         actual = `${f.highlightColor ?? ""} ${f.highlightLabel ?? ""}`

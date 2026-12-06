@@ -19,6 +19,8 @@ export type Bucket = { t: number; label: string; count: number; bytes: number }
 
 export type HostStat = {
   host: string
+  /** 该域名对应的目标 IP(透明路径下 URL 里带的), 无则空 */
+  ip: string
   count: number
   bytes: number
   errors: number
@@ -69,13 +71,19 @@ export function isError(f: FlowDTO): boolean {
   return Boolean(f.error) || s >= 400 || f.state === "error"
 }
 
-export function hostOf(f: FlowDTO): string {
+/** 原始 URL 里的 host(透明路径下通常是目标 IP)。 */
+export function rawHostOf(f: FlowDTO): string {
   const raw = f.request.url ?? ""
   try {
     return new URL(raw).host || raw
   } catch {
     return raw
   }
+}
+
+/** 分组/展示用的主机名: 优先后端解出的域名, 否则退回 URL 里的 IP/host。 */
+export function hostOf(f: FlowDTO): string {
+  return f.domain?.trim() || rawHostOf(f)
 }
 
 /** clientAddr 形如 192.168.1.23:54321, 去掉端口作为「设备」身份。 */
@@ -110,6 +118,7 @@ type HostAcc = {
   errors: number
   totalMs: number
   done: number
+  ips: Map<string, number>
 }
 
 export function buildStats(flows: readonly FlowDTO[], bucketCount = BUCKETS): Stats {
@@ -168,8 +177,13 @@ export function buildStats(flows: readonly FlowDTO[], bucketCount = BUCKETS): St
     }
     devMap.set(short, d)
 
-    const h = hostMap.get(host) ?? { count: 0, bytes: 0, errors: 0, totalMs: 0, done: 0 }
+    const h = hostMap.get(host) ?? { count: 0, bytes: 0, errors: 0, totalMs: 0, done: 0, ips: new Map<string, number>() }
     h.count += 1
+    // 记录该域名下出现过的原始目标 IP, 供「域名 + IP」双行展示
+    const rawHost = rawHostOf(f)
+    if (rawHost && rawHost !== host) {
+      h.ips.set(rawHost, (h.ips.get(rawHost) ?? 0) + 1)
+    }
     h.bytes += b
     if (err) h.errors += 1
     const ms = durationMs(f)
@@ -214,13 +228,21 @@ export function buildStats(flows: readonly FlowDTO[], bucketCount = BUCKETS): St
     .sort((a, b) => b.bytes - a.bytes || b.count - a.count)
 
   const hosts: HostStat[] = [...hostMap.entries()]
-    .map(([host, h]) => ({
-      host,
-      count: h.count,
-      bytes: h.bytes,
-      errors: h.errors,
-      avgMs: h.done ? h.totalMs / h.done : 0,
-    }))
+    .map(([host, h]) => {
+      let ip = ""
+      let ipN = 0
+      for (const [candidate, n] of h.ips) {
+        if (n > ipN) { ipN = n; ip = candidate }
+      }
+      return {
+        host,
+        ip,
+        count: h.count,
+        bytes: h.bytes,
+        errors: h.errors,
+        avgMs: h.done ? h.totalMs / h.done : 0,
+      }
+    })
     .sort((a, b) => b.count - a.count)
 
   const methods = [...methodMap.entries()]

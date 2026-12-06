@@ -55,6 +55,7 @@ type Flow struct {
 	HighlightLabel string
 	JA3            string // TLS 客户端指纹(md5), 仅透明路径可算
 	DstIP          string // 目标 IP(连接层范围匹配用)
+	Domain         string // 目标域名: 从 HTTP Host 头 / TLS SNI / CONNECT 主机名取到的最佳值; 透明路径 URL 是 IP 时靠它显示域名
 }
 
 type CondOp string
