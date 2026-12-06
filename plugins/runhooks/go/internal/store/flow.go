@@ -29,10 +29,10 @@ type Message struct {
 
 // WSFrame is one captured WebSocket data/control frame (todo 22).
 type WSFrame struct {
-	Dir       string    // c2s | s2c
-	Opcode    int       // RFC6455 opcode
-	Len       int64     // full payload length
-	Payload   []byte    // capped capture
+	Dir       string // c2s | s2c
+	Opcode    int    // RFC6455 opcode
+	Len       int64  // full payload length
+	Payload   []byte // capped capture
 	Truncated bool
 	At        time.Time
 }
@@ -71,12 +71,13 @@ type Cond struct {
 	Value string
 }
 
-// Filter selects flows for List. Host/Method/Status/Q always AND; Conds use Op (default and).
+// Filter selects flows for List. Host/Method/Status/Q/RespType always AND; Conds use Op (default and).
 type Filter struct {
-	Host   string
-	Method string
-	Status int
-	Q      string
-	Op     CondOp
-	Conds  []Cond
+	Host     string
+	Method   string
+	Status   int
+	Q        string
+	RespType string // 响应内容类型分类，见 resp_type.go
+	Op       CondOp
+	Conds    []Cond
 }

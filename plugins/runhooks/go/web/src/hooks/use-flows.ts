@@ -13,6 +13,7 @@ import {
   type FlowFilter,
   type SSEEventType,
 } from "@/lib/types"
+import { classifyResponseType } from "@/lib/resp-type"
 
 function upsertFlow(list: readonly FlowDTO[], next: FlowDTO): FlowDTO[] {
   const idx = list.findIndex((f) => f.id === next.id)
@@ -49,6 +50,11 @@ function flowMatchesFilter(f: FlowDTO, filter: FlowFilter): boolean {
     if (!hay.includes(q)) {
       return false
     }
+  }
+  // 响应类型下拉：只看响应 Content-Type，与后端 store.ClassifyResponseType 同分类。
+  const respType = filter.respType.trim()
+  if (respType && classifyResponseType(f.response.headers) !== respType) {
+    return false
   }
   const rawConds = filter.conds
     .split("\n")

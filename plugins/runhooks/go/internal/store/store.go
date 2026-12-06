@@ -214,6 +214,10 @@ func matchFilter(f *Flow, filter Filter) bool {
 			return false
 		}
 	}
+	// 响应类型下拉：只看响应 Content-Type，不看请求 Accept 等头。
+	if filter.RespType != "" && ResponseTypeOf(f.Response.Headers) != filter.RespType {
+		return false
+	}
 	if len(filter.Conds) == 0 {
 		return true
 	}

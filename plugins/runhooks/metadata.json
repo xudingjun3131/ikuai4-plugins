@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.38",
+  "version": "1.1.39",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.1.38 按群主在「运维工具箱 → 使用说明」里的点名改动: 把该页的「CA 下载与信任原则」卡片标题改为「ca证书安装说明」, 并去掉卡片里的「下载 CA」按钮(与页面顶部 ribbon 的「CA 证书」按钮功能重复)。下载入口只保留顶部那一处, 卡片 desc 补一句指引说明; 五平台安装步骤、观测步骤、失败排查全部保留, 未删任何指南内容。1.1.36 撤浮窗、tab 换行铺开、离线区 #tool=help 深链与 1.1.37 升级后无条件拉起引擎全部保留; npm run build 重建内嵌 WebUI, 引擎按版本门禁重编, 控制面键、鉴权键、端点、引流逻辑未动。",
+  "releasenotes": "v1.1.39 会话瀑布与观测设备两项筛选能力: 一, 会话瀑布过滤条新增「响应类型」下拉(JSON / HTML / XML / 文本 / 脚本样式 / 图片 / 音视频字体 / 其它 / 无响应), 只看响应 Content-Type, 由后端 /api/flows?resp_type= 与 store.ClassifyResponseType 分类, SSE 增量流在前端用同套分类过滤, 初始列表与实时流一致; 非法 resp_type 返 400。二, 运维工具箱 → 观测设备 → 在线设备新增关键字搜索框, 主机名 / 终端名 / IP / MAC 任一命中即可, 大小写不敏感, 显示「匹配 N / M 台」并有「无匹配设备」空态, 勾选状态与手动添加不受影响。两处均为纯筛选, 不改捕获、配置、鉴权与已有 API 契约; 新增 Go 单测覆盖 20 种 Content-Type 分类、header 大小写、AND 组合与非法参数, 真 Chromium 离线 E2E 实测响应类型 3 条→JSON 1 条→HTML 1 条、设备搜索 iphone 命中 1/3、zzzz 空态。1.1.38 及更早修复全部保留, npm run build 重建内嵌 WebUI, 引擎按版本门禁重编。",
   "arch": [
     "x86_64"
   ],

@@ -28,6 +28,7 @@ export function flowsURL(filter?: FlowFilter): string {
   const status = statusQueryValue(filter.status)
   if (status !== null) params.set("status", status)
   if (filter.q.trim()) params.set("q", filter.q.trim())
+  if (filter.respType.trim()) params.set("resp_type", filter.respType.trim())
   if (filter.op === "or") params.set("op", "or")
   const conds = filter.conds
     .split("\n")

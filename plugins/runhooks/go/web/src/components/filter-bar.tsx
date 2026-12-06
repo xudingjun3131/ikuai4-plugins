@@ -1,4 +1,5 @@
 import type { FlowFilter } from "@/lib/types"
+import { RESP_TYPES } from "@/lib/resp-type"
 
 type Props = {
   readonly filter: FlowFilter
@@ -55,6 +56,22 @@ export function FilterBar({ filter, onChange }: Props) {
           data-testid="filter-status"
           onChange={(e) => onChange({ ...filter, status: e.target.value })}
         />
+      </label>
+      <label className="flex items-center gap-1.5">
+        <span className="sr-only">响应类型</span>
+        <select
+          className={`${inputClass} w-28`}
+          value={filter.respType}
+          data-testid="filter-resp-type"
+          aria-label="响应类型"
+          onChange={(e) => onChange({ ...filter, respType: e.target.value })}
+        >
+          {RESP_TYPES.map((t) => (
+            <option key={t.value || "any"} value={t.value}>
+              {t.label}
+            </option>
+          ))}
+        </select>
       </label>
       <label className="flex min-w-[8rem] flex-1 items-center gap-1.5">
         <span className="sr-only">搜索</span>

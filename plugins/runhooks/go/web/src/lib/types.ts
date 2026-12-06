@@ -40,6 +40,7 @@ export type FlowFilter = {
   readonly method: string
   readonly status: string
   readonly q: string
+  readonly respType: string
   readonly op: "and" | "or"
   readonly conds: string
 }
@@ -49,6 +50,7 @@ export const emptyFlowFilter: FlowFilter = {
   method: "",
   status: "",
   q: "",
+  respType: "",
   op: "and",
   conds: "",
 }

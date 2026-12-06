@@ -41,6 +41,12 @@ func parseFlowFilter(r *http.Request) (store.Filter, error) {
 		Method: strings.TrimSpace(q.Get("method")),
 		Q:      strings.TrimSpace(q.Get("q")),
 	}
+	if rt := strings.ToLower(strings.TrimSpace(q.Get("resp_type"))); rt != "" {
+		if !store.IsValidResponseType(rt) {
+			return store.Filter{}, fmt.Errorf("invalid resp_type: %q (合法值: %s)", rt, strings.Join(store.ResponseTypeValues, ","))
+		}
+		f.RespType = rt
+	}
 	rawStatus := strings.TrimSpace(q.Get("status"))
 	if rawStatus != "" {
 		n, err := strconv.Atoi(rawStatus)

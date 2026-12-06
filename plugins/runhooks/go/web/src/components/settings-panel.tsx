@@ -109,8 +109,19 @@ export function SettingsPanel({ section }: { section: SectionId }) {
   const [draft, setDraft] = useState<Partial<SettingsSnapshot>>({})
   const [manual, setManual] = useState({ ip: "", mac: "", name: "" })
   const [groupName, setGroupName] = useState("")
+  const [deviceQuery, setDeviceQuery] = useState("")
 
   useEffect(() => { if (snap) setDraft(snap) }, [snap])
+
+  // 在线设备关键字搜索：主机名 / 终端名 / IP / MAC 任一命中即可，大小写不敏感。
+  const deviceKeyword = deviceQuery.trim().toLowerCase()
+  const lanDevices = draft.lanDevices ?? []
+  const shownDevices = deviceKeyword
+    ? lanDevices.filter((d) =>
+        `${d.hostname ?? ""} ${d.termname ?? ""} ${d.ip_addr ?? ""} ${d.mac ?? ""}`
+          .toLowerCase().includes(deviceKeyword),
+      )
+    : lanDevices
 
   const set = useCallback(<K extends keyof SettingsSnapshot>(k: K, v: SettingsSnapshot[K]) => {
     setDraft((prev) => ({ ...prev, [k]: v }))
@@ -286,10 +297,29 @@ export function SettingsPanel({ section }: { section: SectionId }) {
               </div>
             </Card>
             <Card title="在线设备" desc="列表来自 DHCP 租约 + ARP 表；静态 IP 设备需先与路由器通信过">
+              <div className="nl-set-row" style={{ marginBottom: 8 }}>
+                <input
+                  className="nl-set-input"
+                  style={{ maxWidth: 320 }}
+                  type="search"
+                  placeholder="搜索主机名 / IP / MAC"
+                  aria-label="搜索在线设备"
+                  data-testid="settings-devices-search"
+                  value={deviceQuery}
+                  onChange={(e) => setDeviceQuery(e.target.value)}
+                />
+                {deviceKeyword ? (
+                  <span className="nl-set-hint" data-testid="settings-devices-match">
+                    匹配 {shownDevices.length} / {lanDevices.length} 台
+                  </span>
+                ) : null}
+              </div>
               <div className="nl-set-devices">
-                {(draft.lanDevices ?? []).length === 0 ? (
+                {lanDevices.length === 0 ? (
                   <span className="nl-set-empty">暂无在线设备，可在下方手动添加</span>
-                ) : (draft.lanDevices ?? []).map((d, i) => {
+                ) : shownDevices.length === 0 ? (
+                  <span className="nl-set-empty" data-testid="settings-devices-no-match">无匹配设备，试试别的关键词</span>
+                ) : shownDevices.map((d, i) => {
                   const checked = (draft.selectedDevices ?? []).some(
                     (s) => (d.mac && s.mac === d.mac) || (d.ip_addr && s.ip === d.ip_addr),
                   )
