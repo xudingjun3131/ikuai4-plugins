@@ -134,6 +134,14 @@ gen_rules(){
     printf 'COMMIT\n*mangle\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n' "$UDP_CHAIN"
     printf -- '-A PREROUTING -j %s\n' "$UDP_CHAIN"
     printf -- '-A %s -m socket --transparent -j RETURN\n' "$UDP_CHAIN"
+    # [v1.0.23] 回程/本机归属 UDP 排除: 本固件 libdir 无 libxt_conntrack.so,
+    # 无法用 --ctdir REPLY(iptables-restore --test 实测 Couldn't load match),
+    # 取反 --ctdir 在 legacy 亦报 cannot be inverted; 照抄会让 --test 失败 ->
+    # do_apply 撤旧后拒发, 透明规则全断。改用设备自带 libxt_socket.so 的
+    # --nowildcard, 在 TPROXY 兜底前把「本机已建立/通配 LISTEN socket 的 UDP 包」
+    # RETURN, 避免被二次 TPROXY; 接口级回程排除由下方 guard 的
+    # -i <wan_dev> RETURN 承担(1.0.22 已在链上, 可复验)。
+    printf -- '-A %s -m socket --nowildcard -j RETURN\n' "$UDP_CHAIN"
     guard_lines "$UDP_CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
     if [ "$tproxy" != "0" ]; then printf -- '-A %s -p udp -j TPROXY --on-port %s --on-ip 0.0.0.0 --tproxy-mark %s\n' "$UDP_CHAIN" "$tproxy" "$MARK"; fi
@@ -197,6 +205,8 @@ do_apply(){
     "$IP" route add local 0.0.0.0/0 dev lo table "$TABLE" >>"$LOG" 2>&1
     ipt -t mangle -N "$UDP_CHAIN"
     ipt -t mangle -A "$UDP_CHAIN" -m socket --transparent -j RETURN || { fail_json "socket 匹配规则下发失败"; return 1; }
+    # [v1.0.23] 与 gen_rules 同步: 前置 reply/本机归属排除(设备原生, 不依赖 conntrack)
+    ipt -t mangle -A "$UDP_CHAIN" -m socket --nowildcard -j RETURN
     apply_guards "$UDP_CHAIN" mangle
     for d in $BYPASS; do ipt -t mangle -A "$UDP_CHAIN" -d "$d" -j RETURN; done
     ipt -t mangle -A "$UDP_CHAIN" -p udp -j TPROXY --on-port "$tproxy" --on-ip 0.0.0.0 --tproxy-mark "$MARK" || { fail_json "TPROXY 规则下发失败"; return 1; }
@@ -232,12 +242,14 @@ do_status(){
   ec=$(ext_count)
   [ -d "$LIBDIR" ] && libready=1
   # [v1.0.22] 端口转发保护 RETURN 是否真在链上(可只读回读, 无需 shell 登设备)
-  local guard_tcp=0 guard_udp=0 x
+  local guard_tcp=0 guard_udp=0 reply_exclude=0 x
   for x in $(own_ipv4s); do
     "$IPT" -t nat -S "$TCP_CHAIN" 2>/dev/null | grep -q -- "-d $x/32 -j RETURN" && guard_tcp=$((guard_tcp+1))
     "$IPT" -t mangle -S "$UDP_CHAIN" 2>/dev/null | grep -q -- "-d $x/32 -j RETURN" && guard_udp=$((guard_udp+1))
   done
-  jout "{\"ok\":true,\"action\":\"status\",\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$guard_tcp,\"port_forward_guard_udp\":$guard_udp,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\"}"
+  # [v1.0.23] reply 方向排除是否在链上(只读回读, 无需设备侧 console)
+  "$IPT" -t mangle -S "$UDP_CHAIN" 2>/dev/null | grep -q -- "-m socket --nowildcard -j RETURN" && reply_exclude=1
+  jout "{\"ok\":true,\"action\":\"status\",\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$guard_tcp,\"port_forward_guard_udp\":$guard_udp,\"reply_exclude_udp\":$reply_exclude,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\"}"
 }
 
 ACTION="${1:-status}"

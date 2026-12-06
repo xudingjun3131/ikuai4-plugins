@@ -2,14 +2,14 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.22",
+  "version": "1.0.23",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
     "ext"
   ],
   "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-  "releasenotes": "v1.0.22 修复开启 OpenClash 后 iKuai 端口映射(DNAT)失效、外网客户端报 SSL 错误。根因: 透明引流把 nat PREROUTING 第 1 位插了全量 TCP 跳链 OPENCLASH_TCP, 链末兜底 REDIRECT 到 redir-port 7892; BYPASS 只放行私网与保留目的地址, 入站 WAN 报文在 PREROUTING 时目的仍是路由器公网 WAN 地址, 于是先被劫到本地 mihomo, iKuai 的 DNAT 规则根本没机会执行, TLS 握手打给错误应答方。修法: 在 OPENCLASH_TCP 与 OPENCLASH_UDP 两条自有链最前面补两组 RETURN, 一是目的地址等于路由器自身任一 IPv4(由 ip addr show 枚举, 含 hairpin), 二是从默认路由即 WAN 口进入(由 ip route show 枚举); 只放行这两类回 PREROUTING 让 DNAT 继续, 不动任何 iKuai DNAT 规则, LAN 到公网的透明接管与 BYPASS 全部不变。status 新增 port_forward_guard 与 port_forward_guard_udp 两个只读回读字段。验证: 桩驱动回归 16 项全绿(bash -n、validate 规则集、apply 命令序、RETURN 早于 REDIRECT 与 TPROXY、BYPASS 保留、status 回读字段), go test 全绿, 真机升级后回读 port_forward_guard 大于 0。边界: 设备当前 dnat 规则 0 条, 未现场复现端口转发; TCP 53 端口映射仍会被 DNS 劫持链接管, 不在本版范围。1.0.21 及更早修复全部保留。未改转发链路、配置与鉴权契约。",
+  "releasenotes": "v1.0.23 UDP TPROXY 本机归属流量加固 + 只读回读字段, 不是卡顿根因修复。承接测试派单: transparent.sh 两处 UDP TPROXY 兜底规则前置 reply 方向排除。实测结论: 派单给的 -m conntrack --ctdir REPLY 与取反写法在本固件都不可用 —— 固件 xtables 67 个扩展里无 libxt_conntrack.so, iptables-restore --test 报 Couldn't load match conntrack, legacy 下 --ctdir 也不可取反; 照抄会让规则集校验失败、引流规则拒发(修复变破坏), 故未采用。改用设备自带 libxt_socket.so 的 -m socket --nowildcard -j RETURN, 在 gen_rules 与 do_apply 两处同步, 把本机 LISTEN socket 归属的 UDP 报文在 TPROXY 兜底前 RETURN, 零新增扩展依赖。必须诚实标注: 该规则断言的是本机归属 socket 排除, 不是 conntrack reply 方向排除; 对公网客户端的 UDP/QUIC 443 端口映射回包仍可能被 TPROXY, 当前扩展集无法补, 需另设计, 本版不宣称修掉卡顿。do_status 新增 reply_exclude_udp 只读字段(命中本机归属排除规则=1), 供测试一条 API 确认规则在位。验证: bash -n、桩驱动 16 项回归全绿、随包 libxt_socket.so strings 确认支持 --nowildcard、隔离 harness iptables-legacy-restore --test 语法通过。1.0.22 的 DNAT 劫持修复与本件是两件事: 因设备 WAN=10.10.10.6 属私网 BYPASS, 其真实效果仍不可验、不销账。未改转发链路、配置与鉴权契约; 卡顿计时 A/B 归测试侧。",
   "arch": [
     "x86_64"
   ],
