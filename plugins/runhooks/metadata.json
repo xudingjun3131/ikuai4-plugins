@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.37",
+  "version": "1.1.38",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.1.37 补齐 1.1.36 撤浮窗后暴露的真机缺口: 升级后引擎必须回到运行态, 否则运维工具箱(含使用说明里的 CA 指南)整个进不去。upgrade_online 先停旧引擎再解包, install.sh 跑到升级分支时 status 已是 0, 原「检测到引擎在运行才 stop+start」分支不触发, 且 autostart=0 时没有别的启动动作, 实测 1.1.36 升级完引擎停机、plugin_proxy 502。修法: new/upgrade/reinstall 后无条件 start(start 自带 __alive 幂等), autostart 仍只管开机自启。1.1.36 的撤浮窗、工具箱 tab 换行铺开、离线区直达 #tool=help 深链、五平台指南内容全部保留。引擎二进制仅按版本门禁重编, 控制面键、鉴权键、端点、引流逻辑与更早修复未动。",
+  "releasenotes": "v1.1.38 按群主在「运维工具箱 → 使用说明」里的点名改动: 把该页的「CA 下载与信任原则」卡片标题改为「ca证书安装说明」, 并去掉卡片里的「下载 CA」按钮(与页面顶部 ribbon 的「CA 证书」按钮功能重复)。下载入口只保留顶部那一处, 卡片 desc 补一句指引说明; 五平台安装步骤、观测步骤、失败排查全部保留, 未删任何指南内容。1.1.36 撤浮窗、tab 换行铺开、离线区 #tool=help 深链与 1.1.37 升级后无条件拉起引擎全部保留; npm run build 重建内嵌 WebUI, 引擎按版本门禁重编, 控制面键、鉴权键、端点、引流逻辑未动。",
   "arch": [
     "x86_64"
   ],

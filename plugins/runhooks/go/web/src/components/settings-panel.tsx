@@ -4,7 +4,6 @@ import { Check, Download, Plus, RefreshCw, Save, Trash2, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { applySettings, requestSettings, settingsAction, type SettingsSnapshot } from "@/lib/parent-bridge"
-import { caPemURL } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 /* [v1.1.30] 设置项从插件页弹窗迁入运维工具箱。
@@ -203,10 +202,9 @@ export function SettingsPanel({ section }: { section: SectionId }) {
               </p>
             </Card>
 
-            <Card title="CA 下载与信任原则" desc="只分发 netloom-ca.pem 公钥证书，不要分享任何 CA 私钥"
-              action={<a className="nl-btn" href={caPemURL()} download="netloom-ca.pem"><Download size={13} /> 下载 CA</a>}>
+            <Card title="ca证书安装说明" desc="只分发 netloom-ca.pem 公钥证书，不要分享任何 CA 私钥；CA 证书从页面顶部「CA 证书」按钮下载">
               <p className="nl-set-note">
-                安装后仍无法解密的常见原因：浏览器使用了独立证书库、App 不信任用户 CA、证书固定（Certificate Pinning）、
+                按下方对应平台步骤安装并信任。安装后仍无法解密的常见原因：浏览器使用了独立证书库、App 不信任用户 CA、证书固定（Certificate Pinning）、
                 当前域名被解密范围排除。Firefox 需在“设置 → 隐私与安全 → 证书 → 查看证书 → 证书机构”中单独导入并允许标识网站。
               </p>
             </Card>
