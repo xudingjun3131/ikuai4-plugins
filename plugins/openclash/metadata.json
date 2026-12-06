@@ -2,14 +2,14 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.21",
+  "version": "1.0.22",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
     "ext"
   ],
   "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-  "releasenotes": "v1.0.21 解决内核没起来时面板进不去、也没有入口重启内核的死锁: 面板与内核解耦。一，插件页 MetaCubeXD 面板卡片的打开链接去掉 coreRunning 门控，内核停机也能开面板；旁边新增常驻「启动 / 重启内核」按钮，走 POST /api/core/restart 只重启 mihomo、不动引擎，停机态 Stop 为 no-op 再 Start。二，面板内注入顶部恢复条：轮询 /api/health，内核掉线就显示可点按钮直接把内核拉起来，每 5 秒复检，内核恢复自动消失。三，service.sh 的 __bin_check 不再因 mihomo 二进制缺失或不可执行就 return 1 阻断引擎启动，改为写日志告警后照常起引擎；main.go 的 core.Start 失败本就只记录 management API still up 并继续写端口文件、起 HTTP 服务，因此面板与管理 API 始终在线。控制面键、鉴权键、端点、配置与引流逻辑、1.0.17 至 1.0.20 全部修复均未改动。",
+  "releasenotes": "v1.0.22 修复开启 OpenClash 后 iKuai 端口映射(DNAT)失效、外网客户端报 SSL 错误。根因: 透明引流把 nat PREROUTING 第 1 位插了全量 TCP 跳链 OPENCLASH_TCP, 链末兜底 REDIRECT 到 redir-port 7892; BYPASS 只放行私网与保留目的地址, 入站 WAN 报文在 PREROUTING 时目的仍是路由器公网 WAN 地址, 于是先被劫到本地 mihomo, iKuai 的 DNAT 规则根本没机会执行, TLS 握手打给错误应答方。修法: 在 OPENCLASH_TCP 与 OPENCLASH_UDP 两条自有链最前面补两组 RETURN, 一是目的地址等于路由器自身任一 IPv4(由 ip addr show 枚举, 含 hairpin), 二是从默认路由即 WAN 口进入(由 ip route show 枚举); 只放行这两类回 PREROUTING 让 DNAT 继续, 不动任何 iKuai DNAT 规则, LAN 到公网的透明接管与 BYPASS 全部不变。status 新增 port_forward_guard 与 port_forward_guard_udp 两个只读回读字段。验证: 桩驱动回归 16 项全绿(bash -n、validate 规则集、apply 命令序、RETURN 早于 REDIRECT 与 TPROXY、BYPASS 保留、status 回读字段), go test 全绿, 真机升级后回读 port_forward_guard 大于 0。边界: 设备当前 dnat 规则 0 条, 未现场复现端口转发; TCP 53 端口映射仍会被 DNS 劫持链接管, 不在本版范围。1.0.21 及更早修复全部保留。未改转发链路、配置与鉴权契约。",
   "arch": [
     "x86_64"
   ],

@@ -34,6 +34,32 @@ DNS_CHAIN=OPENCLASH_DNS
 BYPASS="0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4"
 EXT_NAMES="libipt_REDIRECT.so libxt_TPROXY.so libxt_socket.so"
 
+# [v1.0.22] 端口转发(DNAT)保护。
+# -I PREROUTING 1 -p tcp -j OPENCLASH_TCP + 链末兜底 REDIRECT 会在 iKuai 的
+# DNAT 规则之前把入站 TCP 接到本地 redir-port: 外网客户端连的是路由器 WAN
+# 地址, 被劫到 mihomo 后 TLS 握手拿到错误应答 → 报 SSL 错误、端口映射失效。
+# 入站报文在 nat PREROUTING 时目的地址仍是路由器自身 IP, 且从默认路由口进入;
+# 透明代理只该接管 LAN 发起的流量。用两条 RETURN 放行它们回 PREROUTING,
+# 让 iKuai 的 DNAT 继续处理(含 LAN→WAN IP 的 hairpin), 不动任何 DNAT 规则。
+own_ipv4s(){
+  "$IP" addr show 2>/dev/null | awk '$1=="inet" { split($2,a,"/"); print a[1] }' | sort -u
+}
+wan_devs(){
+  "$IP" route show 2>/dev/null | grep '^default ' | sed -n 's/.* dev \([^ ]*\).*/\1/p' | sort -u
+}
+# 生成一条链里的保护 RETURN: ① 目的是自身任一 IPv4 ② 从 WAN(默认路由)口进入
+guard_lines(){
+  local chain="$1" x d
+  for x in $(own_ipv4s); do printf -- '-A %s -d %s/32 -j RETURN\n' "$chain" "$x"; done
+  for d in $(wan_devs); do printf -- '-A %s -i %s -j RETURN\n' "$chain" "$d"; done
+}
+# 下发同一组保护 RETURN 到真实链(gen_rules 只生成文本供 --test)
+apply_guards(){
+  local chain="$1" table="$2" x d
+  for x in $(own_ipv4s); do ipt -t "$table" -A "$chain" -d "$x/32" -j RETURN; done
+  for d in $(wan_devs); do ipt -t "$table" -A "$chain" -i "$d" -j RETURN; done
+}
+
 mkdir -p "$OC_DATA_DIR/logs" 2>/dev/null
 log(){ printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null; }
 
@@ -102,11 +128,13 @@ gen_rules(){
     printf -- '-A PREROUTING -p tcp --dport 53 -j %s\n' "$DNS_CHAIN"
     if [ "$dns" != "0" ]; then printf -- '-A %s -p udp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"; fi
     if [ "$dns" != "0" ]; then printf -- '-A %s -p tcp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"; fi
+    guard_lines "$TCP_CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
     if [ "$redir" != "0" ]; then printf -- '-A %s -p tcp -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$redir"; fi
     printf 'COMMIT\n*mangle\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n' "$UDP_CHAIN"
     printf -- '-A PREROUTING -j %s\n' "$UDP_CHAIN"
     printf -- '-A %s -m socket --transparent -j RETURN\n' "$UDP_CHAIN"
+    guard_lines "$UDP_CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
     if [ "$tproxy" != "0" ]; then printf -- '-A %s -p udp -j TPROXY --on-port %s --on-ip 0.0.0.0 --tproxy-mark %s\n' "$UDP_CHAIN" "$tproxy" "$MARK"; fi
     printf 'COMMIT\n'
@@ -159,6 +187,7 @@ do_apply(){
   fi
   if [ "$redir" != "0" ]; then
     ipt -t nat -N "$TCP_CHAIN"
+    apply_guards "$TCP_CHAIN" nat
     for d in $BYPASS; do ipt -t nat -A "$TCP_CHAIN" -d "$d" -j RETURN; done
     ipt -t nat -A "$TCP_CHAIN" -p tcp -j REDIRECT --to-ports "$redir" || { fail_json "REDIRECT 规则下发失败"; return 1; }
     ipt -t nat -I PREROUTING 1 -p tcp -j "$TCP_CHAIN" || { fail_json "nat 跳链下发失败"; return 1; }
@@ -168,6 +197,7 @@ do_apply(){
     "$IP" route add local 0.0.0.0/0 dev lo table "$TABLE" >>"$LOG" 2>&1
     ipt -t mangle -N "$UDP_CHAIN"
     ipt -t mangle -A "$UDP_CHAIN" -m socket --transparent -j RETURN || { fail_json "socket 匹配规则下发失败"; return 1; }
+    apply_guards "$UDP_CHAIN" mangle
     for d in $BYPASS; do ipt -t mangle -A "$UDP_CHAIN" -d "$d" -j RETURN; done
     ipt -t mangle -A "$UDP_CHAIN" -p udp -j TPROXY --on-port "$tproxy" --on-ip 0.0.0.0 --tproxy-mark "$MARK" || { fail_json "TPROXY 规则下发失败"; return 1; }
     ipt -t mangle -I PREROUTING 1 -j "$UDP_CHAIN" || { fail_json "mangle 跳链下发失败"; return 1; }
@@ -201,7 +231,13 @@ do_status(){
   "$IP" route show table "$TABLE" 2>/dev/null | grep -q "local default" && iproute=1
   ec=$(ext_count)
   [ -d "$LIBDIR" ] && libready=1
-  jout "{\"ok\":true,\"action\":\"status\",\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\"}"
+  # [v1.0.22] 端口转发保护 RETURN 是否真在链上(可只读回读, 无需 shell 登设备)
+  local guard_tcp=0 guard_udp=0 x
+  for x in $(own_ipv4s); do
+    "$IPT" -t nat -S "$TCP_CHAIN" 2>/dev/null | grep -q -- "-d $x/32 -j RETURN" && guard_tcp=$((guard_tcp+1))
+    "$IPT" -t mangle -S "$UDP_CHAIN" 2>/dev/null | grep -q -- "-d $x/32 -j RETURN" && guard_udp=$((guard_udp+1))
+  done
+  jout "{\"ok\":true,\"action\":\"status\",\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$guard_tcp,\"port_forward_guard_udp\":$guard_udp,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\"}"
 }
 
 ACTION="${1:-status}"
