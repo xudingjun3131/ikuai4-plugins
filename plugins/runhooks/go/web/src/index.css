@@ -358,9 +358,11 @@
   padding: 8px 22px;
   background: #f6f9f4;
   border-bottom: 1px solid #d9e3da;
-  /* [v1.1.31] 12 个横向 tab 不换行, 窄屏横向滚动 */
+  /* [v1.1.36] 12 个工具 tab 全部可见: 原先 nowrap + 横向滚动, 「使用说明」是最后一个,
+     窄屏被裁到滚动区外, 用户报「运维工具箱里面的使用说明根本没看见」。改为换行铺开,
+     CA 证书安装说明所在的 help tab 不用横向滑动就能直接看到。 */
   overflow-x: auto;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   scrollbar-width: thin;
 }
 .nl-deck-sub-label {
