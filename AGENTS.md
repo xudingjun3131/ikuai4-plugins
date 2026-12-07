@@ -785,3 +785,13 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 - **验证纪律**：改前端必须 `npm run build` → 整目录拷 `internal/webui/dist/` → `make build-go`；真 Chromium E2E 反向断言全页 `.apk` 链接数 0、只剩 HAR+CA 两个 `<a>`、六平台段落仍在、`pageerror=[]`。真机回读 bundle 名 `index-DPkgNQym.js` 与本地同文件 sha256 一致，避免「本地验了设备还是旧 bundle」。
 - **升级异常**：`upgrade_online` 可能返回 `code:2005 failed to wait for process: timeout` 但安装已在后台完成——先等 25s 复核 `/api/health`/`pgstore installed`/设备 metadata 三方，**别立刻盲目重试**。
 - 交付文档 `/opt/ikuai4/NETLOOM-1.1.47-CA-APK-LINK-REMOVAL-2026-12-07.md`；gh-pages `1.1.47/Build202612070806`，`/android/` 直链 404。版本链前移到 1.1.47，§24 旧版 PASS 不迁移。
+
+## 2026-12-07 53 归属可观测 + NetLoom 长期时序（commit 1ab9eae）
+
+- **执行顺序**：群主「按你的顺序来操作」= 上一轮评估的 ① 53 归属只读可观测 → ② NetLoom 长期时序 → ③ 下发治理**暂缓**（未动）。
+- **① NetFence 1.2.2**：`show` 新增 `dnsOwner`（`preroutingTop`/`dns53Chains`/`firstDns53Chain`/`listeners`/`selfChainPresent`/`selfFirst`），`__dns_owner_json()` 只读 `iptables -t nat -S PREROUTING`，不下发/撤销、不改 dnsEnable、不推断归属。**勿重蹈**：本插件自建跳链不带 `--dport 53`（链内才筛 53），只看 dns53Chains 会漏掉自己，必须单列 selfChainPresent/selfFirst。
+- **工程取舍**：第①项只落 NetFence 单侧——OpenClash 1.0.23 是最终件，动它要重跑 1.0.22 DNAT guard / 1.0.23 reply 排除回归；NetFence 的 dnsConflict 检测串已能读到 OPENCLASH_DNS/DNSIKUAI8/REDIRECT，单侧即覆盖三方。「apply 前后 diff」用前后各调一次 `show`，不侵入 `__dns_rules_on()`。
+- **真机首次真实顺序**：`preroutingTop=OPENCLASH_TCP,OPENCLASH_DNS,OPENCLASH_DNS,DNSIKUAI8,PRE_FULLCONE`、`firstDns53Chain=OPENCLASH_DNS`、`dns53Chains=DNSIKUAI8,OPENCLASH_DNS,REDIRECT`、`selfChainPresent=0`（引擎停机/dnsEnable=0）。**未开启 NetFence DNS，未做开启态 A/B**，生产 DNS 路径零改动；开启态 A/B 仍需单独授权窗口。
+- **② NetLoom 1.1.48**：`internal/api/metrics.go` 新增 `GET /api/metrics`（Prometheus 文本 11 项）+ `GET /api/timeseries`（24h/1440 点 JSON 环形）。每分钟采 runtime 堆/GC、`/proc/self` RSS/HWM/CPU jiffies、history 大小、flow 数与 Store 字节预算；`record()` 算 CPU%（100Hz 差分/间隔）与 GC delta。`app.New()` Start、`Shutdown()` Stop；`NewMux` 未注入时建不启动 ticker 的采集器按需被动采样。纯只读、不接路径/查询参数、POST 405。承接「经常性卡顿」缺长期基线，可接 Prometheus/Grafana。
+- **验证纪律**：端点回归测试先 FAIL（被 SPA fallback 接成 200 但无指标）再 PASS，`Test_Metrics_record_cpu_delta` 验差分；`go test ./...`/`-race`/`vet` 全绿（一次 WS 时序 flaky，复跑全绿）；`bash -n` + `__dns_owner_json` 输出 `json.tool` 校验；双插件出包解包四证（注意 NetFence 二进制内嵌 `-X main.Version`，改 metadata 必须重编否则 build.py version-gate 拒包）。
+- 交付文档 `/opt/ikuai4/OBSERVABILITY-53OWNER-METRICS-DELIVERY-2026-12-07.md`；gh-pages `netfence 1.2.2 / runhooks 1.1.48 / Build202612070920`；真机两次 `upgrade_online` 均 code:0。③ 仍暂缓、OpenClash 保持 1.0.23；主线仍 OPEN、STALL-AB 挂账未销。
