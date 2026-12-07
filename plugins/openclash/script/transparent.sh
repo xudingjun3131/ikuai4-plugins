@@ -31,6 +31,8 @@ TABLE=100
 TCP_CHAIN=OPENCLASH_TCP
 UDP_CHAIN=OPENCLASH_UDP
 DNS_CHAIN=OPENCLASH_DNS
+# [v1.0.26] filter 层 WAN 入站防护链
+GUARD_CHAIN=OPENCLASH_WAN_GUARD
 BYPASS="0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4"
 # [v1.0.25] 只有 LAN(RFC1918 私网源)客户端才跳进透明链。公网源包(WAF 透明反代 /
 # 公网→公网转发 / 扫描器经 NAT 进来)从 LAN 口入时 guard_lines 的 -i wan 与
@@ -51,6 +53,13 @@ own_ipv4s(){
 }
 wan_devs(){
   "$IP" route show 2>/dev/null | grep '^default ' | sed -n 's/.* dev \([^ ]*\).*/\1/p' | sort -u
+}
+# [v1.0.26] 从 config.yaml 读 mihomo 实际监听端口, 不硬编码; 0/空表示未启用
+wan_guard_ports(){
+  local p
+  for p in $(cfg_num mixed-port) $(cfg_num socks-port) $(cfg_num redir-port) $(cfg_num tproxy-port) $(cfg_dns_port); do
+    [ -n "$p" ] && [ "$p" != "0" ] && printf '%s\n' "$p"
+  done | sort -un
 }
 # 生成一条链里的保护 RETURN: ① 目的是自身任一 IPv4 ② 从 WAN(默认路由)口进入
 guard_lines(){
@@ -125,7 +134,7 @@ ext_count(){
 
 # ---- 生成待校验规则集（iptables-restore --test 用，不落规则）----
 gen_rules(){
-  local redir="$1" tproxy="$2" dns="$3" d s
+  local redir="$1" tproxy="$2" dns="$3" d s p
   {
     printf '*nat\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n:%s - [0:0]\n' "$TCP_CHAIN" "$DNS_CHAIN"
     # [v1.0.25] 按私网源分三条跳链; 公网源不跳链, 走正常转发路径
@@ -154,6 +163,19 @@ gen_rules(){
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
     if [ "$tproxy" != "0" ]; then printf -- '-A %s -p udp -j TPROXY --on-port %s --on-ip 0.0.0.0 --tproxy-mark %s\n' "$UDP_CHAIN" "$tproxy" "$MARK"; fi
     printf 'COMMIT\n'
+    # [v1.0.26] filter 层: 拦从 WAN 口进入的到 mihomo 各监听端口的连接。
+    # 1.0.25 的 PREROUTING 私网源限定只拦「公网源被 REDIRECT」; mihomo 默认
+    # bind-address '*' + allow-lan true → 7890/7891/7892/7874 监听 0.0.0.0,
+    # WAN 口仍能直接连入当开放代理。按 wan_devs × 实际端口逐条 DROP。
+    printf '*filter\n:INPUT ACCEPT [0:0]\n:%s - [0:0]\n' "$GUARD_CHAIN"
+    printf -- '-A INPUT -j %s\n' "$GUARD_CHAIN"
+    for d in $(wan_devs); do
+      for p in $(wan_guard_ports); do
+        printf -- '-A %s -i %s -p tcp --dport %s -j DROP\n' "$GUARD_CHAIN" "$d" "$p"
+        printf -- '-A %s -i %s -p udp --dport %s -j DROP\n' "$GUARD_CHAIN" "$d" "$p"
+      done
+    done
+    printf 'COMMIT\n'
   } > "$RULES" 2>/dev/null
 }
 
@@ -179,6 +201,10 @@ do_remove(){
   ipt -t nat    -F "$DNS_CHAIN"; ipt -t nat    -X "$DNS_CHAIN"
   ipt -t nat    -F "$TCP_CHAIN"; ipt -t nat    -X "$TCP_CHAIN"
   ipt -t mangle -F "$UDP_CHAIN"; ipt -t mangle -X "$UDP_CHAIN"
+  # [v1.0.26] filter 防护链幂等清理
+  for i in 1 2 3 4 5 6 7 8; do ipt -t filter -D INPUT -j "$GUARD_CHAIN" || break; done
+  ipt -t filter -F "$GUARD_CHAIN"
+  ipt -t filter -X "$GUARD_CHAIN"
   "$IP" rule  del fwmark "$MARK" table "$TABLE" >>"$LOG" 2>&1
   "$IP" route del local 0.0.0.0/0 dev lo table "$TABLE" >>"$LOG" 2>&1
   rm -f "$STATE"
@@ -189,7 +215,7 @@ do_remove(){
 # ---- 应用 ----
 do_apply(){
   ensure_libdir || { fail_json "无法建立 xtables 扩展目录"; return 1; }
-  local redir tproxy dns d s
+  local redir tproxy dns d s p
   redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port); dns=$(cfg_dns_port)
   [ -n "$redir" ]   || redir=0
   [ -n "$tproxy" ]  || tproxy=0
@@ -238,6 +264,15 @@ do_apply(){
       ipt -t mangle -I PREROUTING 1 -s "$s" -j "$UDP_CHAIN" || { fail_json "mangle 跳链下发失败"; return 1; }
     done
   fi
+  # [v1.0.26] filter INPUT 防护: WAN 直连 + WAN 侧被 REDIRECT 的兜底
+  ipt -t filter -N "$GUARD_CHAIN"
+  for d in $(wan_devs); do
+    for p in $(wan_guard_ports); do
+      ipt -t filter -A "$GUARD_CHAIN" -i "$d" -p tcp --dport "$p" -j DROP
+      ipt -t filter -A "$GUARD_CHAIN" -i "$d" -p udp --dport "$p" -j DROP
+    done
+  done
+  ipt -t filter -I INPUT 1 -j "$GUARD_CHAIN" || { fail_json "WAN 防护链下发失败"; return 1; }
   printf 'redir=%s tproxy=%s dns=%s\n' "$redir" "$tproxy" "$dns" > "$STATE"
   log "applied redir=$redir tproxy=$tproxy"
   return 0
@@ -256,7 +291,7 @@ do_ensure_tun(){
 
 do_status(){
   ensure_libdir
-  local redir tproxy tundev tunen autoroute active=0 iprule=0 iproute=0 ec libready=0
+  local redir tproxy tundev tunen autoroute active=0 iprule=0 iproute=0 ec libready=0 wg=0 wgn=0
   redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port)
   [ -n "$redir" ]  || redir=0
   [ -n "$tproxy" ] || tproxy=0
@@ -275,7 +310,10 @@ do_status(){
   done
   # [v1.0.23] reply 方向排除是否在链上(只读回读, 无需设备侧 console)
   "$IPT" -t mangle -S "$UDP_CHAIN" 2>/dev/null | grep -q -- "-m socket --nowildcard -j RETURN" && reply_exclude=1
-  jout "{\"ok\":true,\"action\":\"status\",\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$guard_tcp,\"port_forward_guard_udp\":$guard_udp,\"reply_exclude_udp\":$reply_exclude,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\"}"
+  # [v1.0.26] WAN 防护链是否在位(只读回读)
+  "$IPT" -t filter -S INPUT 2>/dev/null | grep -q -- "-j $GUARD_CHAIN" && wg=1
+  wgn=$("$IPT" -t filter -S "$GUARD_CHAIN" 2>/dev/null | grep -c -- '-j DROP')
+  jout "{\"ok\":true,\"action\":\"status\",\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$guard_tcp,\"port_forward_guard_udp\":$guard_udp,\"reply_exclude_udp\":$reply_exclude,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\",\"wan_guard\":$wg,\"wan_guard_drop\":$wgn}"
 }
 
 ACTION="${1:-status}"

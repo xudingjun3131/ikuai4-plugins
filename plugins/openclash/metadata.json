@@ -2,14 +2,14 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.25",
+  "version": "1.0.26",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
     "ext"
   ],
   "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-  "releasenotes": "v1.0.25 透明代理私网源限定: PREROUTING 跳链只拦 RFC1918 私网源 10/8 172.16/12 192.168/16, 公网源包(WAF 透明反代 / 公网转发 / 扫描器经 NAT 进来)不再被 REDIRECT 到 7892 当成开放代理请求, 消除海量扫描型连接 / 上行放大 / CPU 内存飙高。gen_rules 与 do_apply 同步按源下发; do_remove 兼容删除旧形态无源规则与新形态带源规则, 避免升级后旧规则残留; install.sh 记录升级前透明态并在升级后自动用新脚本 apply 重建, 只读会话无需调插件写 API。保留 1.0.23 UDP 排除与 1.0.24 自定义规则叠加全部修复。",
+  "releasenotes": "v1.0.26 WAN 入站端口防护: mihomo 默认 bind-address * 加 allow-lan true 使 7890/7891/7892/7874 监听 0.0.0.0, WAN 口可直连当开放代理; 1.0.25 的 PREROUTING 私网源限定只拦公网源被 REDIRECT, 没堵 WAN 直连。本版在 filter 表建 OPENCLASH_WAN_GUARD 链, 按 wan_devs 与 config.yaml 实际端口逐条 DROP 并挂 INPUT 首位, 端口不硬编码; do_remove 幂等清理, status 新增 wan_guard 与 wan_guard_drop 只读回读。不改 mihomo 监听面, 避免 REDIRECT 把目的改为 LAN 口 IP 后只绑回环会打断透明代理。保留 1.0.23 UDP 排除 / 1.0.24 自定义规则叠加 / 1.0.25 私网源限定全部修复。",
   "arch": [
     "x86_64"
   ],
