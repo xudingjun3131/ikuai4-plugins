@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.41",
+  "version": "1.1.42",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.1.41 运维工具箱长页面可上下滚动: 群主报「脚本、使用说明等页面高度超过屏幕后下面内容看不见且不能滚动」。根因实测(真 Chromium 1280x720): .nl-tool-frame 写死 height:calc(100svh - 250px) + min-height:420px + overflow:hidden, 而 .nl-tool-grid 行是 auto, 子面板 height:100%/h-full 无法解析成定高, .nl-set--single 又是 display:block 让 .nl-set-content 长到内容高度 —— 使用说明 .nl-set-content clientHeight=scrollHeight=1525、脚本模板 ul =2487, 全被工具框 hidden 裁掉, 框外 .nl-main 只有 158px 可滚, 下半部分既无滚动条也够不着。修法: 工具箱视图给 .nl-main 加 nl-main--toolbox(flex 列 + overflow:hidden), 工具框改 flex:1 精确吃满剩余高度并 overflow:auto 兜底; .nl-tool-grid 显式 grid-template-rows:minmax(0,1fr) 让子面板定高; .nl-set--single 改定高 flex 列、.nl-set-content flex:1+min-height:0 触发自身 overflow:auto; ScriptsPanel 根补 min-h-0。视图/工具 tab 仍在 nl-app 上固定不动, 只有工具内容在框内滚动。验证: npm run build(tsc -b + vite)、go test ./...、go vet、bash -n 全过; 真 Chromium 离线实测修复后 使用说明 .nl-set-content ch=260/sh=1525/overflow=auto、scrollTop 1265 后最后一张卡 bot=517 ≤ 框底 541 可见; 脚本 ul ch=224/sh=2487、scrollTop 2263 后最后一项 bot=528 ≤ 框底 541 可见; 12 个工具 tab 逐个点击全部 nl-main--toolbox 生效且框 overflow=auto; 会话瀑布/域名洞察非工具箱视图 .nl-main 仍 overflow:auto 未回归。1.1.40 域名显示、1.1.39 两项筛选、1.1.38 ca证书安装说明及更早修复全部保留; 未改转发链路/捕获/配置/鉴权契约。",
+  "releasenotes": "v1.1.42 使用说明 → ca证书安装说明 新增安卓非 Root 改包样本 APK 下载链接: 群主要求把「安卓 NetLoom APK 的下载链接」挂进 ca证书安装说明。本版在该卡片补一段说明与链接(data-testid=android-sample-apk), 指向 https://xudingjun3131.github.io/ikuai4-plugins/android/fdroid-netloom-ca-patched.apk, 并写明「仅装用户 CA 不够, 需对目标 App 改包把 netloom-ca.pem 写进 Network Security Config」; 链接明确标注为「验证用样本」, 该样本使用临时自签 CA 与 debug 签名、非通用客户端, 实际抓某个 App 需用设备自身 CA 重新改包。CSS 补 .nl-set-link 链接样式。验证: npm run build(tsc -b + vite)、go test ./...、go vet ./...、bash -n 全过; 静态引擎 -version=1.1.42; 内嵌 WebUI bundle 标记 android-sample-apk / 下载（验证用样本） / ca证书安装说明 / fdroid-netloom-ca-patched.apk 各命中。1.1.41 工具箱长页面滚动、1.1.40 域名显示、1.1.39 两项筛选、1.1.38 ca证书安装说明及更早修复全部保留; 未改转发链路/捕获/配置/鉴权/API 契约。",
   "arch": [
     "x86_64"
   ],

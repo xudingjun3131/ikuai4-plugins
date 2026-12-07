@@ -21,6 +21,12 @@ const SECTIONS: { id: SectionId; label: string; hint: string }[] = [
   { id: "record", label: "记录范围", hint: "路径、方法、UA、JA3 与大小" },
 ]
 
+/* [v1.1.42] 安卓非 Root 改包样本 APK 的下载链接。
+   样本用临时自签 CA + debug 签名, 仅用于验证「改包后 App 能抓 HTTPS 明文」;
+   实际抓某一个 App 必须用设备自身 netloom-ca.pem 重新改包该 App。 */
+const ANDROID_SAMPLE_APK_URL =
+  "https://xudingjun3131.github.io/ikuai4-plugins/android/fdroid-netloom-ca-patched.apk"
+
 function useSettingsSnapshot(): SettingsSnapshot | null {
   const [snap, setSnap] = useState<SettingsSnapshot | null>(null)
   useEffect(() => {
@@ -217,6 +223,14 @@ export function SettingsPanel({ section }: { section: SectionId }) {
               <p className="nl-set-note">
                 按下方对应平台步骤安装并信任。安装后仍无法解密的常见原因：浏览器使用了独立证书库、App 不信任用户 CA、证书固定（Certificate Pinning）、
                 当前域名被解密范围排除。Firefox 需在“设置 → 隐私与安全 → 证书 → 查看证书 → 证书机构”中单独导入并允许标识网站。
+              </p>
+              <p className="nl-set-note">
+                安卓非 Root 要看 App 的 HTTPS 明文：仅装用户 CA 不够（Android 7+ 默认不信任用户 CA、证书固定仍生效），
+                需要对目标 App <strong>改包</strong>，把本页下载的 netloom-ca.pem 写进它的 Network Security Config。
+                改包样本 APK：
+                <a className="nl-set-link" href={ANDROID_SAMPLE_APK_URL} target="_blank" rel="noreferrer"
+                  data-testid="android-sample-apk">下载（验证用样本）</a>
+                。该样本使用临时自签 CA 与 debug 签名，不是通用客户端；实际抓某个 App 请用设备自身 CA 重新改包该 App。
               </p>
             </Card>
 
