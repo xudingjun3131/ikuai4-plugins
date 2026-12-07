@@ -98,7 +98,7 @@ ga=$(grep -n -- '-t nat -A OPENCLASH_TCP -d 203.0.113.7/32 -j RETURN' "$C" | hea
 ra=$(grep -n -- '-t nat -A OPENCLASH_TCP -p tcp -j REDIRECT' "$C" | head -1 | cut -d: -f1)
 [ -n "$ga" ] && [ -n "$ra" ] && [ "$ga" -lt "$ra" ] && ok "apply 命令序 RETURN(第 $ga 条) 早于 REDIRECT(第 $ra 条)" || bad 'apply 命令序 RETURN 未在 REDIRECT 之前'
 # LAN→公网流量仍会走到 REDIRECT(没有被保护规则全量放行)
-grep -q -- '-t nat -I PREROUTING 1 -p tcp -j OPENCLASH_TCP' "$C" && ok 'PREROUTING 跳链仍下发' || bad 'PREROUTING 跳链未下发'
+grep -q -- '-t nat -I PREROUTING 1 -p tcp -s 10.0.0.0/8 -j OPENCLASH_TCP' "$C" && ok 'PREROUTING 跳链仍下发(v1.0.25 私网源限定)' || bad 'PREROUTING 跳链未下发'
 
 # ---- 3) status 只读回读字段 ----
 out=$(bash "$SCRIPT" status 2>/dev/null)

@@ -16,6 +16,11 @@ install()
     # [autostart-fix] 框架每次开机跑 install.sh boot；new/upgrade/reinstall 是安装升级。
     # 旧版不区分类型、无条件 start → 关掉开机自启后重启仍自动起来(用户实报)。
     local type="${1-boot}"
+    # [v1.0.25] 记录升级前透明规则是否在下发态(下方 stop() 会 remove 并删 state)。
+    # 升级完成后用新脚本自动重建, 让「私网源限定」立刻生效, 同时不让透明代理
+    # 长期停留在撤除态。只读会话无法调 /api/transparent apply, 必须走安装脚本。
+    local oc_was_active=0
+    [ -f "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/transparent.state" ] && oc_was_active=1
     rm -f /tmp/iktmp/plugins/${PLUGIN_NAME}_installed
     rm -rf /usr/ikuai/www/plugins/$PLUGIN_NAME
     ln -sf $INSTALL_DIR/html /usr/ikuai/www/plugins/$PLUGIN_NAME
@@ -57,6 +62,13 @@ install()
     else
         # 新装/升级/重装: 无条件拉回运行态, 避免 502；用户随后可在页面关自启。
         /usr/ikuai/function/plugin_$PLUGIN_NAME start >/dev/null 2>&1
+    fi
+    # [v1.0.25] 升级/开机前若透明规则处于下发态, 用新脚本重建(带私网源限定)。
+    # best-effort: 失败只记日志、不阻断安装, 页面仍可手动「应用」。
+    if [ "$oc_was_active" = "1" ] && [ -f "$INSTALL_DIR/script/transparent.sh" ]; then
+        OC_DATA_DIR="$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME" OC_INSTALL_DIR="$INSTALL_DIR" \
+          /bin/bash "$INSTALL_DIR/script/transparent.sh" apply \
+          >>"$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/logs/transparent.log" 2>&1 || true
     fi
     touch /tmp/iktmp/plugins/${PLUGIN_NAME}_installed
 }

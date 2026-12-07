@@ -32,6 +32,11 @@ TCP_CHAIN=OPENCLASH_TCP
 UDP_CHAIN=OPENCLASH_UDP
 DNS_CHAIN=OPENCLASH_DNS
 BYPASS="0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4"
+# [v1.0.25] 只有 LAN(RFC1918 私网源)客户端才跳进透明链。公网源包(WAF 透明反代 /
+# 公网→公网转发 / 扫描器经 NAT 进来)从 LAN 口入时 guard_lines 的 -i wan 与
+# -d 自身 IP 都匹配不到, 旧规则会把它 REDIRECT 到 7892 当成开放代理请求 →
+# 海量扫描型连接 / 上行放大 / CPU 内存飙高。此处按源地址收敛。
+LAN_SRC="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"
 EXT_NAMES="libipt_REDIRECT.so libxt_TPROXY.so libxt_socket.so"
 
 # [v1.0.22] 端口转发(DNAT)保护。
@@ -120,19 +125,22 @@ ext_count(){
 
 # ---- 生成待校验规则集（iptables-restore --test 用，不落规则）----
 gen_rules(){
-  local redir="$1" tproxy="$2" dns="$3" d
+  local redir="$1" tproxy="$2" dns="$3" d s
   {
     printf '*nat\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n:%s - [0:0]\n' "$TCP_CHAIN" "$DNS_CHAIN"
-    printf -- '-A PREROUTING -p tcp -j %s\n' "$TCP_CHAIN"
-    printf -- '-A PREROUTING -p udp --dport 53 -j %s\n' "$DNS_CHAIN"
-    printf -- '-A PREROUTING -p tcp --dport 53 -j %s\n' "$DNS_CHAIN"
+    # [v1.0.25] 按私网源分三条跳链; 公网源不跳链, 走正常转发路径
+    for s in $LAN_SRC; do printf -- '-A PREROUTING -p tcp -s %s -j %s\n' "$s" "$TCP_CHAIN"; done
+    for s in $LAN_SRC; do
+      printf -- '-A PREROUTING -p udp --dport 53 -s %s -j %s\n' "$s" "$DNS_CHAIN"
+      printf -- '-A PREROUTING -p tcp --dport 53 -s %s -j %s\n' "$s" "$DNS_CHAIN"
+    done
     if [ "$dns" != "0" ]; then printf -- '-A %s -p udp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"; fi
     if [ "$dns" != "0" ]; then printf -- '-A %s -p tcp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"; fi
     guard_lines "$TCP_CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
     if [ "$redir" != "0" ]; then printf -- '-A %s -p tcp -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$redir"; fi
     printf 'COMMIT\n*mangle\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n' "$UDP_CHAIN"
-    printf -- '-A PREROUTING -j %s\n' "$UDP_CHAIN"
+    for s in $LAN_SRC; do printf -- '-A PREROUTING -s %s -j %s\n' "$s" "$UDP_CHAIN"; done
     printf -- '-A %s -m socket --transparent -j RETURN\n' "$UDP_CHAIN"
     # [v1.0.23] 回程/本机归属 UDP 排除: 本固件 libdir 无 libxt_conntrack.so,
     # 无法用 --ctdir REPLY(iptables-restore --test 实测 Couldn't load match),
@@ -154,11 +162,20 @@ ipt(){ "$IPT" "$@" >>"$LOG" 2>&1; }
 # ---- 撤除（幂等：跳链、链、策略路由全清）----
 do_remove(){
   ensure_libdir
-  local i
+  local i s
+  # 旧形态(无 -s): 升级前 1.0.24 及更早版本下发的规则, 必须一并清掉,
+  # 否则残留在 PREROUTING 首部会把公网源继续送进透明链。
   for i in 1 2 3 4 5 6 7 8; do ipt -t nat    -D PREROUTING -p tcp -j "$TCP_CHAIN" || break; done
   for i in 1 2 3 4 5 6 7 8; do ipt -t mangle -D PREROUTING        -j "$UDP_CHAIN" || break; done
   for i in 1 2 3 4 5 6 7 8; do ipt -t nat -D PREROUTING -p udp --dport 53 -j "$DNS_CHAIN" || break; done
   for i in 1 2 3 4 5 6 7 8; do ipt -t nat -D PREROUTING -p tcp --dport 53 -j "$DNS_CHAIN" || break; done
+  # [v1.0.25] 新形态(带 -s 私网源)
+  for s in $LAN_SRC; do
+    for i in 1 2 3 4 5 6 7 8; do ipt -t nat    -D PREROUTING -p tcp -s "$s" -j "$TCP_CHAIN" || break; done
+    for i in 1 2 3 4 5 6 7 8; do ipt -t mangle -D PREROUTING -s "$s" -j "$UDP_CHAIN" || break; done
+    for i in 1 2 3 4 5 6 7 8; do ipt -t nat -D PREROUTING -p udp --dport 53 -s "$s" -j "$DNS_CHAIN" || break; done
+    for i in 1 2 3 4 5 6 7 8; do ipt -t nat -D PREROUTING -p tcp --dport 53 -s "$s" -j "$DNS_CHAIN" || break; done
+  done
   ipt -t nat    -F "$DNS_CHAIN"; ipt -t nat    -X "$DNS_CHAIN"
   ipt -t nat    -F "$TCP_CHAIN"; ipt -t nat    -X "$TCP_CHAIN"
   ipt -t mangle -F "$UDP_CHAIN"; ipt -t mangle -X "$UDP_CHAIN"
@@ -172,7 +189,7 @@ do_remove(){
 # ---- 应用 ----
 do_apply(){
   ensure_libdir || { fail_json "无法建立 xtables 扩展目录"; return 1; }
-  local redir tproxy dns d
+  local redir tproxy dns d s
   redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port); dns=$(cfg_dns_port)
   [ -n "$redir" ]   || redir=0
   [ -n "$tproxy" ]  || tproxy=0
@@ -190,15 +207,21 @@ do_apply(){
     ipt -t nat -N "$DNS_CHAIN"
     ipt -t nat -A "$DNS_CHAIN" -p udp --dport 53 -j REDIRECT --to-ports "$dns" || { fail_json "DNS UDP 重定向失败"; return 1; }
     ipt -t nat -A "$DNS_CHAIN" -p tcp --dport 53 -j REDIRECT --to-ports "$dns" || { fail_json "DNS TCP 重定向失败"; return 1; }
-    ipt -t nat -I PREROUTING 1 -p udp --dport 53 -j "$DNS_CHAIN" || { fail_json "DNS UDP 跳链失败"; return 1; }
-    ipt -t nat -I PREROUTING 1 -p tcp --dport 53 -j "$DNS_CHAIN" || { fail_json "DNS TCP 跳链失败"; return 1; }
+    # [v1.0.25] DNS 跳链同样只拦 LAN 私网源
+    for s in $LAN_SRC; do
+      ipt -t nat -I PREROUTING 1 -p udp --dport 53 -s "$s" -j "$DNS_CHAIN" || { fail_json "DNS UDP 跳链失败"; return 1; }
+      ipt -t nat -I PREROUTING 1 -p tcp --dport 53 -s "$s" -j "$DNS_CHAIN" || { fail_json "DNS TCP 跳链失败"; return 1; }
+    done
   fi
   if [ "$redir" != "0" ]; then
     ipt -t nat -N "$TCP_CHAIN"
     apply_guards "$TCP_CHAIN" nat
     for d in $BYPASS; do ipt -t nat -A "$TCP_CHAIN" -d "$d" -j RETURN; done
     ipt -t nat -A "$TCP_CHAIN" -p tcp -j REDIRECT --to-ports "$redir" || { fail_json "REDIRECT 规则下发失败"; return 1; }
-    ipt -t nat -I PREROUTING 1 -p tcp -j "$TCP_CHAIN" || { fail_json "nat 跳链下发失败"; return 1; }
+    # [v1.0.25] 只把私网源 TCP 送进透明链
+    for s in $LAN_SRC; do
+      ipt -t nat -I PREROUTING 1 -p tcp -s "$s" -j "$TCP_CHAIN" || { fail_json "nat 跳链下发失败"; return 1; }
+    done
   fi
   if [ "$tproxy" != "0" ]; then
     "$IP" rule  add fwmark "$MARK" table "$TABLE" >>"$LOG" 2>&1
@@ -210,7 +233,10 @@ do_apply(){
     apply_guards "$UDP_CHAIN" mangle
     for d in $BYPASS; do ipt -t mangle -A "$UDP_CHAIN" -d "$d" -j RETURN; done
     ipt -t mangle -A "$UDP_CHAIN" -p udp -j TPROXY --on-port "$tproxy" --on-ip 0.0.0.0 --tproxy-mark "$MARK" || { fail_json "TPROXY 规则下发失败"; return 1; }
-    ipt -t mangle -I PREROUTING 1 -j "$UDP_CHAIN" || { fail_json "mangle 跳链下发失败"; return 1; }
+    # [v1.0.25] mangle UDP 跳链同样只拦私网源
+    for s in $LAN_SRC; do
+      ipt -t mangle -I PREROUTING 1 -s "$s" -j "$UDP_CHAIN" || { fail_json "mangle 跳链下发失败"; return 1; }
+    done
   fi
   printf 'redir=%s tproxy=%s dns=%s\n' "$redir" "$tproxy" "$dns" > "$STATE"
   log "applied redir=$redir tproxy=$tproxy"
