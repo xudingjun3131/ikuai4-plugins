@@ -123,6 +123,9 @@ func (a *App) buildAPIMux() http.Handler {
 	m.HandleFunc("DELETE /api/dashboard", a.hDashboardReset)
 	m.HandleFunc("GET /api/rules/custom", a.hCustomRulesGet)
 	m.HandleFunc("PUT /api/rules/custom", a.hCustomRulesPut)
+	// [v1.0.27] 代理端口认证(不能匿名访问)
+	m.HandleFunc("GET /api/proxy-auth", a.hProxyAuthGet)
+	m.HandleFunc("POST /api/proxy-auth/rotate", a.hProxyAuthRotate)
 
 	// 兜底: 未显式封装的 Mihomo RESTful 端点一律转发
 	m.HandleFunc("/api/clash/{path...}", a.hClashRaw)
@@ -622,8 +625,10 @@ func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(patch, "external-controller")
 	delete(patch, "secret")
+	delete(patch, "authentication")
+	delete(patch, "skip-auth-prefixes")
 	if len(patch) == 0 {
-		fail(w, 400, "external-controller 与 secret 由插件安全管理，不能修改")
+		fail(w, 400, "external-controller / secret / 代理认证由插件安全管理，不能修改")
 		return
 	}
 	// v1.0.17: 面板整块替换 dns/tun，先消毒再转发，避免把无意义的 stack=Mips、
@@ -691,7 +696,7 @@ func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
 func syncPatchToConfigFile(cfgPath string, patch map[string]any) error {
 	updates := map[string]any{}
 	for k, v := range patch {
-		if k != "external-controller" && k != "secret" {
+		if k != "external-controller" && k != "secret" && k != "authentication" && k != "skip-auth-prefixes" {
 			updates[k] = v
 		}
 	}

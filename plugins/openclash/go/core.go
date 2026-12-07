@@ -59,7 +59,7 @@ func randSecret() string {
 	return hex.EncodeToString(b)
 }
 
-func defaultConfig(port int, secret string) string {
+func defaultConfig(port int, secret, authLine string) string {
 	return fmt.Sprintf(`# OpenClash 默认配置 · 由引擎首次启动生成, 可在本插件「配置」页修改
 mixed-port: 7890
 socks-port: 7891
@@ -74,6 +74,11 @@ tcp-concurrent: true
 find-process-mode: strict
 external-controller: 127.0.0.1:%d
 secret: %s
+authentication:
+  - "%s"
+skip-auth-prefixes:
+  - 127.0.0.1/8
+  - ::1/128
 profile:
   store-selected: true
   store-fake-ip: false
@@ -107,7 +112,7 @@ sniffer:
 proxies: []
 rules:
   - MATCH,DIRECT
-`, port, secret)
+`, port, secret, authLine)
 }
 
 // EnsureConfig 保证 config.yaml 存在且 secret 已固定(重启不变)。
@@ -118,11 +123,16 @@ func (c *Core) EnsureConfig() error {
 }
 
 func (c *Core) ensureConfigLocked() error {
+	// [v1.0.27] 代理端口认证凭据由插件管理, 升级后首次启动即注入已有 config.yaml。
+	cred, err := EnsureProxyAuth(c)
+	if err != nil {
+		return err
+	}
 	b, err := os.ReadFile(c.ConfigPath)
 	if os.IsNotExist(err) {
 		secret := randSecret()
 		c.setSecret(secret)
-		return os.WriteFile(c.ConfigPath, []byte(defaultConfig(c.CorePort, secret)), 0o644)
+		return os.WriteFile(c.ConfigPath, []byte(defaultConfig(c.CorePort, secret, proxyAuthLine(cred))), 0o644)
 	}
 	if err != nil {
 		return err
@@ -135,9 +145,16 @@ func (c *Core) ensureConfigLocked() error {
 		m = map[string]any{}
 	}
 	s, _ := m["secret"].(string)
+	changed := false
 	if s == "" {
 		s = randSecret()
 		m["secret"] = s
+		changed = true
+	}
+	if injectionForYAML(m, cred) {
+		changed = true
+	}
+	if changed {
 		out, err := yaml.Marshal(m)
 		if err != nil {
 			return err
@@ -301,6 +318,15 @@ func (c *Core) Reload() error {
 
 // SaveConfig 校验 -> 备份 -> 落盘 -> 重载。
 func (c *Core) SaveConfig(text string, reload bool) error {
+	// [v1.0.27] 任何配置保存/重建路径都不得丢掉代理认证。
+	if cred, err := EnsureProxyAuth(c); err == nil {
+		var m map[string]any
+		if yaml.Unmarshal([]byte(text), &m) == nil && m != nil && injectionForYAML(m, cred) {
+			if merged, e := yaml.Marshal(m); e == nil {
+				text = string(merged)
+			}
+		}
+	}
 	out, err := c.TestConfigText(text)
 	if err != nil {
 		return fmt.Errorf("%v\n%s", err, out)

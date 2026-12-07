@@ -96,6 +96,14 @@
   .btn.danger{background:#d94a4a;border-color:#d94a4a;color:#fff}
   .btn.danger:hover{filter:brightness(.94)}
   textarea.in.code{width:100%;min-height:180px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.6}
+  /* [v1.0.27] 自定义规则选择弹窗 */
+  .oc-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:50}
+  .oc-dialog{background:#fff;border-radius:10px;padding:20px 22px;width:min(520px,92vw);box-shadow:0 12px 40px rgba(0,0,0,.25)}
+  .oc-dialog h3{margin:0 0 12px;font-size:16px}
+  .oc-dialog .row{margin:10px 0;display:flex;align-items:center;gap:8px}
+  .oc-dialog .lb{min-width:80px}
+  .oc-dialog .in{flex:1}
+  .oc-dialog code{background:#f3f4f6;padding:2px 6px;border-radius:4px;word-break:break-all}
 </style>
 </head>
 <body>
@@ -115,6 +123,13 @@
 
   <!-- 概览 -->
   <div v-show="tab==='home'">
+    <div class="card">
+      <h2>代理认证 <span class="hint" style="font-weight:400">（不能匿名访问）</span></h2>
+      <p class="hint">{{ authNote }}</p>
+      <div class="row"><label class="lb">用户名</label><input class="in" readonly :value="auth.user"></div>
+      <div class="row"><label class="lb">密码</label><input class="in" readonly :value="auth.pass"></div>
+      <div class="row"><button class="btn" @click="rotateAuth">重置凭据</button><span class="hint" style="margin:0">重置后需更新所有显式代理客户端</span></div>
+    </div>
     <div class="card">
       <h2>运行状态</h2>
       <div class="grid">
@@ -234,20 +249,45 @@
     </div>
   </div>
 
-  <!-- 自定义规则（叠加在订阅之上） -->
+  <!-- 自定义规则（叠加在订阅之上）· v1.0.27 选择弹窗 -->
   <div v-show="tab==='rules'">
     <div class="card">
-      <h2>自定义规则</h2>
-      <p class="hint">每行一条，<b>置顶优先命中</b>；单独保存，订阅更新不会覆盖。保存后插件会用「自定义 ++ 订阅规则」重建 config.yaml 并校验、热重载内核。</p>
-      <p class="hint">示例：<code>DOMAIN-SUFFIX,example.com,DIRECT</code>　<code>DOMAIN-KEYWORD,google,PROXY</code>　<code>DOMAIN,exact.example.com,DIRECT</code>　<code>GEOIP,CN,DIRECT</code>　<code>MATCH,PROXY</code></p>
-      <p class="hint">域名开头用 <code>DOMAIN-SUFFIX</code>（后缀）或 <code>DOMAIN-KEYWORD</code>（关键字）；<code>DIRECT</code> 直连、<code>PROXY</code> 走代理（策略组名按订阅里的组填写）。</p>
-      <textarea class="in code" v-model="customRulesText" spellcheck="false" placeholder="DOMAIN-SUFFIX,example.com,DIRECT"></textarea>
-      <div class="row" style="margin-top:10px">
-        <span class="hint" style="margin:0">自定义 {{ customRulesCount }} 条 · 订阅规则 {{ customRulesSubCount }} 条（只读，由订阅更新维护）</span>
-        <button class="btn primary" :disabled="customRulesBusy" @click="saveCustomRules">保存并热重载</button>
-        <button class="btn" :disabled="customRulesBusy" @click="loadCustomRules">重新载入</button>
+      <h2>自定义规则 <span class="hint" style="font-weight:400">（置顶优先命中，订阅更新不覆盖）</span></h2>
+      <p class="hint">不用手写语法：点「添加规则」，选类型、填域名、选直连/代理即可。自定义 {{ customRulesCount }} 条 · 订阅规则 {{ customRulesSubCount }} 条（只读，由订阅更新维护）。</p>
+      <div class="row" style="margin:10px 0">
+        <button class="btn primary" @click="openRuleDlg(-1)">+ 添加规则</button>
+        <button class="btn" :disabled="customRulesBusy" @click="saveCustomRules">保存并热重载</button>
+        <button class="btn" @click="loadCustomRules">重新载入</button>
+        <label style="margin-left:auto;font-size:13px"><input type="checkbox" v-model="ruleRawMode"> 高级：直接编辑文本</label>
       </div>
-      <p class="hint">清空自定义块即只使用订阅规则；<code>#</code> 开头的注释行会被忽略。非法规则由 <code>mihomo -t</code> 整条拒绝，不落盘。</p>
+      <div v-if="!ruleRawMode">
+        <table v-if="ruleItems.length">
+          <thead><tr><th>类型</th><th>匹配值</th><th>动作</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="(it,i) in ruleItems" :key="i">
+            <td>{{ it.typeLabel || it.type }}</td><td>{{ it.value || '-' }}</td><td>{{ it.action }}</td>
+            <td><button class="btn" @click="openRuleDlg(i)">编辑</button>
+                <button class="btn" :disabled="i===0" @click="moveRule(i,-1)">↑</button>
+                <button class="btn" :disabled="i===ruleItems.length-1" @click="moveRule(i,1)">↓</button>
+                <button class="btn danger" @click="removeRule(i)">删除</button></td>
+          </tr></tbody>
+        </table>
+        <p v-else class="hint">还没有自定义规则。点「+ 添加规则」，例如让 example.com 走直连：类型选「域名后缀」、值填 example.com、动作选 DIRECT。</p>
+      </div>
+      <textarea v-else class="in code" v-model="customRulesText" spellcheck="false" placeholder="DOMAIN-SUFFIX,example.com,DIRECT"></textarea>
+      <p class="hint">清空自定义块即只使用订阅规则；非法规则由 <code>mihomo -t</code> 整条拒绝，不落盘。</p>
+    </div>
+    <div v-if="ruleDlg" class="oc-mask" @click.self="ruleDlg=false">
+      <div class="oc-dialog">
+        <h3>{{ ruleEditIdx<0 ? '添加' : '编辑' }}自定义规则</h3>
+        <div class="row"><label class="lb">规则类型</label>
+          <select class="in" v-model="ruleForm.type"><option v-for="t in ruleTypes" :key="t.v" :value="t.v">{{ t.label }}</option></select></div>
+        <p class="hint">{{ ruleTypeHint }}</p>
+        <div class="row"><label class="lb">匹配值</label><input class="in" v-model="ruleForm.value" :placeholder="ruleValuePlaceholder" :disabled="ruleForm.type==='MATCH'"></div>
+        <div class="row"><label class="lb">动作</label><input class="in" v-model="ruleForm.action" list="ocActions" placeholder="DIRECT / REJECT / 策略组名">
+          <datalist id="ocActions"><option value="DIRECT"></option><option value="REJECT"></option><option v-for="g in ruleGroups" :key="g" :value="g"></option></datalist></div>
+        <p class="hint">生成：<code>{{ rulePreview }}</code></p>
+        <div class="row" style="margin-top:12px"><button class="btn primary" @click="confirmRule">确定</button><button class="btn" @click="ruleDlg=false">取消</button></div>
+      </div>
     </div>
   </div>
 
@@ -406,6 +446,16 @@ new Vue({
             {id:'tp',name:'流量接管'},{id:'logs',name:'日志'},{id:'backup',name:'备份'},{id:'adv',name:'高级'}],
       tab:'home', msg:'', msgOk:true,
       dashInfo:{}, dashBusy:false, customRulesText:'', customRulesCount:0, customRulesSubCount:0, customRulesBusy:false,
+      auth:{user:'',pass:''}, authNote:'',
+      ruleRawMode:false, ruleItems:[], ruleDlg:false, ruleEditIdx:-1, ruleGroups:[],
+      ruleForm:{type:'DOMAIN-SUFFIX',value:'',action:'DIRECT'},
+      ruleTypes:[{v:'DOMAIN-SUFFIX',label:'域名后缀',hint:'匹配该域名及其所有子域，最常用。例：example.com',ph:'example.com'},
+                 {v:'DOMAIN-KEYWORD',label:'域名关键字',hint:'域名中含此字符串即命中。例：google',ph:'google'},
+                 {v:'DOMAIN',label:'完整域名',hint:'精确匹配这一个域名。例：exact.example.com',ph:'exact.example.com'},
+                 {v:'GEOSITE',label:'站点分类',hint:'按内置站点分类匹配。例：cn / google / microsoft',ph:'cn'},
+                 {v:'GEOIP',label:'国家 IP',hint:'按目标 IP 归属国家匹配。例：CN / US',ph:'CN'},
+                 {v:'IP-CIDR',label:'IP 段',hint:'按目标 IP 段匹配。例：192.168.1.0/24',ph:'192.168.1.0/24'},
+                 {v:'MATCH',label:'兜底(所有未命中)',hint:'放在最后匹配所有未命中流量，无需填匹配值',ph:''}],
       status:0, autostart:false, apiUp:false, coreRunning:false, version:'-', coreVersion:'-',
       apiPort:19091, corePort:9090, uptime:0, subs:[], cfg:{}, settings:{auto_update_minutes:720,dashboard:'metacubexd',convert_url:'',user_agent:'clash-verge/v1.7.0'},
       ports:{apiPort:19091,corePort:9090},
@@ -419,9 +469,12 @@ new Vue({
   },
   computed:{
     apiBase(){ return '/plugin_proxy/openclash'; },
-    dashMxd(){ return this.apiBase + '/ui/'; }
+    dashMxd(){ return this.apiBase + '/ui/'; },
+    ruleTypeHint(){ for(var i=0;i<this.ruleTypes.length;i++) if(this.ruleTypes[i].v===this.ruleForm.type) return this.ruleTypes[i].hint; return ''; },
+    ruleValuePlaceholder(){ for(var i=0;i<this.ruleTypes.length;i++) if(this.ruleTypes[i].v===this.ruleForm.type) return this.ruleTypes[i].ph; return ''; },
+    rulePreview(){ var f=this.ruleForm,v=(f.value||'').trim(),a=(f.action||'').trim(); return f.type==='MATCH'?('MATCH,'+(a||'DIRECT')):(f.type+','+(v||'example.com')+','+(a||'DIRECT')); }
   },
-  mounted(){ this.refreshAll(); this.loadDashInfo(); this.loadTp(); this.loadCustomRules(); this.timer=setInterval(()=>this.loadStatus(),15000); },
+  mounted(){ this.refreshAll(); this.loadDashInfo(); this.loadTp(); this.loadCustomRules(); this.loadAuth(); this.loadGroups(); this.timer=setInterval(()=>this.loadStatus(),15000); },
   beforeDestroy(){ clearInterval(this.timer); },
   methods:{
     clearPanelCache(){
@@ -720,11 +773,49 @@ new Vue({
       });
     },
     refreshSub(){ var self=this; this.call('refresh_sub',{},()=>self.note('已触发 refresh_sub')); },
+    loadAuth(){ var self=this; this.jget('/api/proxy-auth').then(function(d){ self.auth={user:(d&&d.user)||'',pass:(d&&d.pass)||''}; self.authNote=(d&&d.note)||''; }).catch(function(){}); },
+    rotateAuth(){ var self=this; if(!window.confirm('重置后现有显式代理客户端需更新用户名密码，确定？'))return;
+      self.api('/api/proxy-auth/rotate',{method:'POST'}).then(function(r){return self.parseResp(r)})
+        .then(function(d){ self.auth={user:d.user,pass:d.pass}; self.note('代理认证已重置并热重载'); })
+        .catch(function(e){ self.note('重置失败: '+e,false); }); },
+    loadGroups(){ var self=this; this.jget('/api/status').then(function(d){ self.ruleGroups=(((d&&d.config)||{}).group_names||[]).slice(); }).catch(function(){ self.ruleGroups=[]; }); },
+    parseRuleText(text){ var out=[],known={},i;
+      for(i=0;i<this.ruleTypes.length;i++) known[this.ruleTypes[i].v]=1;
+      (text||'').split('\n').forEach(function(line){ var s=line.trim(); if(!s)return;
+        if(s.charAt(0)==='#'){ out.push({type:'#',typeLabel:'注释',value:s,action:'',raw:s}); return; }
+        var p=s.split(','),t=(p[0]||'').trim().toUpperCase();
+        if(known[t] && (t==='MATCH'?(p.length>=2&&p.length<=2):(p.length===3))){
+          out.push({type:t,typeLabel:'',value:t==='MATCH'?'':(p[1]||'').trim(),action:(t==='MATCH'?p[1]:p[2]||'').trim(),raw:s});
+        } else { out.push({type:'RAW',typeLabel:'原样',value:s,action:'',raw:s}); }
+      }); return out; },
+    serializeRules(){ return this.ruleItems.map(function(it){
+      if(it.type==='RAW'||it.type==='#') return it.raw;
+      return it.type==='MATCH'?('MATCH,'+it.action):(it.type+','+it.value+','+it.action);
+    }).join('\n'); },
+    syncRuleText(){ this.customRulesText=this.serializeRules();
+      this.customRulesCount=this.ruleItems.filter(function(x){return x.type!=='#'&&x.type!=='RAW'}).length; },
+    openRuleDlg(idx){ this.ruleEditIdx=idx;
+      if(idx<0){ this.ruleForm={type:'DOMAIN-SUFFIX',value:'',action:'DIRECT'}; }
+      else { var it=this.ruleItems[idx],adv=(it.type==='RAW'||it.type==='#');
+        this.ruleForm={type:adv?'DOMAIN-SUFFIX':it.type,value:adv?'':it.value,action:it.action||'DIRECT'}; }
+      this.ruleDlg=true; },
+    confirmRule(){ var f=this.ruleForm,t=f.type,v=(f.value||'').trim(),a=(f.action||'').trim();
+      if(t!=='MATCH'&&!v){ this.note('请填匹配值',false); return; }
+      if(!a){ this.note('请填动作（DIRECT / REJECT / 策略组名）',false); return; }
+      if(v.indexOf(',')>=0||a.indexOf(',')>=0){ this.note('匹配值和动作不能含逗号',false); return; }
+      var raw=t==='MATCH'?('MATCH,'+a):(t+','+v+','+a);
+      var item={type:t,typeLabel:'',value:t==='MATCH'?'':v,action:a,raw:raw};
+      if(this.ruleEditIdx<0) this.ruleItems.push(item); else this.ruleItems.splice(this.ruleEditIdx,1,item);
+      this.ruleDlg=false; this.syncRuleText(); },
+    removeRule(i){ this.ruleItems.splice(i,1); this.syncRuleText(); },
+    moveRule(i,d){ var j=i+d; if(j<0||j>=this.ruleItems.length)return;
+      var x=this.ruleItems[i]; this.ruleItems.splice(i,1); this.ruleItems.splice(j,0,x); this.syncRuleText(); },
     loadCustomRules(){ var self=this; this.jget('/api/rules/custom').then(function(d){
       self.customRulesText=(d&&d.text)||''; self.customRulesCount=(d&&d.count)||0; self.customRulesSubCount=(d&&d.subCount)||0;
+      self.ruleItems=self.parseRuleText(self.customRulesText);
     }).catch(function(e){ self.note('规则载入失败: '+e,false); }); },
-    saveCustomRules(){ var self=this; self.customRulesBusy=true;
-      self.api('/api/rules/custom',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:self.customRulesText})})
+    saveCustomRules(){ var self=this; var txt=self.ruleRawMode?self.customRulesText:self.serializeRules(); self.customRulesBusy=true;
+      self.api('/api/rules/custom',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:txt})})
         .then(function(r){ return self.parseResp(r); })
         .then(function(d){ self.note((d&&d.message)||'自定义规则已保存'); self.loadCustomRules(); self.customRulesBusy=false; })
         .catch(function(e){ self.note('保存失败: '+e,false); self.customRulesBusy=false; }); },
