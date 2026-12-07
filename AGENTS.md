@@ -776,3 +776,12 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 - **P1-a/P1-d**：Transport `MaxIdleConns=256`/`MaxIdleConnsPerHost=32`（默认 2 会反复 TLS 握手）；`hasSubscribers()` 为假时 Add/Update 不 clone 完整 body，history 直接传 store 内值（`historyMeta` 在副本上剥 body，安全）。
 - **验证纪律**：4 项回归测试先真实 FAIL 再 PASS；全量 `go test`/`vet`/`-race` 绿；本机严格 A/B 同 216MiB 流量 `numGC 24→7`、`totalAlloc 110→22.4MiB`、`cpuJiff 82→56`、RSS 31.6→23.5MB。真机 1.1.46 契约回读全通过、现场 `paused` 还原。
 - **边界**：版本链 1.1.45→1.1.46 前移会打断测试侧在跑的 1.1.45 验收，按 §24 旧版 PASS 不迁移，需以 1.1.46 重跑。未做：CA leaf LRU、规则链只读快照、WS 增量节流、真机默认 turbo、ring 索引。交付文档 `/opt/ikuai4/NETLOOM-1.1.46-PERF-OPT-DELIVERY-2026-12-07.md`，gh-pages `1.1.46/Build202612070713`。
+
+## 2026-12-07 NetLoom v1.1.47 移除 CA 说明页示例 APK 下载（commit c4a3ec6）
+
+- **决策依据**：核实确认非 Root 安卓**装任何插件 APK 都不能让其它 App 信任 CA**（Android 7+ targetSdk≥24 只信系统 CA；系统证书目录只读，14+ 在不可变 APEX；`DevicePolicyManager.installCaCert` 装的仍是用户 CA 且需 Device Owner）。1.1.42 挂的改包样本 APK 用 TEMP 自签 CA + debug 签名、非设备 CA，留着误导，群主指令删除。
+- **改动**：删 `ANDROID_SAMPLE_APK_URL`、`<a data-testid="android-sample-apk">` 及样本句、`.nl-set-link` 专用 CSS；删 `build.py` 里 `android/` 拷进发布目录的逻辑与仓库顶层 `android/` 四个资产。保留其余平台说明与顶部唯一「CA 证书」按钮。页面补一句准确说明「非 Root 下不存在装一个插件 APK 就让其它 App 信任 CA 的方案；本页不提供任何 APK 下载」。
+- **勿重蹈**：以后再有人提「装个 APK 让别的 App 认 CA」，直接按 OS 信任模型否掉，别再出样本包挂页面。本地交付件 `/opt/ikuai4/netloom-android-nonroot/deliver/` 与历史测试报告不改（历史记录不追改）。
+- **验证纪律**：改前端必须 `npm run build` → 整目录拷 `internal/webui/dist/` → `make build-go`；真 Chromium E2E 反向断言全页 `.apk` 链接数 0、只剩 HAR+CA 两个 `<a>`、六平台段落仍在、`pageerror=[]`。真机回读 bundle 名 `index-DPkgNQym.js` 与本地同文件 sha256 一致，避免「本地验了设备还是旧 bundle」。
+- **升级异常**：`upgrade_online` 可能返回 `code:2005 failed to wait for process: timeout` 但安装已在后台完成——先等 25s 复核 `/api/health`/`pgstore installed`/设备 metadata 三方，**别立刻盲目重试**。
+- 交付文档 `/opt/ikuai4/NETLOOM-1.1.47-CA-APK-LINK-REMOVAL-2026-12-07.md`；gh-pages `1.1.47/Build202612070806`，`/android/` 直链 404。版本链前移到 1.1.47，§24 旧版 PASS 不迁移。
