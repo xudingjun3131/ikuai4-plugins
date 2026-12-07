@@ -97,6 +97,10 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
+		// [perf-opt P1-a] 默认 MaxIdleConnsPerHost=2 在高并发多域名下会反复
+		// 拆连重建(TCP+TLS 双握手), 是 HTTPS 突发 CPU 的主因之一。
+		MaxIdleConns:        256,
+		MaxIdleConnsPerHost: 32,
 		ForceAttemptHTTP2:     true,
 		TLSClientConfig: &tls.Config{
 			MinVersion:         tls.VersionTLS12,

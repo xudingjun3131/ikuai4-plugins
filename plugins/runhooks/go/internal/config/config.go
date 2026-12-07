@@ -17,6 +17,9 @@ const (
 	DefaultMaxFlows  = 5000
 	DefaultMaxBody   = 1 << 20 // 1048576
 	DefaultBPMax     = 32
+	// [perf-opt P0-a] 环缓冲 body/payload 累计字节上限。默认 128MiB,
+	// 防止默认 5000 条 × 2MiB = 9.8GiB 在 1.8GB 设备上 OOM。
+	DefaultMaxStoreBytes = 128 << 20
 )
 
 // Config is the process runtime configuration (CLI boundary).
@@ -26,6 +29,7 @@ type Config struct {
 	DataDir       string
 	MaxFlows      int
 	MaxBody       int64
+	MaxStoreBytes int64
 	BPMax         int
 	BPTimeout     time.Duration
 	ScriptTimeout time.Duration
@@ -46,6 +50,7 @@ func Defaults() Config {
 		DataDir:       defaultDataDir(),
 		MaxFlows:      DefaultMaxFlows,
 		MaxBody:       DefaultMaxBody,
+		MaxStoreBytes: DefaultMaxStoreBytes,
 		BPMax:         DefaultBPMax,
 		BPTimeout:     60 * time.Second,
 		ScriptTimeout: 100 * time.Millisecond,
@@ -72,6 +77,7 @@ func Parse(fs *flag.FlagSet, args []string) (Config, error) {
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory (CA, store)")
 	fs.IntVar(&cfg.MaxFlows, "max-flows", cfg.MaxFlows, "max in-memory capture flows")
 	fs.Int64Var(&cfg.MaxBody, "max-body", cfg.MaxBody, "max captured body bytes per message")
+	fs.Int64Var(&cfg.MaxStoreBytes, "max-store-bytes", cfg.MaxStoreBytes, "max total captured body/payload bytes retained in memory (0=unbounded)")
 	fs.IntVar(&cfg.BPMax, "bp-max", cfg.BPMax, "max concurrent breakpoints")
 	fs.DurationVar(&cfg.BPTimeout, "bp-timeout", cfg.BPTimeout, "breakpoint wait timeout")
 	fs.DurationVar(&cfg.ScriptTimeout, "script-timeout", cfg.ScriptTimeout, "script execution timeout")
@@ -94,6 +100,9 @@ func Parse(fs *flag.FlagSet, args []string) (Config, error) {
 	if cfg.Turbo {
 		if cfg.MaxBody == DefaultMaxBody {
 			cfg.MaxBody = 64 << 10 // 64KiB
+		}
+		if cfg.MaxStoreBytes == DefaultMaxStoreBytes {
+			cfg.MaxStoreBytes = 32 << 20 // 32MiB
 		}
 		if cfg.MaxFlows == DefaultMaxFlows {
 			cfg.MaxFlows = 1000

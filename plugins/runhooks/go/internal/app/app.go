@@ -66,6 +66,8 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		return nil, fmt.Errorf("app: ca: %w", err)
 	}
 	sink := store.New(cfg.MaxFlows)
+	// [perf-opt P0-a] 稳态内存封顶，覆盖默认 5000×2MiB 的 OOM 风险。
+	sink.SetByteBudget(cfg.MaxStoreBytes)
 	hist, err := store.NewHistory(cfg.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("app: history: %w", err)

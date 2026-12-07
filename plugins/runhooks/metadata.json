@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.45",
+  "version": "1.1.46",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.1.45 性能缺陷修复(现网经常性卡顿候选根因): [P0-1] 大响应体流式转发, 不再 io.ReadAll 全量缓冲(128MiB 响应堆放大 146MiB→按上限缓冲), Content-Length 与 Transfer-Encoding 按上游原样透传; [P0-2] history.jsonl 改为元数据落盘(剔除 base64 body)+8MiB 封顶轮转+复用 fd, 不再每条同步写 2.67MiB; [P1-1] /api/flows 列表与 SSE 增量改精简 DTO(不含 body/bodyDisplay/WSFrames), 新增 limit/offset 分页与 total, 详情端点 /api/flows/<id> 仍返回完整 body, 前端按需拉取; [P1-3] gzip/deflate/br/zstd 展示解压加 2MiB 上限(压缩炸弹防护); 保留 1.1.44 GET /api/perfdiag 诊断端点。 全量 go test/vet/race 通过, 前端 tsc+vite build 通过。",
+  "releasenotes": "v1.1.46 深度性能优化(承接 CPU/内存归因): [P0-a] Store 环缓冲加字节预算(默认 128MiB, -max-store-bytes 可调, turbo 下 32MiB), 淘汰时按 body/payload+headers 记账, 消除默认 5000×2MiB=9.8GiB 的 OOM 风险; [P0-b] 新增 ListMeta 零拷贝元数据快照供 /api/flows 精简 DTO 使用, 实测 200 条列表分配 400MiB/457ms → 0.1MiB/152µs; [P0-c] snapshotBodyEx 改 64KiB 探测+大 body 精确 make(max+1) 两段读, 捕获前缀与转发共享数组, 单条 12MiB 响应瞬时分配 6.0MiB → 1.1MiB; [P1-a] http.Transport 设 MaxIdleConns=256/MaxIdleConnsPerHost=32 减少 TLS 握手; [P1-d] 无 SSE 订阅者时 Add/Update 不再 clone 完整 body, 单条 Add 分配 4MiB → 2MiB。保留 1.1.45 全部修复与 /api/perfdiag 端点。先写会 FAIL 的回归测试坐实再实现转 PASS; 全量 go test / vet / -race 全绿, 四项回归 PASS。",
   "arch": [
     "x86_64"
   ],

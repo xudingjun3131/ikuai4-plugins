@@ -22,7 +22,65 @@ type Store struct {
 	subMu  sync.RWMutex
 	subs   map[uint64]EventHandler
 	subSeq atomic.Uint64
+
+	maxBytes  int64 // [perf-opt P0-a] 环缓冲字节预算(0=不限)
+	usedBytes int64
 }
+
+// [perf-opt P0-a] SetByteBudget 设置环缓冲的 body/payload 累计字节上限。
+// 置 0 表示只按条数淘汰(旧行为)。设置时立即按新预算淘汰已有条目。
+func (s *Store) SetByteBudget(n int64) {
+	if n < 0 { n = 0 }
+	s.mu.Lock()
+	s.maxBytes = n
+	s.evictLocked()
+	s.mu.Unlock()
+}
+
+// Bytes 报告当前环缓冲内 body/payload 累计字节(受 mu 保护)。
+func (s *Store) Bytes() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.usedBytes
+}
+
+// [perf-opt P0-b] ListMeta 返回仅含元数据的浅快照: 不复制 Body/Headers/WSFrames,
+// 供 /api/flows 精简 DTO 与筛选使用。调用方必须只读(Headers/Tags 与 store 共享)。
+// 详情端点仍走 Get() 的完整 cloneFlow。
+func (s *Store) ListMeta(filter Filter) []Flow {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Flow, 0, len(s.order))
+	for _, id := range s.order {
+		f := s.byID[id]
+		if f == nil { continue }
+		if !matchFilter(f, filter) { continue }
+		cp := *f
+		cp.Request.Body = nil
+		cp.Response.Body = nil
+		cp.WSFrames = nil
+		out = append(out, cp)
+	}
+	return out
+}
+
+func flowBytes(f Flow) int64 {
+	n := int64(len(f.Request.Body) + len(f.Response.Body))
+	for i := range f.WSFrames { n += int64(len(f.WSFrames[i].Payload)) }
+	// headers map / 结构体 / tags 的保守固定开销：全是小 body 时预算也不能失效。
+	n += int64(len(f.Request.Headers)+len(f.Response.Headers)) * 128
+	n += 1024
+	return n
+}
+
+// hasSubscribers 供 Add/Update 判断是否需要构造完整快照(无订阅者时省一次深拷贝)。
+func (s *Store) hasSubscribers() bool {
+	s.subMu.RLock()
+	n := len(s.subs)
+	s.subMu.RUnlock()
+	return n > 0
+}
+
 
 func (s *Store) SetHistory(h *History) { s.hist = h }
 
@@ -52,16 +110,22 @@ func (s *Store) Add(f Flow) (FlowID, bool) {
 		f.Tags = append([]string(nil), f.Tags...)
 	}
 	cp := f
+	// [perf-opt P0-a] 先记账再淘汰, 保证新 flow 自身也计入预算判断。
+	s.usedBytes += flowBytes(cp)
 	s.evictLocked()
 	s.byID[cp.ID] = &cp
 	s.order = append(s.order, cp.ID)
 	id := cp.ID
-	notify := cloneFlow(&cp)
 	s.mu.Unlock()
+	// [perf-opt] history 只需元数据, 传 store 内的值即可(historyMeta 在副本上剥离 body)。
 	if s.hist != nil {
-		_ = s.hist.Append(notify)
+		_ = s.hist.Append(cp)
 	}
-	s.publish(Event{Type: EventFlowAdded, Flow: &notify})
+	// [perf-opt P1-d] 无 SSE 订阅者时不必 clone 一份完整 body 再丢弃。
+	if s.hasSubscribers() {
+		notify := cloneFlow(&cp)
+		s.publish(Event{Type: EventFlowAdded, Flow: &notify})
+	}
 	return id, true
 }
 
@@ -77,13 +141,18 @@ func (s *Store) Update(id FlowID, mut func(*Flow)) bool {
 		s.mu.Unlock()
 		return false
 	}
+	before := flowBytes(*f)
 	mut(f)
 	if f.Tags != nil {
 		f.Tags = append([]string(nil), f.Tags...)
 	}
-	notify := cloneFlow(f)
+	s.usedBytes += flowBytes(*f) - before
+	if s.usedBytes < 0 { s.usedBytes = 0 }
 	s.mu.Unlock()
-	s.publish(Event{Type: EventFlowUpdated, Flow: &notify})
+	if s.hasSubscribers() {
+		notify := cloneFlow(f)
+		s.publish(Event{Type: EventFlowUpdated, Flow: &notify})
+	}
 	return true
 }
 
@@ -120,6 +189,7 @@ func (s *Store) Clear() {
 	s.mu.Lock()
 	s.order = s.order[:0]
 	clear(s.byID)
+	s.usedBytes = 0
 	s.mu.Unlock()
 	s.publish(Event{Type: EventCleared})
 }
@@ -144,9 +214,13 @@ func (s *Store) Len() int {
 }
 
 func (s *Store) evictLocked() {
-	for len(s.order) >= s.max {
+	for len(s.order) > 0 && (len(s.order) >= s.max || (s.maxBytes > 0 && s.usedBytes > s.maxBytes)) {
 		old := s.order[0]
 		s.order = s.order[1:]
+		if f := s.byID[old]; f != nil {
+			s.usedBytes -= flowBytes(*f)
+			if s.usedBytes < 0 { s.usedBytes = 0 }
+		}
 		delete(s.byID, old)
 	}
 }

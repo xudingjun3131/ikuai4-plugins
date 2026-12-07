@@ -32,23 +32,51 @@ func snapshotBodyEx(r io.ReadCloser, max int64, declaredLen int64) (
 	if max < 0 {
 		max = 0
 	}
-	// 用 LimitReader+ReadAll 而非 make([]byte,max+1): 后者在默认 max=1MiB 时
-	// 会给「每个」请求预分配 1MiB, 高 QPS 下反而制造新灾难。ReadAll 按需增长,
-	// 小 body 只分配实际字节, 大 body 才到 max+1。读到 max+1 即 LimitReader EOF。
-	head, readErr := io.ReadAll(io.LimitReader(r, max+1))
-	if readErr != nil {
+	// [perf-opt P0-c] 两段精确读, 取代 io.ReadAll(LimitReader):
+	//   旧法对每条大 body 从 512B 倍增到 2MiB 容量, 累计 ~6MiB 瞬时垃圾(实测),
+	//   高 QPS 下 GC 反复扫描。新法先用 64KiB 小探测——绝大多数请求在此结束,
+	//   只分配 64KiB + 实际长度的精确拷贝; 确认是大 body 后才一次性 make(max+1)
+	//   精确读满, 不再倍增。captured 与 forward 前缀共享同一数组, 省一次 1MiB 拷贝。
+	const probeChunk = 64 << 10
+	probeCap := max
+	if probeCap > probeChunk { probeCap = probeChunk }
+	probe := make([]byte, probeCap+1)
+	pn, perr := io.ReadFull(r, probe)
+	if perr != nil && perr != io.EOF && perr != io.ErrUnexpectedEOF {
 		_ = r.Close()
-		return http.NoBody, nil, false, 0, false, readErr
+		return http.NoBody, nil, false, 0, false, perr
 	}
-	n := len(head)
-	if int64(n) <= max {
-		// 小 body: 全量已在 head 中, 保持旧行为(零回归, CL 改写用精确 size)。
+	probe = probe[:pn]
+	if perr != nil {
+		// 流在探测段内结束 → 完整小 body(保持旧行为, CL 改写用精确 size)
 		_ = r.Close()
-		all := append([]byte(nil), head...)
+		all := append([]byte(nil), probe...)
 		return io.NopCloser(bytes.NewReader(all)), all, false, int64(len(all)), false, nil
 	}
-	// 大 body: captured = 前 max 字节; forward = 已读 head + 剩余流(流式)。
-	cap := append([]byte(nil), head[:max]...)
+	var head []byte
+	if int64(pn) > max {
+		// probeCap == max：探测段已读满 max+1, 已是 truncated 大 body
+		head = probe
+	} else {
+		// 大 body(>64KiB)：一次性精确分配 max+1，避免倍增垃圾
+		head = make([]byte, max+1)
+		copy(head, probe)
+		rn, rerr := io.ReadFull(r, head[pn:])
+		head = head[:pn+rn]
+		if rerr != nil && rerr != io.EOF && rerr != io.ErrUnexpectedEOF {
+			_ = r.Close()
+			return http.NoBody, nil, false, 0, false, rerr
+		}
+		if rerr != nil {
+			// 流在 max+1 之前结束 → 仍是完整小 body
+			_ = r.Close()
+			all := append([]byte(nil), head...)
+			return io.NopCloser(bytes.NewReader(all)), all, false, int64(len(all)), false, nil
+		}
+	}
+	// 走到这里: len(head) == max+1, truncated 大 body。
+	// 三索引切片限制 cap，避免后续任何 append 覆写转发前缀的最后一个字节。
+	cap := head[:max:max]
 	forward = &multiReadCloser{Reader: io.MultiReader(bytes.NewReader(head), r), closer: r}
 	if declaredLen >= 0 {
 		size = declaredLen

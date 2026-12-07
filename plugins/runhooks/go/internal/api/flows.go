@@ -25,7 +25,8 @@ func listFlowsHandler(sink *store.Store) http.HandlerFunc {
 			writeJSON(w, http.StatusOK, flowsResponse{Flows: []flowDTO{}})
 			return
 		}
-		list := sink.List(filter)
+		// [perf-opt P0-b] 精简 DTO 不需要 body, 走零拷贝元数据快照。
+		list := sink.ListMeta(filter)
 		total := len(list)
 		// [perf-defect P1-1] 分页: limit<=0 表示不截断(兼容旧客户端), 但仍用精简
 		// DTO; 显式 limit 时只 marshal 切片内的条目, 不再一次吐 5000 条全量 body。
