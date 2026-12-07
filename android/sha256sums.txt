@@ -1,2 +1,0 @@
-95d3b594c703181209bc09646c16973957cd7bdc30eadd348753c2a7bcc432d2  android/fdroid-netloom-ca-patched.apk
-7c1973810a597ff1cdce25a41bb77a52c805eba2bf33a96b8d0271c353ce2021  android/netloom-verify-ca.pem
