@@ -50,6 +50,7 @@ type App struct {
 	pxSrv     *http.Server
 	scope     *proxy.ScopeStore
 	subs      *subscription.Manager
+	metrics   *api.Metrics
 	wg        sync.WaitGroup
 	errCh     chan error
 }
@@ -186,6 +187,10 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		pxSrv:     eng.NewServer(cfg.ProxyAddr),
 		errCh:     make(chan error, 2),
 	}
+	met := api.NewMetrics(version, cfg.DataDir, sink)
+	met.Start()
+	a.metrics = met
+
 	a.apiSrv = api.NewServer(cfg.APIAddr, api.Deps{
 		Version:   version,
 		DataDir:   cfg.DataDir,
@@ -209,6 +214,7 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		NetCond:        nc,
 		MCP:            mcpSrv,
 		Subs:           subs,
+		Metrics:        met,
 	})
 	return a, nil
 }
@@ -280,6 +286,9 @@ func (a *App) Wait(ctx context.Context) error {
 }
 
 func (a *App) Shutdown(timeout time.Duration) {
+	if a.metrics != nil {
+		a.metrics.Stop()
+	}
 	if a.subs != nil {
 		a.subs.Stop()
 	}

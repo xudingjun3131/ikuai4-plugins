@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.47",
+  "version": "1.1.48",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.1.47 移除「ca证书安装说明」里误导性的安卓改包样本 APK 下载链接。核实结论: 非 Root 安卓装任何插件 APK 都无法让其它 App 信任 CA(Android 7+ targetSdk>=24 默认只信系统 CA, 系统证书目录只读且 Android 14+ 在不可变 APEX 内), 该样本用临时自签 CA 与 debug 签名、并非设备自身 CA, 留着会误导。同步删除前端链接/常量/专用 CSS、build.py 的 android/ 发布逻辑与仓库顶层 android/ 资产; 页面补一句准确说明「非 Root 下不存在装一个插件 APK 就让其它 App 信任 CA 的方案; 本页不提供任何 APK 下载」。CA 证书安装说明其余内容、1.1.46 性能优化与 /api/perfdiag 端点全部保留。",
+  "releasenotes": "v1.1.48 长期可观测: 新增 GET /api/metrics(Prometheus 文本) 与 GET /api/timeseries(JSON 环形时序)。每分钟采一个轻量点(Go runtime 堆/GC、/proc/self RSS·HWM·CPU jiffies 差分、history.jsonl 大小、flow 数与字节预算占用), 保留 24h/1440 点窗口, 输出 CPU 百分比与 GC 增速。承接「经常性卡顿」主线缺长期基线的诊断需求, 可接 Prometheus/Grafana; 纯只读, 不接路径/查询参数, 不改捕获/引擎运行态。保留 1.1.47 与全部 1.1.46 性能优化、perfdiag 端点。",
   "arch": [
     "x86_64"
   ],

@@ -16,6 +16,11 @@ const WebPrefix = "/plugin_proxy/runhooks"
 // NewMux builds the control-plane HTTP mux (health, flows, ca.pem, SPA).
 func NewMux(d Deps) *http.ServeMux {
 	mux := http.NewServeMux()
+	// [metrics] 未注入时建一个不启动 ticker 的采集器(测试/内嵌场景按需被动采样)。
+	met := d.Metrics
+	if met == nil {
+		met = NewMetrics(d.Version, d.DataDir, d.Store)
+	}
 	mux.HandleFunc("/api/health", HealthHandler(d.Version))
 	mux.HandleFunc("/api/flows", flowsCollection(d.Store))
 	mux.HandleFunc("/api/flows/", getFlowHandler(d.Store))
@@ -29,6 +34,8 @@ func NewMux(d Deps) *http.ServeMux {
 	mux.HandleFunc("/api/breakpoints/", breakpointsItem(d.Breakpoints))
 	mux.HandleFunc("/api/diagnostics", diagnosticsHandler(d.ScriptRunner))
 	mux.HandleFunc("/api/perfdiag", perfDiagHandler(d.Version, d.DataDir))
+	mux.HandleFunc("/api/metrics", met.metricsHandler)
+	mux.HandleFunc("/api/timeseries", met.seriesHandler)
 	mux.HandleFunc("/api/rest/send", restSendHandler(d.REST))
 	mux.HandleFunc("/api/rest/from-flow/", restFromFlowHandler(d.REST, d.Store))
 	mux.HandleFunc("/api/rest/env", restEnvHandler(d.REST))

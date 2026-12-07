@@ -2,11 +2,11 @@
   "name": "netfence",
   "alias": "NetFence",
   "manufacturer": "iKuai",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetFence 一体化防火墙与上网行为管理: 域名过滤(广告/恶意/钓鱼)、应用识别、按用户组与时间段的统一策略、威胁情报封禁、防绕过(加密 DNS / VPN / 代理 / Tor 分类)、强制安全搜索、全量行为审计, 以及按固件能力自动选 nftables 或 iptables-legacy 的 L3 规则下发。整合 AdGuardHome/Pi-hole/hagezi 的列表与防绕过思路、nDPI/OpenAppFilter 的 L7 识别思路、OPNsense 的策略分层、CrowdSec 的协同封禁、ntopng/Sniffnet 的行为画像。纯 Go 静态引擎, 无需内核模块。",
-  "releasenotes": "v1.2.1 插件冲突分析与可靠性优化。修复应用特征内置与自定义同名重复加载(同名覆盖, 旧域名索引同步清除); DNS 数据面按 ARP 表自动填充客户端 MAC(10 秒缓存), 策略 MAC 主体匹配对真实流量生效; redirect 策略动作落地为 DNS sinkhole(A 回 0.0.0.0, AAAA 回 ::, TTL 60), 与 block 的空应答语义区分; 停止防护与卸载现在同时撤销 DNS 重定向和已下发的 L3 ACL 自有链/表, 不再残留内核规则与孤儿进程; 新增与 AdGuardHome(5353)/Clash/OpenClash/SK5(1053) 及其他 53 劫持链的共存检测, 页面顶部黄色提示; 防火墙规则页显示实际下发状态, 策略页补充 MAC 与 redirect 语义说明; 明确与官方功能边界: 五元组 ACL/MAC 黑白名单/限速建议用官方模块, 本插件侧重 DNS 层过滤、防绕过、安全搜索与威胁情报。自测脚本修复硬编码路径与 BSD sed 兼容, 新增 11 项回归测试, 全量测试含 race 全绿。",
+  "releasenotes": "v1.2.2 53 归属只读可观测: show 新增 dnsOwner 对象(preroutingTop / dns53Chains / firstDns53Chain / listeners / selfChainPresent / selfFirst), 输出 nat PREROUTING 规则顺序、带 --dport 53 的跳链、5353/1053 监听与自身链是否在位/是否首位。纯只读, 不下发/撤销任何规则、不改 dnsEnable、不改 DNS 路径、不推断归属; apply 前后各调一次 show 即得归属 diff。承接 NETFENCE-IMPACT-ASSESSMENT 的三方抢首位结论, OpenClash 1.0.23 最终件保持不动。",
   "arch": [
     "x86_64"
   ],

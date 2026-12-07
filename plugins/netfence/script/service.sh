@@ -179,6 +179,37 @@ __dns_conflict_check()
     return 0
 }
 
+# [v1.2.2] 53 归属只读可观测: 只输出 PREROUTING 顺序事实, 不下发/撤销任何规则,
+# 不改 dnsEnable, 不推断「谁该生效」。三方(AGH / OpenClash / NetFence)都抢
+# PREROUTING 第 1 位, 重启/升级后归属可能漂移; 把这些读数放进 show, 让漂移
+# 变成可查事实。apply 前后各调一次 show 即得到 diff, 无需改动下发函数。
+# 注意: 本插件自建跳链不带 --dport 53(链内才筛 53), 故必须单列
+# selfChainPresent / selfFirst, 不能只看 dns53Chains。
+__dns_owner_json()
+{
+    local rules="" top="" d53="" first_dns="" self=0 self_first=0 desc=""
+    if command -v iptables >/dev/null 2>&1; then
+        rules=$(iptables -t nat -S PREROUTING 2>/dev/null)
+        top=$(printf '%s\n' "$rules" | sed -n 's/.*-j \([A-Za-z0-9_-]*\).*/\1/p' | head -n 5 | tr '\n' ',' | sed 's/,$//')
+        d53=$(printf '%s\n' "$rules" | grep -- '--dport 53' | sed -n 's/.*-j \([A-Za-z0-9_-]*\).*/\1/p' | sort -u | tr '\n' ',' | sed 's/,$//')
+        first_dns=$(printf '%s\n' "$rules" | grep -- '--dport 53' | sed -n 's/.*-j \([A-Za-z0-9_-]*\).*/\1/p' | head -n 1)
+        printf '%s\n' "$rules" | grep -q -- "-j $IPT_CHAIN" && self=1
+        case "$top" in "$IPT_CHAIN"*) self_first=1;; esac
+    fi
+    local ports p
+    ports=$( { netstat -lnu 2>/dev/null; netstat -lnt 2>/dev/null; } | awk '{print $4}' | grep -E ':(5353|1053)$' | sed 's/.*://' | sort -u )
+    for p in $ports; do
+        case "$p" in
+            5353) desc="$desc AdGuardHome(5353)";;
+            1053) desc="$desc Clash/OpenClash/SK5(1053)";;
+        esac
+    done
+    desc=$(printf '%s' "$desc" | sed 's/^ *//' | tr ' ' ',' | sed 's/,$//')
+    printf '{"preroutingTop":"%s","dns53Chains":"%s","firstDns53Chain":"%s","listeners":"%s","selfChainPresent":%s,"selfFirst":%s}' \
+        "$top" "$d53" "$first_dns" "$desc" "$self" "$self_first"
+    return 0
+}
+
 # [D5] 威胁情报/过滤列表订阅刷新: feeds.conf 每行 "<文件名> <URL>",
 # busybox wget 下载到 lists/ 与 threat/ 后由引擎 SIGHUP 重载。
 # 旧版页面承诺「service.sh 负责刷新」却无任何下载逻辑, 这里补齐。
@@ -388,10 +419,13 @@ __show_data()
     if command -v iptables >/dev/null 2>&1; then
         iptables -t filter -C FORWARD -j NETFENCE_FWD 2>/dev/null && aclApplied=1
     fi
+    # [v1.2.2] 只读归属事实(不下发/撤销, 不改 DNS 路径)
+    local do
+    do=$(__dns_owner_json)
     if [ "$aclApplied" = "0" ] && command -v nft >/dev/null 2>&1; then
         nft list table inet netfence >/dev/null 2>&1 && aclApplied=1
     fi
-    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"dnsEnable\":$dnsEnable,\"dnsRedirect\":$dnsRedirect,\"apiPort\":$API_PORT,\"dnsPort\":$DNS_PORT,\"version\":\"$v\",\"apiUp\":$api_up,\"blocked\":$blocked,\"total\":$total,\"rules\":$rules,\"lists\":$lists,\"threat\":$threat,\"dnsConflict\":\"$dc\",\"aclApplied\":$aclApplied}"
+    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"dnsEnable\":$dnsEnable,\"dnsRedirect\":$dnsRedirect,\"apiPort\":$API_PORT,\"dnsPort\":$DNS_PORT,\"version\":\"$v\",\"apiUp\":$api_up,\"blocked\":$blocked,\"total\":$total,\"rules\":$rules,\"lists\":$lists,\"threat\":$threat,\"dnsConflict\":\"$dc\",\"aclApplied\":$aclApplied,\"dnsOwner\":$do}"
     return 0
 }
 

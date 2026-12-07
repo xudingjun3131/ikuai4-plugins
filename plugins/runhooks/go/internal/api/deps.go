@@ -33,4 +33,5 @@ type Deps struct {
 	NetCond        *netcond.Cond
 	MCP            *mcp.Server
 	Subs           *subscription.Manager
+	Metrics        *Metrics
 }
