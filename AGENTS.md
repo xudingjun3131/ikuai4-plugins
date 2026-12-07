@@ -807,3 +807,6 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 ## 2026-12-07 OpenClash v1.0.25 透明代理私网源限定（commit 82754db）
 产线 i.itgank.com 被公网 IP 段当开放代理/扫描中继滥用（2542 连接、上传 5.96GiB、97.6% 公网源、93% Match 兜底）。根因：transparent.sh 的 PREROUTING 跳链无源限定，guard_lines 只按 -i wan 与 -d 自身 IP 排除，公网源从 LAN 口进的转发包被 REDIRECT 到 7892。修法：gen_rules/do_apply 的 nat TCP/DNS/mangle 跳链按 LAN_SRC(10/8,172.16/12,192.168/16) 分三条 -s 下发；do_remove 兼容删旧(无 -s)与新(带 -s)形态；install.sh 记录升级前 transparent.state 并在升级后自动用新脚本 apply 重建（只读会话无需调插件写 API）。回归 tests/lan-source-guard.sh 先 FAIL=12 后 PASS，既有 port-forward-guard.sh 同步断言，go test/vet 绿，出包四证齐，CI completed success，线上清单 openclash 1.0.25/Build202612071315。**尚未上产线**：exporter 只读账号 updateSoftwareSouce/upgrade_online 均 1002 无插件管理权限；测试机升级又遇 CDN 28MB 下载超时。需有插件管理权限的会话刷新软件源并升级，升级后验证公网源连接不再增长。
 勿重蹈：升级前 stop() 会 remove 并删 state，若不在 install.sh 记录升级前态，升级后透明规则会长期停留在撤除态；只读账号不能调插件写 API。
+
+## 流程教训（2026-12-07）
+插件版本链每次前移后，必须同步重出一版固件 ISO/bin（或至少带版本绑定基线的 bin），否则固件交付物永远落后现网版本：本次 12-07 插件多次发版只走 gh-pages 在线升级，最新 ISO/bin 停在 12-06 Build202612061317，被群主指出。已补出 Build202612072142 四包（rootfs 内 etc/ikuai4-plugin-baseline.json 绑定三件套版本与源仓 commit）。三件套是 type=external、装数据卷、固件 rootfs 不含 ipk，仓内无注入脚本；刷机后仍需软件源管理在线升级。
