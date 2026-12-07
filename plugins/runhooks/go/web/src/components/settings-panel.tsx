@@ -221,7 +221,7 @@ export function SettingsPanel({ section }: { section: SectionId }) {
 
             <Card title="ca证书安装说明" desc="只分发 netloom-ca.pem 公钥证书，不要分享任何 CA 私钥；CA 证书从页面顶部「CA 证书」按钮下载">
               <p className="nl-set-note">
-                按下方对应平台步骤安装并信任。安装后仍无法解密的常见原因：浏览器使用了独立证书库、App 不信任用户 CA、证书固定（Certificate Pinning）、
+                按下方对应平台步骤安装并信任。Android 有两处互相独立的 CA 存储：系统设置的「用户凭据」(<code>/data/misc/user/0/cacerts-added/</code>) 与系统证书目录 (<code>/system/etc/security/cacerts/</code>)；非 Root 必须先装前者，Root 设备两处都要装。安装后仍无法解密的常见原因：浏览器使用了独立证书库、App 不信任用户 CA、证书固定（Certificate Pinning）、
                 当前域名被解密范围排除。Firefox 需在“设置 → 隐私与安全 → 证书 → 查看证书 → 证书机构”中单独导入并允许标识网站。
               </p>
               <p className="nl-set-note">
@@ -262,22 +262,23 @@ export function SettingsPanel({ section }: { section: SectionId }) {
               </ol>
             </Card>
 
-            <Card title="Android（非 Root）" desc="安装用户 CA，无需 Root，但应用是否采用由 Android 版本和 App 自身配置决定">
+            <Card title="Android（非 Root）" desc="在系统设置安装用户 CA（必需步骤，无需 Root）；用户 CA 与系统 CA 是两处不同存储">
               <ol className="nl-set-steps">
                 <li>把 netloom-ca.pem 下载到手机，进入“设置 → 安全 → 更多安全设置 → 加密与凭据 → 安装证书 → CA 证书”。不同品牌名称可能略有差异。</li>
-                <li>选择 netloom-ca.pem，按提示设置锁屏密码并确认安装；系统会提示“网络可能受到监控”，这是用户 CA 的正常提示。</li>
+                <li>选择 netloom-ca.pem，按提示设置锁屏密码并确认安装；系统会提示“网络可能受到监控”，这是用户 CA 的正常提示。这一步装的是<strong>用户 CA</strong>，证书落在 <code>/data/misc/user/0/cacerts-added/</code>（不同版本路径可能略有差异）。</li>
+                <li>这一步<strong>不能跳过</strong>，Root 设备同样要先装：系统 CA 目录是另一处独立存储（<code>/system/etc/security/cacerts/</code>，Android 14+ 为 Conscrypt APEX 内的信任库），Magisk / KernelSU 的系统 CA 模块正是从用户 CA 目录扫描后合并注入的；只在系统目录放一份、系统设置里没装，模块就没有来源。</li>
                 <li>先用系统浏览器验证 HTTPS。Android 7 及以上，面向该版本开发的 App 默认不信任用户 CA；非 Root 无法强制这类 App 使用它。</li>
                 <li>证书固定（Pinning）仍可能导致 App 拒绝连接；安装 CA 不等于绕过 App 的证书固定。</li>
               </ol>
             </Card>
 
-            <Card title="Android（Root）" desc="安装为系统 CA，可覆盖默认只信系统 CA 的 App；仍不能保证绕过证书固定">
+            <Card title="Android（Root）" desc="两处都要装：系统设置里的用户 CA + 系统 CA 目录；仍不能保证绕过证书固定">
               <ol className="nl-set-steps">
-                <li>先用非 Root 步骤保留一份用户 CA，并备份原始证书文件。现代动态分区设备优先使用可信的 Magisk / KernelSU 系统 CA 模块，不要强行挂载只读 system。</li>
-                <li>在电脑或终端执行 <code>openssl x509 -subject_hash_old -in netloom-ca.pem</code>，取得输出的哈希值。</li>
-                <li>把证书重命名为 <code>哈希值.0</code>，Root 后复制到 <code>/system/etc/security/cacerts/</code>。</li>
-                <li>设置所有者为 root:root、权限为 0644，并恢复该目录要求的 SELinux 标签；随后重启手机。</li>
-                <li>在“受信任的凭据 → 系统”确认证书存在。若 system 不可写，停止手动写分区，改用 Magisk / KernelSU 模块方式。</li>
+                <li><strong>先按上方「Android（非 Root）」在系统设置里安装一次用户 CA</strong>，并备份原始证书文件。两个路径不一样：用户 CA 在 <code>/data/misc/user/0/cacerts-added/</code>，系统 CA 在 <code>/system/etc/security/cacerts/</code>；两处都要有，只装一处不算完成。</li>
+                <li>推荐用可信的 Magisk / KernelSU / APatch 系统 CA 模块（MoveCertificate 类）：它在开机时扫描用户 CA 目录并合并进系统信任库，重启即生效，不改动只读分区。Android 14+ 系统库已迁到 <code>/apex/com.android.conscrypt/cacerts/</code>，传统直接写 <code>/system/etc/security/cacerts/</code> 可能不生效，优先走模块。</li>
+                <li>手动方式仅用于自己编译、可 remount 的设备：执行 <code>openssl x509 -subject_hash_old -in netloom-ca.pem</code> 取哈希值，把证书重命名为 <code>哈希值.0</code>，复制到 <code>/system/etc/security/cacerts/</code>，设置 root:root / 0644 并恢复该目录要求的 SELinux 标签，随后重启。动态分区设备不要强行挂载只读 system。</li>
+                <li>重启后到“设置 → 受信任的凭据”，<strong>分别切到「用户」和「系统」两个标签页</strong>，两处都应能看到 netloom-ca；只出现在「用户」说明系统注入没成功，需检查模块或重启。</li>
+                <li>证书固定（Pinning）与双向认证仍可能导致个别 App 拒绝连接；装两处 CA 不等于绕过 App 自身的校验。</li>
               </ol>
             </Card>
           </>

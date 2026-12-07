@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.42",
+  "version": "1.1.43",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.1.42 使用说明 → ca证书安装说明 新增安卓非 Root 改包样本 APK 下载链接: 群主要求把「安卓 NetLoom APK 的下载链接」挂进 ca证书安装说明。本版在该卡片补一段说明与链接(data-testid=android-sample-apk), 指向 https://xudingjun3131.github.io/ikuai4-plugins/android/fdroid-netloom-ca-patched.apk, 并写明「仅装用户 CA 不够, 需对目标 App 改包把 netloom-ca.pem 写进 Network Security Config」; 链接明确标注为「验证用样本」, 该样本使用临时自签 CA 与 debug 签名、非通用客户端, 实际抓某个 App 需用设备自身 CA 重新改包。CSS 补 .nl-set-link 链接样式。验证: npm run build(tsc -b + vite)、go test ./...、go vet ./...、bash -n 全过; 静态引擎 -version=1.1.42; 内嵌 WebUI bundle 标记 android-sample-apk / 下载（验证用样本） / ca证书安装说明 / fdroid-netloom-ca-patched.apk 各命中。1.1.41 工具箱长页面滚动、1.1.40 域名显示、1.1.39 两项筛选、1.1.38 ca证书安装说明及更早修复全部保留; 未改转发链路/捕获/配置/鉴权/API 契约。",
+  "releasenotes": "v1.1.43 ca证书安装说明 修正安卓 CA 双存储口径: 群主指出「Root 下 CA 要装到 /system/etc/security/cacerts/ 和手机系统设置两处, 两个路径不一样但都要装; 非 Root 也应在系统设置装一次」。核实成立: 用户 CA 落 /data/misc/user/0/cacerts-added/(系统设置安装), 系统 CA 在 /system/etc/security/cacerts/(Android 14+ 迁至 /apex/com.android.conscrypt/cacerts/), 且 Magisk/KernelSU 的 MoveCertificate 类模块开机时扫描用户 CA 目录再合并注入系统信任库 —— 系统设置那一步是模块的来源, 不能跳过。改动: 顶部说明补一句两处独立存储; Android(非 Root) 卡片把系统设置安装标为必需步骤、写明用户 CA 落盘路径与不能跳过的原因; Android(Root) 卡片改为「先装用户 CA + 再注入系统 CA 目录」两步, 推荐 MoveCertificate 类模块并标注 Android 14+ APEX 路径差异, 手动 hash.0 方式降级为可 remount 设备备选, 重启后要求在「受信任的凭据」的用户/系统两个标签页分别确认。保留 1.1.42 的 APK 下载链接及更早全部修复; 未改转发链路/捕获/配置/鉴权/API 契约。验证: npm run build(tsc -b + vite)、go test ./...、go vet ./...、bash -n 全过; 静态引擎 -version=1.1.43; 真 Chromium 深链 #tool=help 复核三段文案渲染。",
   "arch": [
     "x86_64"
   ],
