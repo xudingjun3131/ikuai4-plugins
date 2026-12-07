@@ -275,13 +275,16 @@ func (e *Engine) onRequest(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Requ
 		return req, early
 	}
 
-	fwd, body, trunc, size, err := snapshotBody(req.Body, e.maxBody)
-	if err == nil && size == 0 {
+	// [perf-defect P0-1] 大 body 走流式: 只预读 max+1 前缀, 其余从上游按需读,
+	// 不再全量入内存。流式(streamed)时未全读, 必须保留上游 Content-Length /
+	// Transfer-Encoding, 不得按未知 size 改写 CL(否则 CL 与 TE 并存 → 400)。
+	fwd, body, trunc, size, streamed, err := snapshotBodyEx(req.Body, e.maxBody, req.ContentLength)
+	if err == nil && size == 0 && !streamed {
 		req.Body = http.NoBody // 避免 Go Transport 对空 body 误判 chunked
 	} else {
 		req.Body = fwd
 	}
-	if err == nil {
+	if err == nil && !streamed {
 		req.ContentLength = size
 		req.TransferEncoding = nil
 		req.Header.Del("Transfer-Encoding")
@@ -474,10 +477,12 @@ func (e *Engine) onResponse(resp *http.Response, ctx *goproxy.ProxyCtx) *http.Re
 		return e.onWSResponse(resp, ctx, fc)
 	}
 
-	fwd, body, trunc, size, err := snapshotBody(resp.Body, e.maxBody)
+	// [perf-defect P0-1] 大 body 流式转发, 未全读时保留上游 CL/chunked,
+	// 不按未知 size 改写 Content-Length(见 onRequest 同款注释与 [compat-400])。
+	fwd, body, trunc, size, streamed, err := snapshotBodyEx(resp.Body, e.maxBody, resp.ContentLength)
 	resp.Body = fwd
-	if err == nil {
-		// [compat-400] body 已全量读入内存, 用确定的 Content-Length 回写;
+	if err == nil && !streamed {
+		// [compat-400] 小 body 已全量读入内存, 用确定的 Content-Length 回写;
 		// 必须同时清掉上游的 Transfer-Encoding: chunked, 否则 CL 与 TE 并存
 		// 属于非法 HTTP 响应, 严格的客户端/中间层会报 400。
 		resp.ContentLength = size

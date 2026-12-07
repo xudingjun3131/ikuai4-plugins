@@ -4,6 +4,7 @@ import {
   clearFlows,
   eventsURL,
   fetchCapturePaused,
+  fetchFlowDetail,
   fetchFlows,
   setCapturePaused as putCapturePaused,
 } from "@/lib/api"
@@ -117,6 +118,11 @@ export function useFlows(): {
 } {
   const [flows, setFlows] = useState<readonly FlowDTO[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // [perf-defect P1-1] 列表/SSE 精简 DTO 不含 body; 详情按需拉单条完整 DTO。
+  const [selectedDetail, setSelectedDetail] = useState<FlowDTO | null>(null)
+  const [detailRefresh, setDetailRefresh] = useState(0)
+  const selectedIdRef = useRef<string | null>(null)
+  selectedIdRef.current = selectedId
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [capturePaused, setCapturePaused] = useState(false)
@@ -157,6 +163,25 @@ export function useFlows(): {
     return () => ac.abort()
   }, [filter])
 
+  // [perf-defect P1-1] 选中变化 / 该流量状态更新时, 按需拉单条完整 DTO。
+  useEffect(() => {
+    if (selectedId === null) {
+      setSelectedDetail(null)
+      return
+    }
+    const ac = new AbortController()
+    void fetchFlowDetail(selectedId, ac.signal)
+      .then((d) => {
+        if (!ac.signal.aborted) setSelectedDetail(d)
+      })
+      .catch((e) => {
+        if (!ac.signal.aborted && e instanceof Error && e.name !== "AbortError") {
+          setError(e.message)
+        }
+      })
+    return () => ac.abort()
+  }, [selectedId, detailRefresh])
+
   useEffect(() => {
     const es = new EventSource(eventsURL())
     esRef.current = es
@@ -174,6 +199,10 @@ export function useFlows(): {
             ? upsertFlow(prev, flow)
             : prev,
         )
+        // 当前选中项状态变化(如 pending→done, body 就绪)时刷新详情
+        if (flow.id === selectedIdRef.current) {
+          setDetailRefresh((n) => n + 1)
+        }
       } catch {
         // ignore malformed payloads
       }
@@ -224,6 +253,7 @@ export function useFlows(): {
       await clearFlows()
       setFlows([])
       setSelectedId(null)
+      setSelectedDetail(null)
       setError(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : "清空失败")
@@ -232,10 +262,13 @@ export function useFlows(): {
     }
   }, [])
 
+  // 详情已拉到就优先用它(含完整 body), 否则退回列表精简项(元数据仍可显示)。
   const selected =
     selectedId === null
       ? null
-      : (flows.find((f) => f.id === selectedId) ?? null)
+      : (selectedDetail?.id === selectedId
+          ? selectedDetail
+          : (flows.find((f) => f.id === selectedId) ?? null))
 
   return {
     flows,

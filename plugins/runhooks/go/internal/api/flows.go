@@ -26,12 +26,39 @@ func listFlowsHandler(sink *store.Store) http.HandlerFunc {
 			return
 		}
 		list := sink.List(filter)
-		out := make([]flowDTO, 0, len(list))
-		for _, f := range list {
-			out = append(out, flowToDTO(f))
+		total := len(list)
+		// [perf-defect P1-1] 分页: limit<=0 表示不截断(兼容旧客户端), 但仍用精简
+		// DTO; 显式 limit 时只 marshal 切片内的条目, 不再一次吐 5000 条全量 body。
+		limit, offset := parsePaging(r)
+		if offset > total {
+			offset = total
 		}
-		writeJSON(w, http.StatusOK, flowsResponse{Flows: out})
+		end := total
+		if limit > 0 && offset+limit < end {
+			end = offset + limit
+		}
+		out := make([]flowDTO, 0, end-offset)
+		for _, f := range list[offset:end] {
+			out = append(out, flowToSummaryDTO(f))
+		}
+		writeJSON(w, http.StatusOK, flowsResponse{Flows: out, Total: total})
 	}
+}
+
+// parsePaging 解析 limit/offset; 非法值一律退化为安全默认(limit=0 不截断、
+// offset=0), 不 5xx。limit 上限 1000 防单请求过大。
+func parsePaging(r *http.Request) (limit, offset int) {
+	q := r.URL.Query()
+	if v, err := strconv.Atoi(strings.TrimSpace(q.Get("limit"))); err == nil && v > 0 {
+		limit = v
+		if limit > 1000 {
+			limit = 1000
+		}
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(q.Get("offset"))); err == nil && v > 0 {
+		offset = v
+	}
+	return
 }
 
 func parseFlowFilter(r *http.Request) (store.Filter, error) {

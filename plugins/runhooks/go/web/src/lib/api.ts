@@ -86,6 +86,26 @@ export async function clearFlows(): Promise<void> {
   }
 }
 
+export function flowDetailURL(id: string): string {
+  return apiURL(`/api/flows/${encodeURIComponent(id)}`)
+}
+
+/**
+ * [perf-defect P1-1] 列表/SSE 用精简 DTO(无 body), 详情按需拉单条完整 DTO。
+ * 详细 body/bodyDisplay/WSFrames 只在用户展开某条流量时才取, 避免一次性
+ * 把 5000 条全量 body 推给每个客户端。
+ */
+export async function fetchFlowDetail(
+  id: string,
+  signal?: AbortSignal,
+): Promise<FlowDTO> {
+  const res = await fetch(flowDetailURL(id), { signal })
+  if (!res.ok) {
+    throw new Error(`GET /api/flows/${id} failed: ${res.status}`)
+  }
+  return (await res.json()) as FlowDTO
+}
+
 export async function fetchFlows(
   signal?: AbortSignal,
   filter?: FlowFilter,

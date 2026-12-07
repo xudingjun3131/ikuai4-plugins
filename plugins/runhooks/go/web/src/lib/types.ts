@@ -35,6 +35,8 @@ export type FlowDTO = {
 
 export type FlowsResponse = {
   readonly flows: readonly FlowDTO[]
+  /** 分页总数(P1-1): 列表精简 DTO 后仍可显示总量 */
+  readonly total?: number
 }
 
 export type FlowFilter = {

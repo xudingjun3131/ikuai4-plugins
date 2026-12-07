@@ -76,10 +76,28 @@ func Test_ListFlows_returns_flows_wrapper_json(t *testing.T) {
 	if f.Response.Status != 200 {
 		t.Errorf("status = %d", f.Response.Status)
 	}
-	// body is base64 of raw bytes
-	raw, err := base64.StdEncoding.DecodeString(f.Request.Body)
+	// [perf-defect P1-1] 列表契约已精简: 元数据齐全, 但不含 body/base64
+	// (5000 条全量 body 会撑爆单次响应)。完整 body 由详情端点按需返回。
+	if f.Request.Body != "" || f.Request.BodyDisplay != "" || f.Response.Body != "" {
+		t.Errorf("列表 DTO 不应含 body: req=%q resp=%q", f.Request.Body, f.Response.Body)
+	}
+	if f.Request.Size != 3 || f.Response.Size != 2 {
+		t.Errorf("列表 DTO 丢失元数据: req.size=%d resp.size=%d", f.Request.Size, f.Response.Size)
+	}
+
+	// 详情端点仍返回完整 body(base64)
+	rr2 := httptest.NewRecorder()
+	mux.ServeHTTP(rr2, httptest.NewRequest(http.MethodGet, "/api/flows/"+string(id), nil))
+	if rr2.Code != http.StatusOK {
+		t.Fatalf("detail status = %d", rr2.Code)
+	}
+	var detail flowDTO
+	if err := json.NewDecoder(rr2.Body).Decode(&detail); err != nil {
+		t.Fatalf("detail decode: %v", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(detail.Request.Body)
 	if err != nil || string(raw) != "req" {
-		t.Errorf("request.body base64 = %q decoded=%q err=%v", f.Request.Body, raw, err)
+		t.Errorf("detail request.body base64 = %q decoded=%q err=%v", detail.Request.Body, raw, err)
 	}
 }
 

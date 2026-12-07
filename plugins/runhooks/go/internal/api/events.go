@@ -83,7 +83,9 @@ func ssePayload(ev store.Event) ([]byte, error) {
 		if ev.Flow == nil {
 			return []byte("{}"), nil
 		}
-		return json.Marshal(flowToDTO(*ev.Flow))
+		// [perf-defect P1-1] 增量事件同样用精简 DTO: 列表里不展示 body,
+		// 详情由前端按需拉 /api/flows/<id>。N 个订阅者不再各 marshal 一份大 body。
+		return json.Marshal(flowToSummaryDTO(*ev.Flow))
 	case store.EventCleared:
 		return []byte("{}"), nil
 	case store.EventCapturePaused:

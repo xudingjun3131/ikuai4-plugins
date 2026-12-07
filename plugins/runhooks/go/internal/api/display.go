@@ -158,6 +158,21 @@ func decodeBody(headers map[string][]string, body []byte) []byte {
 	return body
 }
 
+// [perf-defect P1-3] 解压上限: 压缩炸弹(gzip/br/zstd 几 KB→数 GB)不能让
+// io.ReadAll 把整机内存打满。超出上限返回错误, bodyDisplay 回退原始字节。
+const maxDecodedBytes = 2 << 20 // 2MiB —— 展示用, 足够覆盖正常文本响应
+
+func readBounded(r io.Reader) ([]byte, error) {
+	out, err := io.ReadAll(io.LimitReader(r, maxDecodedBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > maxDecodedBytes {
+		return nil, &encodingError{"decoded body exceeds display limit"}
+	}
+	return out, nil
+}
+
 func decodeOne(enc string, body []byte) ([]byte, error) {
 	switch strings.ToLower(strings.TrimSpace(enc)) {
 	case "gzip", "x-gzip":
@@ -166,21 +181,21 @@ func decodeOne(enc string, body []byte) ([]byte, error) {
 			return nil, err
 		}
 		defer r.Close()
-		return io.ReadAll(r)
+		return readBounded(r)
 
 	case "deflate":
 		// deflate 有两种形态: zlib 包装(RFC 1950)与 raw deflate(RFC 1951),
 		// 服务端实现不一, 都试。
 		if zr, err := zlib.NewReader(bytes.NewReader(body)); err == nil {
 			defer zr.Close()
-			if out, err := io.ReadAll(zr); err == nil {
+			if out, err := readBounded(zr); err == nil {
 				return out, nil
 			}
 		}
-		return io.ReadAll(flate.NewReader(bytes.NewReader(body)))
+		return readBounded(flate.NewReader(bytes.NewReader(body)))
 
 	case "br":
-		return io.ReadAll(brotli.NewReader(bytes.NewReader(body)))
+		return readBounded(brotli.NewReader(bytes.NewReader(body)))
 
 	case "zstd":
 		r, err := zstd.NewReader(bytes.NewReader(body))
@@ -188,7 +203,7 @@ func decodeOne(enc string, body []byte) ([]byte, error) {
 			return nil, err
 		}
 		defer r.Close()
-		return io.ReadAll(r)
+		return readBounded(r)
 	}
 	return nil, errUnknownEncoding
 }

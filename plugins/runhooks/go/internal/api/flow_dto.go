@@ -8,8 +8,10 @@ import (
 )
 
 // flowsResponse is GET /api/flows JSON body (frozen contract).
+// [perf-defect P1-1] Total 供分页用; 空壳阶段先声明让回归测试可编译。
 type flowsResponse struct {
 	Flows []flowDTO `json:"flows"`
+	Total int       `json:"total,omitempty"`
 }
 
 // flowDTO is the JSON shape for one captured flow.
@@ -56,6 +58,18 @@ type messageDTO struct {
 }
 
 func flowToDTO(f store.Flow) flowDTO {
+	return flowToDTOEx(f, true)
+}
+
+// flowToSummaryDTO [perf-defect P1-1] 列表与 SSE 增量用: 元数据全保留,
+// 但剔除 Body(base64)/BodyDisplay(解压+编码转换)/WSFrames —— 这三项在
+// 5000 条规模下会把单次列表响应撑到 GB 级, 且每个 SSE 订阅者独立 marshal。
+// 详情端点仍用 flowToDTO(includeBody=true), 由前端按需拉 /api/flows/<id>。
+func flowToSummaryDTO(f store.Flow) flowDTO {
+	return flowToDTOEx(f, false)
+}
+
+func flowToDTOEx(f store.Flow, includeBody bool) flowDTO {
 	dto := flowDTO{
 		ID:             string(f.ID),
 		State:          string(f.State),
@@ -63,8 +77,8 @@ func flowToDTO(f store.Flow) flowDTO {
 		ClientAddr:     f.ClientAddr,
 		Scheme:         f.Scheme,
 		Protocol:       f.Protocol,
-		Request:        messageToDTO(f.Request),
-		Response:       messageToDTO(f.Response),
+		Request:        messageToDTOEx(f.Request, includeBody),
+		Response:       messageToDTOEx(f.Response, includeBody),
 		Error:          f.Error,
 		Tags:           f.Tags,
 		HighlightColor: f.HighlightColor,
@@ -75,7 +89,7 @@ func flowToDTO(f store.Flow) flowDTO {
 		t := f.DoneAt
 		dto.DoneAt = &t
 	}
-	if len(f.WSFrames) > 0 {
+	if includeBody && len(f.WSFrames) > 0 {
 		dto.WSFrames = make([]wsFrameDTO, len(f.WSFrames))
 		for i, fr := range f.WSFrames {
 			dto.WSFrames[i] = wsFrameDTO{
@@ -94,6 +108,10 @@ func flowToDTO(f store.Flow) flowDTO {
 }
 
 func messageToDTO(m store.Message) messageDTO {
+	return messageToDTOEx(m, true)
+}
+
+func messageToDTOEx(m store.Message, includeBody bool) messageDTO {
 	dto := messageDTO{
 		Method:    m.Method,
 		URL:       m.URL,
@@ -103,7 +121,7 @@ func messageToDTO(m store.Message) messageDTO {
 		Truncated: m.Truncated,
 		Size:      m.Size,
 	}
-	if len(m.Body) > 0 {
+	if includeBody && len(m.Body) > 0 {
 		dto.Body = base64.StdEncoding.EncodeToString(m.Body)
 		dto.BodyDisplay = bodyDisplay(m.Headers, m.Body)
 	}

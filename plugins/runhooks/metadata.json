@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.44",
+  "version": "1.1.45",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.1.44 新增 GET /api/perfdiag 只读进程诊断端点: 返回 runtime.ReadMemStats (heapAlloc/heapSys/totalAlloc/numGC/numGoroutine)、/proc/self/status 的 VmRSS/VmHWM/VmSize/Threads、/proc/self/stat 累计 CPU jiffies、以及 history.jsonl 的 os.Stat size/mtime。用于现网经常性卡顿候选根因(全量缓冲打满内存/历史文件增长)的 Web 只读取证, 不改抓包/引擎运行态、不接路径参数、不读任意文件、口令与配置零暴露。端点仅 GET, 非 GET 回 405 带 Allow。验证: 先写回归测试端点未注册时 4 例全 FAIL 坐实, 实现后 4 例转 PASS; go test ./... 全绿、go vet、gofmt、go test -race、静态 ELF 无 PT_INTERP、引擎 -version=1.1.44、真引擎冒烟 GET 四类读数齐全与 POST 405 与 history 追加后 size 增长可读。",
+  "releasenotes": "v1.1.45 性能缺陷修复(现网经常性卡顿候选根因): [P0-1] 大响应体流式转发, 不再 io.ReadAll 全量缓冲(128MiB 响应堆放大 146MiB→按上限缓冲), Content-Length 与 Transfer-Encoding 按上游原样透传; [P0-2] history.jsonl 改为元数据落盘(剔除 base64 body)+8MiB 封顶轮转+复用 fd, 不再每条同步写 2.67MiB; [P1-1] /api/flows 列表与 SSE 增量改精简 DTO(不含 body/bodyDisplay/WSFrames), 新增 limit/offset 分页与 total, 详情端点 /api/flows/<id> 仍返回完整 body, 前端按需拉取; [P1-3] gzip/deflate/br/zstd 展示解压加 2MiB 上限(压缩炸弹防护); 保留 1.1.44 GET /api/perfdiag 诊断端点。 全量 go test/vet/race 通过, 前端 tsc+vite build 通过。",
   "arch": [
     "x86_64"
   ],
