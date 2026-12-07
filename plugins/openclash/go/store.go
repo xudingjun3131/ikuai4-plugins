@@ -243,13 +243,15 @@ func fetchSubscription(sub Subscription, st Settings) (map[string]any, error) {
 	return m, nil
 }
 
-// mergeConfig 把订阅的节点/组/规则并入本地配置, 保留本地端口/DNS/内核等设置。
-func mergeConfig(baseText string, sub map[string]any) (string, map[string]int, error) {
+// mergeConfig 把订阅的节点/组/规则基线并入本地配置, 保留本地端口/DNS/内核等设置。
+// [v1.0.24] rules 不再由订阅直接覆盖: 返回订阅原始规则供调用方存 sub-rules.json,
+// config.yaml.rules = custom(置顶) ++ sub。自定义规则因此跨订阅更新保留。
+func mergeConfig(baseText string, sub map[string]any, custom []string) (string, []string, map[string]int, error) {
 	var base map[string]any
 	if err := yaml.Unmarshal([]byte(baseText), &base); err != nil || base == nil {
 		base = map[string]any{}
 	}
-	carry := []string{"proxies", "proxy-groups", "rules", "rule-providers", "proxy-providers", "sub-rules"}
+	carry := []string{"proxies", "proxy-groups", "rule-providers", "proxy-providers", "sub-rules"}
 	for _, k := range carry {
 		if v, ok := sub[k]; ok {
 			base[k] = v
@@ -271,21 +273,31 @@ func mergeConfig(baseText string, sub map[string]any) (string, map[string]int, e
 	if _, ok := base["proxy-groups"]; !ok || len(toAnySlice(base["proxy-groups"])) == 0 {
 		base["proxy-groups"] = []any{map[string]any{"name": "PROXY", "type": "select", "proxies": names}}
 	}
-	if _, ok := sub["rules"]; !ok {
-		if len(names) > 0 {
-			base["rules"] = []any{"MATCH,PROXY"}
-		}
+	subRules := ruleLines(sub["rules"])
+	if len(subRules) == 0 && len(names) > 0 {
+		subRules = []string{"MATCH,PROXY"}
 	}
+	if len(subRules) == 0 {
+		subRules = []string{"MATCH,DIRECT"}
+	}
+	merged := []any{}
+	for _, r := range custom {
+		merged = append(merged, r)
+	}
+	for _, r := range subRules {
+		merged = append(merged, r)
+	}
+	base["rules"] = merged
 	out, err := yaml.Marshal(base)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	counts := map[string]int{
 		"proxies": len(toAnySlice(base["proxies"])),
 		"groups":  len(toAnySlice(base["proxy-groups"])),
-		"rules":   len(toAnySlice(base["rules"])),
+		"rules":   len(merged),
 	}
-	return string(out), counts, nil
+	return string(out), subRules, counts, nil
 }
 
 func toAnySlice(v any) []any {
@@ -311,7 +323,7 @@ func (a *App) UpdateSubscription(id string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	merged, counts, err := mergeConfig(string(baseText), remote)
+	merged, subRules, counts, err := mergeConfig(string(baseText), remote, a.loadCustomRules())
 	if err != nil {
 		a.Store.setResult(id, err.Error(), 0, 0, 0)
 		return map[string]any{"id": id, "ok": false, "error": err.Error()}, err
@@ -319,6 +331,10 @@ func (a *App) UpdateSubscription(id string) (map[string]any, error) {
 	if err := a.Core.SaveConfig(merged, true); err != nil {
 		a.Store.setResult(id, err.Error(), 0, 0, 0)
 		return map[string]any{"id": id, "ok": false, "error": err.Error()}, err
+	}
+	// 订阅原始规则落基线, 下次订阅更新/自定义规则保存都据此重建。
+	if err := a.saveSubRules(subRules); err != nil {
+		a.Log.Printf("saveSubRules: %v", err)
 	}
 	a.Store.setResult(id, "", counts["proxies"], counts["groups"], counts["rules"])
 	// v1.0.17: 有节点了就按 OpenWrt OpenClash 的做法重建引流，否则面板切

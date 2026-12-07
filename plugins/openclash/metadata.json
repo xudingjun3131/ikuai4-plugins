@@ -2,14 +2,14 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.23",
+  "version": "1.0.24",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
     "ext"
   ],
   "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-  "releasenotes": "v1.0.23 UDP TPROXY 本机归属流量加固 + 只读回读字段, 不是卡顿根因修复。承接测试派单: transparent.sh 两处 UDP TPROXY 兜底规则前置 reply 方向排除。实测结论: 派单给的 -m conntrack --ctdir REPLY 与取反写法在本固件都不可用 —— 固件 xtables 67 个扩展里无 libxt_conntrack.so, iptables-restore --test 报 Couldn't load match conntrack, legacy 下 --ctdir 也不可取反; 照抄会让规则集校验失败、引流规则拒发(修复变破坏), 故未采用。改用设备自带 libxt_socket.so 的 -m socket --nowildcard -j RETURN, 在 gen_rules 与 do_apply 两处同步, 把本机 LISTEN socket 归属的 UDP 报文在 TPROXY 兜底前 RETURN, 零新增扩展依赖。必须诚实标注: 该规则断言的是本机归属 socket 排除, 不是 conntrack reply 方向排除; 对公网客户端的 UDP/QUIC 443 端口映射回包仍可能被 TPROXY, 当前扩展集无法补, 需另设计, 本版不宣称修掉卡顿。do_status 新增 reply_exclude_udp 只读字段(命中本机归属排除规则=1), 供测试一条 API 确认规则在位。验证: bash -n、桩驱动 16 项回归全绿、随包 libxt_socket.so strings 确认支持 --nowildcard、隔离 harness iptables-legacy-restore --test 语法通过。1.0.22 的 DNAT 劫持修复与本件是两件事: 因设备 WAN=10.10.10.6 属私网 BYPASS, 其真实效果仍不可验、不销账。未改转发链路、配置与鉴权契约; 卡顿计时 A/B 归测试侧。",
+  "releasenotes": "v1.0.24 自定义规则叠加订阅(对齐 Clash Verge Merge): 新增 custom-rules.txt(用户自定义块) 与 sub-rules.json(订阅原始规则基线), config.yaml.rules = 自定义置顶 ++ 订阅规则; 订阅更新只刷新基线并重建, 不再覆盖自定义规则。插件页新增「规则」tab(textarea 编辑自定义块, 保存沿 mihomo -t 校验+备份+热重载), GET/PUT /api/rules/custom 改为只编辑自定义块、允许清空、返回订阅规则条数。首次升级迁移: 现有 config.yaml.rules 全量作基线、自定义为空。不动 iptables/DNAT guard/reply 排除, 保留 1.0.23 全部修复。",
   "arch": [
     "x86_64"
   ],

@@ -15,8 +15,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 // 面板在线更新：MetaCubeXD 是第三方项目、持续发版；内嵌版本固定在编译时，
@@ -400,20 +398,18 @@ func extractDashboardTGZ(r io.Reader, dst string) error {
 // Mihomo RESTful 不提供规则编辑, 规则来自 config.yaml 的 rules 列表。面板只能看,
 // 自定义规则必须落在插件页并写回文件 + 热重载。
 
-// GET /api/rules/custom — 返回 config.yaml 里 rules 的纯文本(每行一条)
+// GET /api/rules/custom — 只返回用户自定义块(custom-rules.txt), 不再返回整表 rules。
 func (a *App) hCustomRulesGet(w http.ResponseWriter, r *http.Request) {
-	b, err := os.ReadFile(a.Core.ConfigPath)
+	custom := a.loadCustomRules()
+	sub, err := a.loadSubRules() // 首次调用触发迁移: 现有 config.yaml.rules 作 sub 基线
 	if err != nil {
 		fail(w, 500, err.Error())
 		return
 	}
-	var m map[string]any
-	if yaml.Unmarshal(b, &m) != nil || m == nil {
-		fail(w, 500, "config.yaml 不是合法 YAML map")
-		return
-	}
-	lines := ruleLines(m["rules"])
-	writeJSON(w, map[string]any{"ok": true, "text": strings.Join(lines, "\n"), "count": len(lines)})
+	writeJSON(w, map[string]any{
+		"ok": true, "text": strings.Join(custom, "\n"), "count": len(custom), "subCount": len(sub),
+		"message": "自定义规则单独保存并置顶，订阅更新不会覆盖；订阅规则由订阅管理只读维护。",
+	})
 }
 
 func ruleLines(v any) []string {
@@ -429,7 +425,7 @@ func ruleLines(v any) []string {
 	return out
 }
 
-// PUT /api/rules/custom — 校验后写回 config.yaml 并热重载内核
+// PUT /api/rules/custom — 只保存自定义块, 重建 config.yaml.rules = custom ++ sub 后校验+热重载。
 func (a *App) hCustomRulesPut(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text string `json:"text"`
@@ -438,38 +434,25 @@ func (a *App) hCustomRulesPut(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "请求体不是 JSON: "+err.Error())
 		return
 	}
-	rules := []string{}
-	for _, line := range strings.Split(body.Text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		rules = append(rules, line)
-	}
-	if len(rules) == 0 {
-		fail(w, 400, "至少保留一条规则(如 MATCH,DIRECT)")
-		return
-	}
-	b, err := os.ReadFile(a.Core.ConfigPath)
+	rules := parseRuleLines(body.Text) // 允许清空: 只用订阅规则也是合法配置
+	sub, err := a.loadSubRules()
 	if err != nil {
 		fail(w, 500, err.Error())
 		return
 	}
-	var m map[string]any
-	if yaml.Unmarshal(b, &m) != nil || m == nil {
-		fail(w, 500, "config.yaml 不是合法 YAML map")
-		return
-	}
-	m["rules"] = rules
-	text, err := yaml.Marshal(m)
+	text, err := a.rebuildRulesText(rules, sub)
 	if err != nil {
 		fail(w, 500, err.Error())
 		return
 	}
-	// SaveConfig 会跑 mihomo -t 校验、备份、落盘、热重载; 非法规则整条拒绝, 文件不变。
-	if err := a.Core.SaveConfig(string(text), true); err != nil {
+	// SaveConfig 跑 mihomo -t 校验、备份、落盘、热重载; 非法规则整条拒绝, 不写 custom 文件。
+	if err := a.Core.SaveConfig(text, true); err != nil {
 		fail(w, 400, "规则校验失败: "+err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"ok": true, "count": len(rules), "message": "自定义规则已保存并热重载"})
+	if err := a.saveCustomRules(rules); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "count": len(rules), "subCount": len(sub), "message": "自定义规则已保存并热重载"})
 }

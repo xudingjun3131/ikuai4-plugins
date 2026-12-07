@@ -234,6 +234,23 @@
     </div>
   </div>
 
+  <!-- 自定义规则（叠加在订阅之上） -->
+  <div v-show="tab==='rules'">
+    <div class="card">
+      <h2>自定义规则</h2>
+      <p class="hint">每行一条，<b>置顶优先命中</b>；单独保存，订阅更新不会覆盖。保存后插件会用「自定义 ++ 订阅规则」重建 config.yaml 并校验、热重载内核。</p>
+      <p class="hint">示例：<code>DOMAIN-SUFFIX,example.com,DIRECT</code>　<code>DOMAIN-KEYWORD,google,PROXY</code>　<code>DOMAIN,exact.example.com,DIRECT</code>　<code>GEOIP,CN,DIRECT</code>　<code>MATCH,PROXY</code></p>
+      <p class="hint">域名开头用 <code>DOMAIN-SUFFIX</code>（后缀）或 <code>DOMAIN-KEYWORD</code>（关键字）；<code>DIRECT</code> 直连、<code>PROXY</code> 走代理（策略组名按订阅里的组填写）。</p>
+      <textarea class="in code" v-model="customRulesText" spellcheck="false" placeholder="DOMAIN-SUFFIX,example.com,DIRECT"></textarea>
+      <div class="row" style="margin-top:10px">
+        <span class="hint" style="margin:0">自定义 {{ customRulesCount }} 条 · 订阅规则 {{ customRulesSubCount }} 条（只读，由订阅更新维护）</span>
+        <button class="btn primary" :disabled="customRulesBusy" @click="saveCustomRules">保存并热重载</button>
+        <button class="btn" :disabled="customRulesBusy" @click="loadCustomRules">重新载入</button>
+      </div>
+      <p class="hint">清空自定义块即只使用订阅规则；<code>#</code> 开头的注释行会被忽略。非法规则由 <code>mihomo -t</code> 整条拒绝，不落盘。</p>
+    </div>
+  </div>
+
   <!-- 日志 -->
   <div v-show="tab==='logs'">
     <div class="card">
@@ -385,10 +402,10 @@ new Vue({
   el:'#app',
   data(){
     return {
-      tabs:[{id:'home',name:'概览'},{id:'subs',name:'订阅'},
+      tabs:[{id:'home',name:'概览'},{id:'subs',name:'订阅'},{id:'rules',name:'规则'},
             {id:'tp',name:'流量接管'},{id:'logs',name:'日志'},{id:'backup',name:'备份'},{id:'adv',name:'高级'}],
       tab:'home', msg:'', msgOk:true,
-      dashInfo:{}, dashBusy:false, customRulesText:'', customRulesCount:0,
+      dashInfo:{}, dashBusy:false, customRulesText:'', customRulesCount:0, customRulesSubCount:0, customRulesBusy:false,
       status:0, autostart:false, apiUp:false, coreRunning:false, version:'-', coreVersion:'-',
       apiPort:19091, corePort:9090, uptime:0, subs:[], cfg:{}, settings:{auto_update_minutes:720,dashboard:'metacubexd',convert_url:'',user_agent:'clash-verge/v1.7.0'},
       ports:{apiPort:19091,corePort:9090},
@@ -404,7 +421,7 @@ new Vue({
     apiBase(){ return '/plugin_proxy/openclash'; },
     dashMxd(){ return this.apiBase + '/ui/'; }
   },
-  mounted(){ this.refreshAll(); this.loadDashInfo(); this.loadTp(); this.timer=setInterval(()=>this.loadStatus(),15000); },
+  mounted(){ this.refreshAll(); this.loadDashInfo(); this.loadTp(); this.loadCustomRules(); this.timer=setInterval(()=>this.loadStatus(),15000); },
   beforeDestroy(){ clearInterval(this.timer); },
   methods:{
     clearPanelCache(){
@@ -703,6 +720,14 @@ new Vue({
       });
     },
     refreshSub(){ var self=this; this.call('refresh_sub',{},()=>self.note('已触发 refresh_sub')); },
+    loadCustomRules(){ var self=this; this.jget('/api/rules/custom').then(function(d){
+      self.customRulesText=(d&&d.text)||''; self.customRulesCount=(d&&d.count)||0; self.customRulesSubCount=(d&&d.subCount)||0;
+    }).catch(function(e){ self.note('规则载入失败: '+e,false); }); },
+    saveCustomRules(){ var self=this; self.customRulesBusy=true;
+      self.api('/api/rules/custom',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:self.customRulesText})})
+        .then(function(r){ return self.parseResp(r); })
+        .then(function(d){ self.note((d&&d.message)||'自定义规则已保存'); self.loadCustomRules(); self.customRulesBusy=false; })
+        .catch(function(e){ self.note('保存失败: '+e,false); self.customRulesBusy=false; }); },
     fmtBytes(n){ if(!n)return '0 B'; var u=['B','KB','MB','GB'],i=0; while(n>=1024&&i<3){n/=1024;i++} return n.toFixed(1)+' '+u[i]; }
   }
 });
