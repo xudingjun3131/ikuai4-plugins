@@ -810,3 +810,6 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 
 ## 流程教训（2026-12-07）
 插件版本链每次前移后，必须同步重出一版固件 ISO/bin（或至少带版本绑定基线的 bin），否则固件交付物永远落后现网版本：本次 12-07 插件多次发版只走 gh-pages 在线升级，最新 ISO/bin 停在 12-06 Build202612061317，被群主指出。已补出 Build202612072142 四包（rootfs 内 etc/ikuai4-plugin-baseline.json 绑定三件套版本与源仓 commit）。三件套是 type=external、装数据卷、固件 rootfs 不含 ipk，仓内无注入脚本；刷机后仍需软件源管理在线升级。
+
+## 2026-12-07 OpenClash v1.0.26 WAN 入站端口防护（commit 8b3b4f4）
+群主指出 1.0.25 没解决「端口被 WAN 口暴露」：mihomo 默认 bind-address '*' + allow-lan true → 7890/7891/7892/7874 监听 0.0.0.0，WAN 可直连当开放代理；1.0.25 的 PREROUTING 私网源限定只拦公网源被 REDIRECT。修法：filter 表建 OPENCLASH_WAN_GUARD 链，按 wan_devs 与 config.yaml 实际端口(不硬编码)逐条 tcp/udp DROP 挂 INPUT 首位；do_remove 幂等清理；status 新增 wan_guard/wan_guard_drop 回读。不改 mihomo bind-address——REDIRECT 把目的改为 LAN 口 IP，只绑回环会打断透明代理。回归 tests/wan-port-guard.sh 先 FAIL=17 后 PASS，既有两回归不破坏，go test/vet 绿，出包四证齐。**产线仍未升级**：exporter 只读账号 1002 无插件管理权限，需有权限会话刷新软件源并升级；真机 apply 未实跑。
