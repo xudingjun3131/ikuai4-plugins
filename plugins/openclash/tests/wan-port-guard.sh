@@ -92,14 +92,17 @@ grep -q -- '-t filter -A OPENCLASH_WAN_GUARD -i wan1 -p tcp --dport 7890 -j DROP
 out=$(bash "$SCRIPT" status 2>/dev/null)
 printf '%s' "$out" | grep -q '"wan_guard"' && ok 'status 含 wan_guard 字段' || bad 'status 缺 wan_guard 字段'
 
-# ---- 4) remove 清理 filter 链 ----
+# ---- 4) [v1.0.28 契约变更] remove 不再清 WAN guard ----
+# 1.0.26 缺陷: remove 连 WAN 防护链一起删 → stop()/restart 后 WAN 口重新全开。
+# 1.0.28 修复: guard 与透明规则生命周期解耦, remove 只撤 nat/mangle/策略路由,
+# WAN guard 由独立 wan-guard 动作常驻并周期自愈, 不得随 remove 撤除。
 : > "$IPT_CALLS"
 out=$(bash "$SCRIPT" remove 2>/dev/null)
 printf '%s' "$out" | grep -q '"ok":true' && ok 'remove 返回 ok:true' || bad "remove 返回: $out"
 C="$IPT_CALLS"
-grep -q -- '-t filter -D INPUT -j OPENCLASH_WAN_GUARD' "$C" && ok 'remove 摘 INPUT 跳链' || bad 'remove 未摘 INPUT 跳链'
-grep -q -- '-t filter -F OPENCLASH_WAN_GUARD' "$C" && ok 'remove 清 filter 链' || bad 'remove 未清 filter 链'
-grep -q -- '-t filter -X OPENCLASH_WAN_GUARD' "$C" && ok 'remove 删 filter 链' || bad 'remove 未删 filter 链'
+grep -q -- '-t filter -D INPUT -j OPENCLASH_WAN_GUARD' "$C" && bad 'remove 误摘 WAN INPUT 跳链' || ok 'remove 不摘 WAN INPUT 跳链'
+grep -q -- '-t filter -X OPENCLASH_WAN_GUARD' "$C" && bad 'remove 误删 WAN 防护链' || ok 'remove 不删 WAN 防护链'
+grep -q -- '-t nat -F OPENCLASH_TCP' "$C" && ok 'remove 仍撤透明 TCP 链' || bad 'remove 未撤透明 TCP 链'
 
 # ---- 5) 1.0.25 私网源限定未被破坏 ----
 bash "$SCRIPT" validate >/dev/null 2>&1

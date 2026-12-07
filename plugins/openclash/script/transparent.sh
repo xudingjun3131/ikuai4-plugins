@@ -182,6 +182,36 @@ gen_rules(){
 ipt(){ "$IPT" "$@" >>"$LOG" 2>&1; }
 
 # ---- 撤除（幂等：跳链、链、策略路由全清）----
+# [v1.0.28] WAN 入站防护独立幂等动作: 只管 filter INPUT 的 GUARD_CHAIN,
+# 不碰 nat/mangle 透明链、不读写 STATE。与透明规则生命周期解耦 ——
+# 缺陷(1.0.26 真机复现): guard 挂在 do_apply 内, 而 service.sh stop() 每次调
+# transparent.sh remove, do_remove 会把 GUARD_CHAIN 一并清掉; restart = stop+start,
+# start 只拉引擎不重建 guard → 稳态/restart 后 wan_guard=0, WAN 口代理端口全开。
+# 修复: WAN guard 常驻, 只有显式停用本防护时才撤; 引擎 ticker / service.sh start
+# 周期调本动作做幂等自检(先摘旧跳链/清旧链再重建), 掉链后 <=1 个 tick 自愈。
+do_wan_guard(){
+  ensure_libdir
+  local d p
+  # 幂等: 先摘所有旧 INPUT 跳链, 清/删旧链, 再重建。避免重复挂载累积。
+  for i in 1 2 3 4 5 6 7 8; do ipt -t filter -D INPUT -j "$GUARD_CHAIN" || break; done
+  ipt -t filter -F "$GUARD_CHAIN" 2>/dev/null
+  ipt -t filter -X "$GUARD_CHAIN" 2>/dev/null
+  ipt -t filter -N "$GUARD_CHAIN"
+  for d in $(wan_devs); do
+    for p in $(wan_guard_ports); do
+      ipt -t filter -A "$GUARD_CHAIN" -i "$d" -p tcp --dport "$p" -j DROP
+      ipt -t filter -A "$GUARD_CHAIN" -i "$d" -p udp --dport "$p" -j DROP
+    done
+  done
+  ipt -t filter -I INPUT 1 -j "$GUARD_CHAIN" || { fail_json "WAN 防护链下发失败"; return 1; }
+  log "wan-guard rebuilt"
+  # apply 内部复用时会接 do_status 再输出一行, 故支持静默模式避免双 JSON。
+  if [ "${OC_WG_SILENT:-0}" != "1" ]; then
+    jout "{\"ok\":true,\"action\":\"wan-guard\",\"note\":\"WAN 入站防护链已幂等重建\"}"
+  fi
+  return 0
+}
+
 do_remove(){
   ensure_libdir
   local i s
@@ -201,10 +231,9 @@ do_remove(){
   ipt -t nat    -F "$DNS_CHAIN"; ipt -t nat    -X "$DNS_CHAIN"
   ipt -t nat    -F "$TCP_CHAIN"; ipt -t nat    -X "$TCP_CHAIN"
   ipt -t mangle -F "$UDP_CHAIN"; ipt -t mangle -X "$UDP_CHAIN"
-  # [v1.0.26] filter 防护链幂等清理
-  for i in 1 2 3 4 5 6 7 8; do ipt -t filter -D INPUT -j "$GUARD_CHAIN" || break; done
-  ipt -t filter -F "$GUARD_CHAIN"
-  ipt -t filter -X "$GUARD_CHAIN"
+  # [v1.0.28] WAN 防护链不再随透明规则撤除: guard 防的是 mihomo 监听端口本身,
+  # 与「透明引流是否 active」无关。stop()/restart()→remove 不得摘掉它, 否则
+  # WAN 口代理端口重新全开(1.0.26 真机缺陷)。由 do_wan_guard 独立常驻 + 自愈。
   "$IP" rule  del fwmark "$MARK" table "$TABLE" >>"$LOG" 2>&1
   "$IP" route del local 0.0.0.0/0 dev lo table "$TABLE" >>"$LOG" 2>&1
   rm -f "$STATE"
@@ -264,15 +293,8 @@ do_apply(){
       ipt -t mangle -I PREROUTING 1 -s "$s" -j "$UDP_CHAIN" || { fail_json "mangle 跳链下发失败"; return 1; }
     done
   fi
-  # [v1.0.26] filter INPUT 防护: WAN 直连 + WAN 侧被 REDIRECT 的兜底
-  ipt -t filter -N "$GUARD_CHAIN"
-  for d in $(wan_devs); do
-    for p in $(wan_guard_ports); do
-      ipt -t filter -A "$GUARD_CHAIN" -i "$d" -p tcp --dport "$p" -j DROP
-      ipt -t filter -A "$GUARD_CHAIN" -i "$d" -p udp --dport "$p" -j DROP
-    done
-  done
-  ipt -t filter -I INPUT 1 -j "$GUARD_CHAIN" || { fail_json "WAN 防护链下发失败"; return 1; }
+  # [v1.0.28] WAN 防护走独立幂等动作(与 do_apply 解耦), 保证 apply 也重建一次。
+  OC_WG_SILENT=1 do_wan_guard || return 1
   printf 'redir=%s tproxy=%s dns=%s\n' "$redir" "$tproxy" "$dns" > "$STATE"
   log "applied redir=$redir tproxy=$tproxy"
   return 0
@@ -327,6 +349,7 @@ case "$ACTION" in
                if "$IPTRESTORE" --test "$RULES" >>"$LOG" 2>&1; then jout "{\"ok\":true,\"action\":\"validate\",\"ext_deployed\":$(ext_count),\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"note\":\"规则集解析通过，未落任何规则\"}"; else fail_json "规则集校验未通过，详见 transparent.log"; fi ;;
   apply)       do_apply && do_status ;;
   remove)      do_remove && do_status ;;
+  wan-guard)   do_wan_guard ;;
   ensure-tun)  do_ensure_tun ;;
   *)           fail_json "未知动作: $ACTION" ;;
 esac

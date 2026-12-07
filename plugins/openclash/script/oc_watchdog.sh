@@ -139,6 +139,22 @@ tick(){
   f="$(tun_flag)"; [ -n "$f" ] || f=0
   now="$(date +%s)"
   WD_TICKTS="$now"
+  # [v1.0.28] WAN 入站防护掉链自愈: 每 tick 只做只读检查, 缺 INPUT 跳链或链内
+  # 无 DROP 才调独立幂等动作重建, 避免每 2s 全量改 iptables 造成抖动。
+  local wg_script wg_dir ipt in_ok=0 drop_ok=0
+  wg_dir="$(cd "$(dirname "$0")" && pwd)"
+  wg_script="$wg_dir/transparent.sh"
+  ipt="${OC_IPT:-/usr/sbin/iptables}"
+  if [ -f "$wg_script" ]; then
+    "$ipt" -t filter -S INPUT 2>/dev/null | grep -q -- '-j OPENCLASH_WAN_GUARD' && in_ok=1
+    "$ipt" -t filter -S OPENCLASH_WAN_GUARD 2>/dev/null | grep -q -- '-j DROP' && drop_ok=1
+    if [ "$in_ok" != "1" ] || [ "$drop_ok" != "1" ]; then
+      OC_DATA_DIR="$D" OC_INSTALL_DIR="$wg_dir/.." \
+        /bin/bash "$wg_script" wan-guard >/dev/null 2>&1 || true
+      printf '%s [OCWATCHDOG] WAN guard rebuilt (in=%s drop=%s)\n' \
+        "$(date '+%F %T')" "$in_ok" "$drop_ok" >> "$ENGINELOG" 2>/dev/null || true
+    fi
+  fi
   if [ "$f" = "0" ]; then
     if [ -f "$PENDING" ]; then
       rm -f "$PENDING"; log DISARM "tun.enable 已回 0(验证通过/Web 仍可达), 取消回滚"

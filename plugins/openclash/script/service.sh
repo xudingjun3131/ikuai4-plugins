@@ -150,6 +150,12 @@ start()
         rm -f "$PP_PORT_FILE"
         return 1
     fi
+    # [v1.0.28] 引擎启动即重建 WAN 入站防护链: 设备重启会清空 iptables,
+    # transparent.sh remove 已不再删 guard, 但开机后链本身不存在, 必须显式建一次。
+    if [ -f "$INSTALL_DIR/script/transparent.sh" ]; then
+        OC_DATA_DIR="$DATA_DIR" OC_INSTALL_DIR="$INSTALL_DIR" \
+          /bin/bash "$INSTALL_DIR/script/transparent.sh" wan-guard >/dev/null 2>&1 || true
+    fi
     # [watchdog v1.0.20] 周期 tick 已交给 Go 引擎自身托管(go/ocwatchdog.go)。
     # 1.0.18/1.0.19 的 `setsid ... monitor &` 被 1.0.19 的 Web 回显在真机坐实
     # 没起来(tickTs=0 / cMONITOR=0 / 仅 BOOT): 可能是框架回收, 也可能是升级后

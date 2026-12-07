@@ -2,14 +2,14 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.27",
+  "version": "1.0.28",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
     "ext"
   ],
   "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-  "releasenotes": "v1.0.27 代理认证与自定义规则选择弹窗。① 认证: mihomo authentication 由插件安全管理(proxy-auth.json 随机凭据), EnsureConfig 升级后自动注入已有 config.yaml, SaveConfig 与 hPatchConfigs 消毒保证任何保存路径都不丢认证, skip-auth-prefixes 放行本机; 认证只作用于 http/socks/mixed 显式代理入口, redir-port/tproxy-port 透明代理不受影响; 新增 GET /api/proxy-auth 与 POST /api/proxy-auth/rotate, 概览页显示并可重置凭据。② 规则 tab 从纯手写升级为选择弹窗: 类型下拉(域名后缀/关键字/完整域名/站点分类/国家IP/IP段/兜底) + 匹配值 + 动作输入(可选 DIRECT/REJECT/订阅策略组名) + 规则列表编辑/上移下移/删除 + 生成预览, 保留高级文本模式; 保存仍走 mihomo -t 校验与热重载。保留 1.0.23-1.0.26 全部修复。",
+  "releasenotes": "v1.0.28 修复 WAN 入站防护链掉链(真机 1.0.26 复现): guard 原挂在 do_apply 内, 而 service.sh stop() 每次调 transparent.sh remove, do_remove 会把 GUARD_CHAIN 一并清掉; restart = stop+start 只拉引擎不重建 guard → 稳态/restart 后 wan_guard=0 / drop=0, WAN 口代理端口重新全开。修法: 新增独立幂等动作 wan-guard(只管 filter INPUT GUARD_CHAIN, 不碰 nat/mangle 与 STATE), do_remove 不再删 guard(安全防护与透明引流生命周期解耦), do_apply 以静默模式复用该动作; service.sh start 启动即建一次覆盖设备重启清空 iptables; oc_watchdog.sh tick 每 2s 做只读自检, 缺 INPUT 跳链或链内无 DROP 才重建, <=1 tick 自愈且不每 tick 抖动。新增 tests/wan-guard-persist.sh 持久性回归, 既有三套回归同步。保留 1.0.23-1.0.27 全部修复(含私网源限定 / 代理认证 / 规则选择弹窗)。",
   "arch": [
     "x86_64"
   ],
