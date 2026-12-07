@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.43",
+  "version": "1.1.44",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.1.43 ca证书安装说明 修正安卓 CA 双存储口径: 群主指出「Root 下 CA 要装到 /system/etc/security/cacerts/ 和手机系统设置两处, 两个路径不一样但都要装; 非 Root 也应在系统设置装一次」。核实成立: 用户 CA 落 /data/misc/user/0/cacerts-added/(系统设置安装), 系统 CA 在 /system/etc/security/cacerts/(Android 14+ 迁至 /apex/com.android.conscrypt/cacerts/), 且 Magisk/KernelSU 的 MoveCertificate 类模块开机时扫描用户 CA 目录再合并注入系统信任库 —— 系统设置那一步是模块的来源, 不能跳过。改动: 顶部说明补一句两处独立存储; Android(非 Root) 卡片把系统设置安装标为必需步骤、写明用户 CA 落盘路径与不能跳过的原因; Android(Root) 卡片改为「先装用户 CA + 再注入系统 CA 目录」两步, 推荐 MoveCertificate 类模块并标注 Android 14+ APEX 路径差异, 手动 hash.0 方式降级为可 remount 设备备选, 重启后要求在「受信任的凭据」的用户/系统两个标签页分别确认。保留 1.1.42 的 APK 下载链接及更早全部修复; 未改转发链路/捕获/配置/鉴权/API 契约。验证: npm run build(tsc -b + vite)、go test ./...、go vet ./...、bash -n 全过; 静态引擎 -version=1.1.43; 真 Chromium 深链 #tool=help 复核三段文案渲染。",
+  "releasenotes": "v1.1.44 新增 GET /api/perfdiag 只读进程诊断端点: 返回 runtime.ReadMemStats (heapAlloc/heapSys/totalAlloc/numGC/numGoroutine)、/proc/self/status 的 VmRSS/VmHWM/VmSize/Threads、/proc/self/stat 累计 CPU jiffies、以及 history.jsonl 的 os.Stat size/mtime。用于现网经常性卡顿候选根因(全量缓冲打满内存/历史文件增长)的 Web 只读取证, 不改抓包/引擎运行态、不接路径参数、不读任意文件、口令与配置零暴露。端点仅 GET, 非 GET 回 405 带 Allow。验证: 先写回归测试端点未注册时 4 例全 FAIL 坐实, 实现后 4 例转 PASS; go test ./... 全绿、go vet、gofmt、go test -race、静态 ELF 无 PT_INTERP、引擎 -version=1.1.44、真引擎冒烟 GET 四类读数齐全与 POST 405 与 history 追加后 size 增长可读。",
   "arch": [
     "x86_64"
   ],
