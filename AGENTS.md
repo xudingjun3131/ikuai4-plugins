@@ -766,3 +766,13 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 - **P1-3**：`internal/api/display.go` 的 gzip/deflate/br/zstd 展示解压用 `readBounded` 2MiB 上限（压缩炸弹防护），超限返回错误、bodyDisplay 回退原始字节；正常小响应不误伤。
 - **发布/验证纪律**：改 `web/src` 必须 `npm run build` → 整目录拷 `internal/webui/dist/` → `make build-go`（VERSION 单点读 metadata）→ `build.py` version-gate；只重建 `web/dist` 不重编 Go embed 会发旧 UI。缺陷先写会 FAIL 的回归测试坐实（P0-2 两例、P1 三例、炸弹一例均先真实 FAIL 再转 PASS），全量 `go test ./...`/`go vet`/`-race` 绿、`tsc`+`vite` 绿、**真 Chromium E2E** 列表无 body + 点行触发详情请求 + 响应 tab 渲染 sentinel PASS。真机 `plugin_pgstore updateSoftwareSouce`→`show` 读 `newversion`→`upgrade_online {name:runhooks}`，func_name **不是 `plugin_man`**（后者 1003 Access denied）。
 - 交付文档 `/opt/ikuai4/NETLOOM-1.1.45-PERF-FIX-DELIVERY-2026-12-07.md`；gh-pages `1.1.45/Build202612070541`；真机回读列表无 body、详情含 body、分页生效、perfdiag 200。**代码层闭环 ≠ 卡顿主线现场验收闭环**：真机仅造 1 条 50B 流，未采高 QPS/大响应/开-关两态 RSS·CPU·history 差分，整版签收归监工/群主。
+
+## 2026-12-07 NetLoom v1.1.46 深度性能优化（commit 7582f80）
+
+- **承接归因**：`NETLOOM-CPU-MEM-DEEP-ANALYSIS-2026-12-07.md` 实测认定「吃 CPU」主因**不在记录层**——同流量 paused=true（不记录）转发 216MiB 仍 `totalAlloc +110MiB / numGC +24`。主因是转发/捕获缓冲的瞬时垃圾触发 GC，其次是 TLS 双握手与连接池；内存主因是环缓冲只有条数上限。勿重蹈：再拿「静置 vs 造流」当「记录开/关」对照。
+- **P0-a 字节预算**：`Store.SetByteBudget` + `usedBytes`/`flowBytes` 记账，`Add` 先记账再淘汰、`Update` 重算、`Clear` 归零、`evictLocked` 淘汰时减账；`config` 加 `-max-store-bytes`（默认 128MiB，turbo 32MiB），`app.go` 接入。**service.sh 不传该 flag 也生效**（默认值）。这封住了默认 5000×2MiB=9.8GiB 在 1.8GB 设备上的 OOM。
+- **P0-b 列表零拷贝**：`ListMeta()` 返回浅快照（Body/WSFrames 置 nil，Headers/Tags 只读共享），仅 `/api/flows` 用；`export.go`/`mcp` 仍需完整 body，保持 `List()` 不变。**别把 ListMeta 的返回值交给会修改 Flow 的代码**（与 store 共享 map）。实测 200 条 400MiB/457ms→0.1MiB/152µs。
+- **P0-c 两段精确读**：`snapshotBodyEx` 用 64KiB 探测；流在探测段内结束→精确拷贝小 body（旧行为、CL 精确改写不变）；确认大 body 才 `make(max+1)` + `io.ReadFull` 一次读满，避免 `io.ReadAll(LimitReader)` 从 512B 倍增制造的 ~6MiB 垃圾。`cap := head[:max:max]` 与 `MultiReader` 共享前缀数组（三索引限 cap 防 append 覆写）。改这里**必须回归 CL/TE 契约**（`engine_test` + `perf_defect_test` 已有覆盖，`streamed/size=-1` 语义不能破）。
+- **P1-a/P1-d**：Transport `MaxIdleConns=256`/`MaxIdleConnsPerHost=32`（默认 2 会反复 TLS 握手）；`hasSubscribers()` 为假时 Add/Update 不 clone 完整 body，history 直接传 store 内值（`historyMeta` 在副本上剥 body，安全）。
+- **验证纪律**：4 项回归测试先真实 FAIL 再 PASS；全量 `go test`/`vet`/`-race` 绿；本机严格 A/B 同 216MiB 流量 `numGC 24→7`、`totalAlloc 110→22.4MiB`、`cpuJiff 82→56`、RSS 31.6→23.5MB。真机 1.1.46 契约回读全通过、现场 `paused` 还原。
+- **边界**：版本链 1.1.45→1.1.46 前移会打断测试侧在跑的 1.1.45 验收，按 §24 旧版 PASS 不迁移，需以 1.1.46 重跑。未做：CA leaf LRU、规则链只读快照、WS 增量节流、真机默认 turbo、ring 索引。交付文档 `/opt/ikuai4/NETLOOM-1.1.46-PERF-OPT-DELIVERY-2026-12-07.md`，gh-pages `1.1.46/Build202612070713`。
