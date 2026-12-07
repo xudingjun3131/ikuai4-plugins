@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.46",
+  "version": "1.1.47",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.1.46 深度性能优化(承接 CPU/内存归因): [P0-a] Store 环缓冲加字节预算(默认 128MiB, -max-store-bytes 可调, turbo 下 32MiB), 淘汰时按 body/payload+headers 记账, 消除默认 5000×2MiB=9.8GiB 的 OOM 风险; [P0-b] 新增 ListMeta 零拷贝元数据快照供 /api/flows 精简 DTO 使用, 实测 200 条列表分配 400MiB/457ms → 0.1MiB/152µs; [P0-c] snapshotBodyEx 改 64KiB 探测+大 body 精确 make(max+1) 两段读, 捕获前缀与转发共享数组, 单条 12MiB 响应瞬时分配 6.0MiB → 1.1MiB; [P1-a] http.Transport 设 MaxIdleConns=256/MaxIdleConnsPerHost=32 减少 TLS 握手; [P1-d] 无 SSE 订阅者时 Add/Update 不再 clone 完整 body, 单条 Add 分配 4MiB → 2MiB。保留 1.1.45 全部修复与 /api/perfdiag 端点。先写会 FAIL 的回归测试坐实再实现转 PASS; 全量 go test / vet / -race 全绿, 四项回归 PASS。",
+  "releasenotes": "v1.1.47 移除「ca证书安装说明」里误导性的安卓改包样本 APK 下载链接。核实结论: 非 Root 安卓装任何插件 APK 都无法让其它 App 信任 CA(Android 7+ targetSdk>=24 默认只信系统 CA, 系统证书目录只读且 Android 14+ 在不可变 APEX 内), 该样本用临时自签 CA 与 debug 签名、并非设备自身 CA, 留着会误导。同步删除前端链接/常量/专用 CSS、build.py 的 android/ 发布逻辑与仓库顶层 android/ 资产; 页面补一句准确说明「非 Root 下不存在装一个插件 APK 就让其它 App 信任 CA 的方案; 本页不提供任何 APK 下载」。CA 证书安装说明其余内容、1.1.46 性能优化与 /api/perfdiag 端点全部保留。",
   "arch": [
     "x86_64"
   ],

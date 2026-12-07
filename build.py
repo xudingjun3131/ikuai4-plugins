@@ -319,15 +319,6 @@ def main():
     logo_tar_gz.close()
     print("All plugins built successfully.")
 
-    # [v1.1.42] 运维工具箱「ca证书安装说明」里挂了安卓改包样本 APK 的下载链接,
-    # 该链接指向 Pages 站点的 /android/ 路径。构建时把仓库顶层 android/ 原样
-    # 拷进发布目录, 由 CI 的 gh-pages 部署一起发布(与 ipk/plugins.json 同源可达)。
-    android_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "android")
-    if os.path.isdir(android_src):
-        android_dst = os.path.join(output_dir, "android")
-        shutil.copytree(android_src, android_dst, dirs_exist_ok=True)
-        print(f"Published android/ assets to '{android_dst}'")
-
     with open(os.path.join(output_dir, "plugins.json"), "w", encoding="utf-8") as f:
         json.dump(plugins, f, indent=4, ensure_ascii=False)
 
