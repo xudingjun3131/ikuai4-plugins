@@ -87,22 +87,78 @@ func Test_SaveConfig_IdempotentShortCircuit(t *testing.T) {
 	}
 }
 
-// ③ 热载失败必须回滚磁盘, 不能留下「配置已换但运行侧没吃」的不一致。
-func Test_SaveConfig_RollsBackDiskOnReloadFailure(t *testing.T) {
+// ③ 仅当 mihomo 明确拒绝(4xx)才回滚磁盘; 5xx/超时属瞬态, 必须保留用户改动。
+func Test_SaveConfig_RollsBackDiskOnRejected(t *testing.T) {
 	c, _ := testCore(t, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("reload rejected"))
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("invalid config"))
 	})
 	old := "mode: rule\nrules:\n  - MATCH,DIRECT\n"
 	if err := os.WriteFile(c.ConfigPath, []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.SaveConfig("mode: global\nrules:\n  - MATCH,DIRECT\n", true); err == nil {
-		t.Fatal("热载 500 时 SaveConfig 应当返回错误")
+		t.Fatal("4xx 时 SaveConfig 应当返回错误")
 	}
 	got, _ := os.ReadFile(c.ConfigPath)
 	if string(got) != old {
-		t.Fatalf("磁盘未回滚:\n got=%q\nwant=%q", string(got), old)
+		t.Fatalf("4xx 应回滚磁盘:\n got=%q\nwant=%q", string(got), old)
+	}
+}
+
+func Test_SaveConfig_KeepsDiskOnTransientFailure(t *testing.T) {
+	c, _ := testCore(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("temporary"))
+	})
+	old := "mode: rule\nrules:\n  - MATCH,DIRECT\n"
+	if err := os.WriteFile(c.ConfigPath, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SaveConfig("mode: global\nrules:\n  - MATCH,DIRECT\n", true); err == nil {
+		t.Fatal("5xx 时 SaveConfig 应当返回错误")
+	}
+	got, _ := os.ReadFile(c.ConfigPath)
+	if !strings.Contains(string(got), "mode: global") {
+		t.Fatalf("瞬态失败不该回滚用户改动:\n got=%q", string(got))
+	}
+}
+
+// ③b 用户新增的自定义规则, 不能因热载瞬态失败被回滚掉(v1.0.30 回归)。
+func Test_CustomRulesKeptOnTransientReloadFailure(t *testing.T) {
+	dir := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	c := NewCore("/bin/true", dir, 0, log.New(io.Discard, "", 0))
+	c.CtrlAddr = u.Host
+	cmd := exec.Command("/bin/sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	c.cmd = cmd
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	if err := os.WriteFile(c.ConfigPath, []byte("mode: rule\nrules: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub, _ := json.Marshal([]string{"MATCH,DIRECT"})
+	if err := os.WriteFile(filepath.Join(dir, subRulesFile), sub, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{DataDir: dir, Core: c, Log: log.New(io.Discard, "", 0)}
+	body, _ := json.Marshal(map[string]string{"text": "DOMAIN-SUFFIX,new.example.com,DIRECT"})
+	r := httptest.NewRequest("PUT", "/api/rules/custom", strings.NewReader(string(body)))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	a.hCustomRulesPut(w, r)
+	if w.Code == 200 {
+		t.Fatal("热载 5xx 时应返回错误")
+	}
+	got := a.loadCustomRules()
+	if len(got) != 1 || got[0] != "DOMAIN-SUFFIX,new.example.com,DIRECT" {
+		t.Fatalf("瞬态失败把用户新增规则抹掉了: %v", got)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -318,6 +319,16 @@ func (c *Core) Restart() error {
 //   - 超时按配置体量放宽: 5.7MB / 10 万条规则的重载常超 8s, 旧 8s 会误判失败;
 //   - 失败不再 Restart(Stop+Start): 那会撤掉透明规则、重建 wan-guard 并再全量
 //     加载一次配置, 是「热载后长时间无响应」的放大器。仅引擎没跑时才拉起。
+//
+// ReloadError 区分「mihomo 明确拒绝配置」与「超时/网络瞬态故障」。
+// 后者服务端可能已经加载成功, 不能据此回滚磁盘与用户的自定义规则。
+type ReloadError struct {
+	Rejected bool
+	Detail   string
+}
+
+func (e *ReloadError) Error() string { return e.Detail }
+
 func (c *Core) Reload() error {
 	body, _ := json.Marshal(map[string]string{"path": c.ConfigPath})
 	timeout := c.configTimeout(c.ConfigPath)
@@ -328,8 +339,11 @@ func (c *Core) Reload() error {
 	if !c.Running() {
 		return c.Start()
 	}
-	return fmt.Errorf("热重载失败(code=%d, timeout=%s, err=%v): %s",
-		code, timeout, err, strings.TrimSpace(string(b)))
+	return &ReloadError{
+		Rejected: err == nil && code >= 400 && code < 500,
+		Detail: fmt.Sprintf("热重载失败(code=%d, timeout=%s, err=%v): %s",
+			code, timeout, err, strings.TrimSpace(string(b))),
+	}
 }
 
 // SaveConfig 落盘 -> 热重载(唯一一次全量校验) -> 失败回滚磁盘。
@@ -365,11 +379,16 @@ func (c *Core) SaveConfig(text string, reload bool) error {
 	}
 	if reload {
 		if err := c.Reload(); err != nil {
-			// 回滚磁盘; 运行侧未被 PUT 接受, 两侧保持一致。
-			if old != nil {
-				_ = os.WriteFile(c.ConfigPath, old, 0o644)
+			var re *ReloadError
+			if errors.As(err, &re) && re.Rejected {
+				// 仅配置被 mihomo 明确判为非法时才回滚磁盘。
+				if old != nil {
+					_ = os.WriteFile(c.ConfigPath, old, 0o644)
+				}
+				return fmt.Errorf("配置非法已回滚: %w", err)
 			}
-			return fmt.Errorf("配置已回滚; 重载失败: %w", err)
+			// 超时/网络瞬态: 磁盘新配置保留, 运行态可能已生效; 绝不抹掉用户改动。
+			return fmt.Errorf("配置已落盘但热载未确认(运行态可能已生效): %w", err)
 		}
 	}
 	return nil

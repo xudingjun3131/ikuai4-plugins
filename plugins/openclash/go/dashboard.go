@@ -454,14 +454,10 @@ func (a *App) hCustomRulesPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Core.SaveConfig(text, true); err != nil {
-		// 回滚 custom(与 SaveConfig 内部回滚 config.yaml 配套)
-		if old != nil {
-			_ = os.WriteFile(a.customRulesPath()+".tmp", old, 0o644)
-			_ = os.Rename(a.customRulesPath()+".tmp", a.customRulesPath())
-		} else {
-			_ = os.Remove(a.customRulesPath())
-		}
-		fail(w, 400, "规则保存失败(已回滚): "+err.Error())
+		// [v1.0.31] 用户新增的规则已经原子写入, 热载超时/瞬态失败不再抹掉它:
+		// 只提示「稍后重新点应用」; 只有配置被明确判非法时 SaveConfig 才回滚磁盘。
+		_ = old
+		fail(w, 400, "规则已保存，但热载未确认（请稍后重新点应用）: "+err.Error())
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "count": len(rules), "subCount": len(sub), "message": "自定义规则已保存并热重载"})
