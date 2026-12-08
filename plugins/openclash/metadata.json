@@ -2,14 +2,14 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.30",
+  "version": "1.0.31",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
     "ext"
   ],
   "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-  "releasenotes": "v1.0.30 修复「新增一条自定义规则 + 点一次热载」疑似触发产线 12-08 11:18 异常硬复位(无「系统关闭」的整机重启、约 1 分钟无响应)的四个软件侧缺陷。根因指向: 5.7MB / 100905 条订阅规则的 config.yaml, 旧 SaveConfig 每次保存都先跑一遍 mihomo -t 全量校验(25s), 再写盘, 再 PUT /configs?force=true 全量重载(仅 8s 超时); 大配置重载常超 8s → Reload 误判失败 → 自动 Restart(Stop+Start) 撤透明规则、重建 wan-guard 并再全量加载一次, 形成断网放大。修法: ① App.writeMu 串行化全部配置写路径(hCustomRulesPut/hConfigRawPut/hConfigPut/UpdateSubscription), 杜绝并发热载放大; ② SaveConfig 幂等短路(内容未变直接返回) + 引擎在跑时由 PUT /configs 一次完成校验与加载(去掉重复的 mihomo -t), 失败回滚 .bak 保证磁盘与运行一致; ③ Reload 超时按配置体量放宽(大配置 90s), 失败仅返回错误、不再 Restart, 仅引擎未运行时才 Start; ④ 自定义规则改单事务: 先原子写 custom 再热载, 任一失败整体回滚。新增 hotreload_v130_test.go 六项回归(超时按体量/幂等短路/失败回滚/不 Restart/写路径全覆盖加锁/并发串行)。保留 1.0.23-1.0.29 全部修复。注: 测试机代表性复现已排除必然触发, 本次未逐字复刻群主操作、未做产线满载复现; 内核/硬件层(kdump 未预留、无 pstore)仍无法归因, 见交付文档。",
+  "releasenotes": "v1.0.31 修复自定义规则丢失(1.0.30 引入的回归): 1.0.30 的 SaveConfig 在热载失败时回滚 config.yaml, hCustomRulesPut 再把 custom-rules.txt 回滚到旧值, 把超时或 5xx 这类瞬态故障当成用户规则也该撤销, 导致新增规则保存后消失。本版新增 ReloadError 区分 4xx(mihomo 明确判配置非法) 与 5xx 及超时: 只有 4xx 回滚磁盘; 瞬态失败保留磁盘新配置与已原子写入的 custom-rules.txt, 仅提示稍后重新点应用。新增三条回归: 4xx 回滚 / 5xx 保留磁盘 / 瞬态失败 custom 规则不丢。纯 Go 热载逻辑改动, 不碰升级脚本与 iptables; 产线 16:25 整机硬复位仍未确证因果, 不在本版范围。｜v1.0.30 修复「新增一条自定义规则 + 点一次热载」疑似触发产线 12-08 11:18 异常硬复位(无「系统关闭」的整机重启、约 1 分钟无响应)的四个软件侧缺陷。根因指向: 5.7MB / 100905 条订阅规则的 config.yaml, 旧 SaveConfig 每次保存都先跑一遍 mihomo -t 全量校验(25s), 再写盘, 再 PUT /configs?force=true 全量重载(仅 8s 超时); 大配置重载常超 8s → Reload 误判失败 → 自动 Restart(Stop+Start) 撤透明规则、重建 wan-guard 并再全量加载一次, 形成断网放大。修法: ① App.writeMu 串行化全部配置写路径(hCustomRulesPut/hConfigRawPut/hConfigPut/UpdateSubscription), 杜绝并发热载放大; ② SaveConfig 幂等短路(内容未变直接返回) + 引擎在跑时由 PUT /configs 一次完成校验与加载(去掉重复的 mihomo -t), 失败回滚 .bak 保证磁盘与运行一致; ③ Reload 超时按配置体量放宽(大配置 90s), 失败仅返回错误、不再 Restart, 仅引擎未运行时才 Start; ④ 自定义规则改单事务: 先原子写 custom 再热载, 任一失败整体回滚。新增 hotreload_v130_test.go 六项回归(超时按体量/幂等短路/失败回滚/不 Restart/写路径全覆盖加锁/并发串行)。保留 1.0.23-1.0.29 全部修复。注: 测试机代表性复现已排除必然触发, 本次未逐字复刻群主操作、未做产线满载复现; 内核/硬件层(kdump 未预留、无 pstore)仍无法归因, 见交付文档。",
   "arch": [
     "x86_64"
   ],
