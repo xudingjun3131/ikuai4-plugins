@@ -207,6 +207,8 @@ func (a *App) hConfigRawGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) hConfigRawPut(w http.ResponseWriter, r *http.Request) {
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
 	text, err := bodyText(r)
 	if err != nil || text == "" {
 		fail(w, 400, "配置内容为空")
@@ -248,6 +250,8 @@ func (a *App) hConfigGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) hConfigPut(w http.ResponseWriter, r *http.Request) {
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
 	var m map[string]any
 	if err := decodeJSON(r, &m); err != nil {
 		fail(w, 400, "请求体不是 JSON 对象: "+err.Error())

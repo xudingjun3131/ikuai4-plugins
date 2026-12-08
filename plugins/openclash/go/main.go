@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -69,6 +70,8 @@ type App struct {
 	coreProxy  http.Handler
 	apiMux     http.Handler
 	mxdFS      fs.FS
+	// [v1.0.30] 串行化所有配置写路径, 防止并发热载放大成多次全量解析。
+	writeMu sync.Mutex
 }
 
 func main() {

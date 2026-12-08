@@ -309,6 +309,8 @@ func toAnySlice(v any) []any {
 
 // UpdateSubscription 下载 -> 合并 -> 内核 -t 校验 -> 落盘 -> 热重载。
 func (a *App) UpdateSubscription(id string) (map[string]any, error) {
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
 	sub, ok := a.Store.Get(id)
 	if !ok {
 		return nil, fmt.Errorf("订阅不存在: %s", id)

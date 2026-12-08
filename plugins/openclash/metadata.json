@@ -2,14 +2,14 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
     "ext"
   ],
   "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-  "releasenotes": "v1.0.29 自定义规则弹窗动作对齐 Clash Verge: 原动作只有自由输入加 DIRECT/REJECT 两个提示, 不熟悉的人不会写。现改为分类下拉: 直接连接 DIRECT / 拦截请求 REJECT / 丢弃请求 REJECT-DROP / 跳过此项 PASS 四个内置动作(带中文标签), 加「走策略组 / 节点选择」(从订阅 group_names 下拉选, 含节点选择/自动选择/各区域节点等), 以及「自定义动作」输入兜底; 编辑既有规则时自动按动作值回选类别, 生成预览与保存语义不变。四个内置动作经 mihomo -t 实跑校验通过, 真引擎 E2E 五条规则文本 PUT 成功并回读一致。保留 1.0.23-1.0.28 全部修复(含私网源限定 / 代理认证 / WAN guard 持久性)。",
+  "releasenotes": "v1.0.30 修复「新增一条自定义规则 + 点一次热载」疑似触发产线 12-08 11:18 异常硬复位(无「系统关闭」的整机重启、约 1 分钟无响应)的四个软件侧缺陷。根因指向: 5.7MB / 100905 条订阅规则的 config.yaml, 旧 SaveConfig 每次保存都先跑一遍 mihomo -t 全量校验(25s), 再写盘, 再 PUT /configs?force=true 全量重载(仅 8s 超时); 大配置重载常超 8s → Reload 误判失败 → 自动 Restart(Stop+Start) 撤透明规则、重建 wan-guard 并再全量加载一次, 形成断网放大。修法: ① App.writeMu 串行化全部配置写路径(hCustomRulesPut/hConfigRawPut/hConfigPut/UpdateSubscription), 杜绝并发热载放大; ② SaveConfig 幂等短路(内容未变直接返回) + 引擎在跑时由 PUT /configs 一次完成校验与加载(去掉重复的 mihomo -t), 失败回滚 .bak 保证磁盘与运行一致; ③ Reload 超时按配置体量放宽(大配置 90s), 失败仅返回错误、不再 Restart, 仅引擎未运行时才 Start; ④ 自定义规则改单事务: 先原子写 custom 再热载, 任一失败整体回滚。新增 hotreload_v130_test.go 六项回归(超时按体量/幂等短路/失败回滚/不 Restart/写路径全覆盖加锁/并发串行)。保留 1.0.23-1.0.29 全部修复。注: 测试机代表性复现已排除必然触发, 本次未逐字复刻群主操作、未做产线满载复现; 内核/硬件层(kdump 未预留、无 pstore)仍无法归因, 见交付文档。",
   "arch": [
     "x86_64"
   ],

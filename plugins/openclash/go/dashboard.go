@@ -427,6 +427,8 @@ func ruleLines(v any) []string {
 
 // PUT /api/rules/custom — 只保存自定义块, 重建 config.yaml.rules = custom ++ sub 后校验+热重载。
 func (a *App) hCustomRulesPut(w http.ResponseWriter, r *http.Request) {
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
 	var body struct {
 		Text string `json:"text"`
 	}
@@ -445,13 +447,21 @@ func (a *App) hCustomRulesPut(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err.Error())
 		return
 	}
-	// SaveConfig 跑 mihomo -t 校验、备份、落盘、热重载; 非法规则整条拒绝, 不写 custom 文件。
-	if err := a.Core.SaveConfig(text, true); err != nil {
-		fail(w, 400, "规则校验失败: "+err.Error())
-		return
-	}
+	// [v1.0.30] 单事务: 先原子写 custom, 再热载 config; 任一失败整体回滚。
+	old, _ := os.ReadFile(a.customRulesPath())
 	if err := a.saveCustomRules(rules); err != nil {
 		fail(w, 500, err.Error())
+		return
+	}
+	if err := a.Core.SaveConfig(text, true); err != nil {
+		// 回滚 custom(与 SaveConfig 内部回滚 config.yaml 配套)
+		if old != nil {
+			_ = os.WriteFile(a.customRulesPath()+".tmp", old, 0o644)
+			_ = os.Rename(a.customRulesPath()+".tmp", a.customRulesPath())
+		} else {
+			_ = os.Remove(a.customRulesPath())
+		}
+		fail(w, 400, "规则保存失败(已回滚): "+err.Error())
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "count": len(rules), "subCount": len(sub), "message": "自定义规则已保存并热重载"})

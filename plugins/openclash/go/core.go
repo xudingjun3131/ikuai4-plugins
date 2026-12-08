@@ -189,14 +189,24 @@ func (c *Core) TestConfigText(text string) (string, error) {
 	return c.testFile(tmp)
 }
 
+// [v1.0.30] 大配置(约 5.7MB / 10 万条规则)的 -t 与 PUT /configs 都远超 25s/8s,
+// 按配置体量放宽, 避免超时误判失败后触发 Restart 雪崩。
+func (c *Core) configTimeout(path string) time.Duration {
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 1<<20 {
+		return 90 * time.Second
+	}
+	return 25 * time.Second
+}
+
 func (c *Core) testFile(path string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	timeout := c.configTimeout(path)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.Bin, "-t", "-d", c.DataDir, "-f", path)
 	out, err := cmd.CombinedOutput()
 	s := strings.TrimSpace(string(out))
 	if ctx.Err() == context.DeadlineExceeded {
-		return s, fmt.Errorf("配置校验超时(25s)")
+		return s, fmt.Errorf("配置校验超时(%s)", timeout)
 	}
 	if err != nil {
 		return s, fmt.Errorf("配置校验失败: %w", err)
@@ -303,20 +313,29 @@ func (c *Core) Restart() error {
 	return c.Start()
 }
 
-// Reload 热重载配置文件(PUT /configs); 失败则重启兜底。
+// Reload 热重载配置文件(PUT /configs)。
+// [v1.0.30] 两处关键修复:
+//   - 超时按配置体量放宽: 5.7MB / 10 万条规则的重载常超 8s, 旧 8s 会误判失败;
+//   - 失败不再 Restart(Stop+Start): 那会撤掉透明规则、重建 wan-guard 并再全量
+//     加载一次配置, 是「热载后长时间无响应」的放大器。仅引擎没跑时才拉起。
 func (c *Core) Reload() error {
 	body, _ := json.Marshal(map[string]string{"path": c.ConfigPath})
-	_, code, err := c.clashReq("PUT", "/configs?force=true", bytes.NewReader(body), 8*time.Second)
+	timeout := c.configTimeout(c.ConfigPath)
+	b, code, err := c.clashReq("PUT", "/configs?force=true", bytes.NewReader(body), timeout)
 	if err == nil && code >= 200 && code < 300 {
 		return nil
 	}
 	if !c.Running() {
 		return c.Start()
 	}
-	return c.Restart()
+	return fmt.Errorf("热重载失败(code=%d, timeout=%s, err=%v): %s",
+		code, timeout, err, strings.TrimSpace(string(b)))
 }
 
-// SaveConfig 校验 -> 备份 -> 落盘 -> 重载。
+// SaveConfig 落盘 -> 热重载(唯一一次全量校验) -> 失败回滚磁盘。
+// [v1.0.30] 对 5.7MB / 10 万条规则, 旧实现每次保存都要跑一遍 mihomo -t 再
+// PUT /configs, 两次全量解析; 引擎在跑时改由 PUT /configs 一次校验+加载,
+// 失败回滚 .bak, 保证磁盘与运行配置一致, 且不触发 Restart。
 func (c *Core) SaveConfig(text string, reload bool) error {
 	// [v1.0.27] 任何配置保存/重建路径都不得丢掉代理认证。
 	if cred, err := EnsureProxyAuth(c); err == nil {
@@ -327,11 +346,18 @@ func (c *Core) SaveConfig(text string, reload bool) error {
 			}
 		}
 	}
-	out, err := c.TestConfigText(text)
-	if err != nil {
-		return fmt.Errorf("%v\n%s", err, out)
+	// 幂等短路: 内容没变就不校验、不写盘、不热载(连点「应用」不再放大)。
+	if cur, err := os.ReadFile(c.ConfigPath); err == nil && string(cur) == text {
+		return nil
 	}
-	if old, err := os.ReadFile(c.ConfigPath); err == nil {
+	// 引擎未运行时 PUT /configs 不可用, 仍用 mihomo -t 预校验防写坏配置。
+	if !c.Running() {
+		if out, err := c.TestConfigText(text); err != nil {
+			return fmt.Errorf("%v\n%s", err, out)
+		}
+	}
+	old, _ := os.ReadFile(c.ConfigPath)
+	if old != nil {
 		_ = os.WriteFile(c.ConfigPath+".bak", old, 0o644)
 	}
 	if err := os.WriteFile(c.ConfigPath, []byte(text), 0o644); err != nil {
@@ -339,7 +365,11 @@ func (c *Core) SaveConfig(text string, reload bool) error {
 	}
 	if reload {
 		if err := c.Reload(); err != nil {
-			return fmt.Errorf("配置已保存但重载失败: %w", err)
+			// 回滚磁盘; 运行侧未被 PUT 接受, 两侧保持一致。
+			if old != nil {
+				_ = os.WriteFile(c.ConfigPath, old, 0o644)
+			}
+			return fmt.Errorf("配置已回滚; 重载失败: %w", err)
 		}
 	}
 	return nil
