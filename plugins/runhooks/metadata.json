@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.1.48",
+  "version": "1.1.49",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.1.48 长期可观测: 新增 GET /api/metrics(Prometheus 文本) 与 GET /api/timeseries(JSON 环形时序)。每分钟采一个轻量点(Go runtime 堆/GC、/proc/self RSS·HWM·CPU jiffies 差分、history.jsonl 大小、flow 数与字节预算占用), 保留 24h/1440 点窗口, 输出 CPU 百分比与 GC 增速。承接「经常性卡顿」主线缺长期基线的诊断需求, 可接 Prometheus/Grafana; 纯只读, 不接路径/查询参数, 不改捕获/引擎运行态。保留 1.1.47 与全部 1.1.46 性能优化、perfdiag 端点。",
+  "releasenotes": "v1.1.49 非 Root 安卓 App 解密判定(回答『加强方案有没有解决非 Root 安卓解密』): 结论是没有, 且网关/中间人原理上做不到——Android 7+ 默认不信任用户 CA、证书固定、双向认证都在客户端拒绝 TLS 握手, 装用户 CA/刷系统证书目录/网关 MITM 都改变不了客户端校验。本版不假装能解密, 而是把既有准确说明做成可操作能力: 使用说明页新增『非 Root 安卓 App 解密判定』卡片, 含可解范围(HTTP/浏览器及单独导入 CA 的 Firefox/targetSdk<24 老 App/自带 NSC 信任 user CA 的 App)、不可解范围(targetSdk>=24 默认、Pinning、mTLS、独立证书库)、以及逐 App 改包配方(apktool d → res/xml network_security_config.xml 的 trust-anchors 加 certificates 的 src 取 user → AndroidManifest application 加 networkSecurityConfig → apktool b → 自签名 → adb install), 并写明边界(逐 App、破坏签名校验、加固可能失败、Pinning 还需 hook、本页不提供任何 APK 下载)。保留 1.1.47 口径与 1.1.48 全部能力。｜v1.1.48 长期可观测: 新增 GET /api/metrics(Prometheus 文本) 与 GET /api/timeseries(JSON 环形时序)。每分钟采一个轻量点(Go runtime 堆/GC、/proc/self RSS·HWM·CPU jiffies 差分、history.jsonl 大小、flow 数与字节预算占用), 保留 24h/1440 点窗口, 输出 CPU 百分比与 GC 增速。承接「经常性卡顿」主线缺长期基线的诊断需求, 可接 Prometheus/Grafana; 纯只读, 不接路径/查询参数, 不改捕获/引擎运行态。保留 1.1.47 与全部 1.1.46 性能优化、perfdiag 端点。",
   "arch": [
     "x86_64"
   ],

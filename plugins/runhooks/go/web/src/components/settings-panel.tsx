@@ -225,6 +225,16 @@ export function SettingsPanel({ section }: { section: SectionId }) {
               </p>
             </Card>
 
+            <Card title="非 Root 安卓 App 解密判定" desc="网关只能看到经过它的流量；HTTPS 明文能否解开，由客户端是否信任 NetLoom CA 决定">
+              <ol className="nl-set-steps">
+                <li><strong>先做判定</strong>：按上方装好用户 CA → 用系统浏览器访问一个 HTTPS 站点。浏览器能看到明文、目标 App 看不到，说明问题在 App 侧（不信任用户 CA / 证书固定），网关侧再做什么也改变不了客户端的校验结果。</li>
+                <li><strong>可解范围</strong>：HTTP 明文；系统浏览器与已单独导入 CA 的 Firefox；targetSdk &lt; 24 的老 App；自身 Network Security Config 显式信任 user CA 的 App。</li>
+                <li><strong>不可解范围</strong>：Android 7+ 且 targetSdk ≥ 24 默认不信任用户 CA 的 App；启用证书固定（Certificate Pinning）或双向认证（mTLS）的 App；使用独立证书库的 App。装用户 CA、刷系统证书目录、网关 MITM 都不能绕过客户端自身的校验。</li>
+                <li><strong>要看这类 App 的明文，非 Root 下只能对目标 App 逐个改包</strong>：<code>apktool d target.apk -o t</code> → 在 <code>t/res/xml/</code> 建 <code>network_security_config.xml</code>（base-config 的 trust-anchors 加 <code>certificates src="user"</code>，或把 netloom-ca.pem 放进 <code>res/raw/</code> 用 <code>src="@raw/netloom_ca"</code>）→ 在 <code>AndroidManifest.xml</code> 的 application 节点加 <code>android:networkSecurityConfig="@xml/network_security_config"</code> → <code>apktool b t -o patched.apk</code> → 用自己的 key 重签名 → <code>adb install patched.apk</code>。</li>
+                <li><strong>改包边界</strong>：每个 App 单独做、会破坏原签名校验与完整性检查，加固 App 可能回编译失败；证书固定还需额外 hook（如注入 Frida Gadget）；本页不提供任何 APK 下载，也不存在「装一个插件就通杀」的方案。抓包（IP / 域名 / SNI / 流量统计）不受此限制，网关天然可见。</li>
+              </ol>
+            </Card>
+
             <Card title="Windows 10 / 11" desc="安装到“受信任的根证书颁发机构”，需要管理员权限">
               <ol className="nl-set-steps">
                 <li>把 netloom-ca.pem 下载到“下载”目录。</li>
