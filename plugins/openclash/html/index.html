@@ -253,7 +253,7 @@
   <div v-show="tab==='rules'">
     <div class="card">
       <h2>自定义规则 <span class="hint" style="font-weight:400">（置顶优先命中，订阅更新不覆盖）</span></h2>
-      <p class="hint">不用手写语法：点「添加规则」，选类型、填域名、选直连/代理即可。自定义 {{ customRulesCount }} 条 · 订阅规则 {{ customRulesSubCount }} 条（只读，由订阅更新维护）。</p>
+      <p class="hint">不用手写语法：点「添加规则」，选类型、填域名、选动作（直接连接 / 拦截请求 / 丢弃请求 / 跳过此项 / 走策略组节点）即可。自定义 {{ customRulesCount }} 条 · 订阅规则 {{ customRulesSubCount }} 条（只读，由订阅更新维护）。</p>
       <div class="row" style="margin:10px 0">
         <button class="btn primary" @click="openRuleDlg(-1)">+ 添加规则</button>
         <button class="btn" :disabled="customRulesBusy" @click="saveCustomRules">保存并热重载</button>
@@ -283,9 +283,14 @@
           <select class="in" v-model="ruleForm.type"><option v-for="t in ruleTypes" :key="t.v" :value="t.v">{{ t.label }}</option></select></div>
         <p class="hint">{{ ruleTypeHint }}</p>
         <div class="row"><label class="lb">匹配值</label><input class="in" v-model="ruleForm.value" :placeholder="ruleValuePlaceholder" :disabled="ruleForm.type==='MATCH'"></div>
-        <div class="row"><label class="lb">动作</label><input class="in" v-model="ruleForm.action" list="ocActions" placeholder="DIRECT / REJECT / 策略组名">
-          <datalist id="ocActions"><option value="DIRECT"></option><option value="REJECT"></option><option v-for="g in ruleGroups" :key="g" :value="g"></option></datalist></div>
-        <p class="hint">生成：<code>{{ rulePreview }}</code></p>
+        <div class="row"><label class="lb">动作 / 走向</label>
+          <select class="in" v-model="ruleForm.kind"><option v-for="a in ruleActions" :key="a.v" :value="a.v">{{ a.label }}</option></select></div>
+        <div class="row" v-if="ruleForm.kind==='GROUP'"><label class="lb">策略组 / 节点</label>
+          <select class="in" v-model="ruleForm.group"><option value="">请选择策略组…</option><option v-for="g in ruleGroups" :key="g" :value="g">{{ g }}</option></select>
+          <span class="hint" style="margin:0">来自订阅的 group_names（节点选择 / 自动选择 / 各区域节点等）</span></div>
+        <div class="row" v-if="ruleForm.kind==='CUSTOM'"><label class="lb">自定义动作</label>
+          <input class="in" v-model="ruleForm.action" placeholder="策略组名 / 代理名"></div>
+        <p class="hint">生成：<code>{{ rulePreview }}</code>　<span v-if="ruleForm.kind==='GROUP'">动作取所选策略组名</span></p>
         <div class="row" style="margin-top:12px"><button class="btn primary" @click="confirmRule">确定</button><button class="btn" @click="ruleDlg=false">取消</button></div>
       </div>
     </div>
@@ -448,7 +453,13 @@ new Vue({
       dashInfo:{}, dashBusy:false, customRulesText:'', customRulesCount:0, customRulesSubCount:0, customRulesBusy:false,
       auth:{user:'',pass:''}, authNote:'',
       ruleRawMode:false, ruleItems:[], ruleDlg:false, ruleEditIdx:-1, ruleGroups:[],
-      ruleForm:{type:'DOMAIN-SUFFIX',value:'',action:'DIRECT'},
+      ruleForm:{type:'DOMAIN-SUFFIX',value:'',action:'DIRECT',kind:'DIRECT',group:''},
+      ruleActions:[{v:'DIRECT',label:'直接连接 (DIRECT)'},
+                   {v:'REJECT',label:'拦截请求 (REJECT)'},
+                   {v:'REJECT-DROP',label:'丢弃请求 (REJECT-DROP)'},
+                   {v:'PASS',label:'跳过此项 (PASS)'},
+                   {v:'GROUP',label:'走策略组 / 节点选择'},
+                   {v:'CUSTOM',label:'自定义动作…'}],
       ruleTypes:[{v:'DOMAIN-SUFFIX',label:'域名后缀',hint:'匹配该域名及其所有子域，最常用。例：example.com',ph:'example.com'},
                  {v:'DOMAIN-KEYWORD',label:'域名关键字',hint:'域名中含此字符串即命中。例：google',ph:'google'},
                  {v:'DOMAIN',label:'完整域名',hint:'精确匹配这一个域名。例：exact.example.com',ph:'exact.example.com'},
@@ -472,7 +483,7 @@ new Vue({
     dashMxd(){ return this.apiBase + '/ui/'; },
     ruleTypeHint(){ for(var i=0;i<this.ruleTypes.length;i++) if(this.ruleTypes[i].v===this.ruleForm.type) return this.ruleTypes[i].hint; return ''; },
     ruleValuePlaceholder(){ for(var i=0;i<this.ruleTypes.length;i++) if(this.ruleTypes[i].v===this.ruleForm.type) return this.ruleTypes[i].ph; return ''; },
-    rulePreview(){ var f=this.ruleForm,v=(f.value||'').trim(),a=(f.action||'').trim(); return f.type==='MATCH'?('MATCH,'+(a||'DIRECT')):(f.type+','+(v||'example.com')+','+(a||'DIRECT')); }
+    rulePreview(){ var f=this.ruleForm,v=(f.value||'').trim(),a=this.actionValue(); return f.type==='MATCH'?('MATCH,'+(a||'DIRECT')):(f.type+','+(v||'example.com')+','+(a||'DIRECT')); }
   },
   mounted(){ this.refreshAll(); this.loadDashInfo(); this.loadTp(); this.loadCustomRules(); this.loadAuth(); this.loadGroups(); this.timer=setInterval(()=>this.loadStatus(),15000); },
   beforeDestroy(){ clearInterval(this.timer); },
@@ -778,7 +789,10 @@ new Vue({
       self.api('/api/proxy-auth/rotate',{method:'POST'}).then(function(r){return self.parseResp(r)})
         .then(function(d){ self.auth={user:d.user,pass:d.pass}; self.note('代理认证已重置并热重载'); })
         .catch(function(e){ self.note('重置失败: '+e,false); }); },
-    loadGroups(){ var self=this; this.jget('/api/status').then(function(d){ self.ruleGroups=(((d&&d.config)||{}).group_names||[]).slice(); }).catch(function(){ self.ruleGroups=[]; }); },
+    loadGroups(){ var self=this; this.jget('/api/status').then(function(d){
+      self.ruleGroups=(((d&&d.config)||{}).group_names||[]).slice();
+      if(!self.ruleForm.group && self.ruleGroups.length) self.ruleForm.group=self.ruleGroups[0];
+    }).catch(function(){ self.ruleGroups=[]; }); },
     parseRuleText(text){ var out=[],known={},i;
       for(i=0;i<this.ruleTypes.length;i++) known[this.ruleTypes[i].v]=1;
       (text||'').split('\n').forEach(function(line){ var s=line.trim(); if(!s)return;
@@ -795,13 +809,21 @@ new Vue({
     syncRuleText(){ this.customRulesText=this.serializeRules();
       this.customRulesCount=this.ruleItems.filter(function(x){return x.type!=='#'&&x.type!=='RAW'}).length; },
     openRuleDlg(idx){ this.ruleEditIdx=idx;
-      if(idx<0){ this.ruleForm={type:'DOMAIN-SUFFIX',value:'',action:'DIRECT'}; }
+      if(idx<0){ this.ruleForm={type:'DOMAIN-SUFFIX',value:'',action:'DIRECT',kind:'DIRECT',group:''}; }
       else { var it=this.ruleItems[idx],adv=(it.type==='RAW'||it.type==='#');
-        this.ruleForm={type:adv?'DOMAIN-SUFFIX':it.type,value:adv?'':it.value,action:it.action||'DIRECT'}; }
+        var act=adv?'DIRECT':(it.action||'DIRECT'),kind='CUSTOM',group='';
+        var builtin=['DIRECT','REJECT','REJECT-DROP','PASS'];
+        if(builtin.indexOf(act)>=0) kind=act;
+        else if(this.ruleGroups.indexOf(act)>=0){ kind='GROUP'; group=act; }
+        this.ruleForm={type:adv?'DOMAIN-SUFFIX':it.type,value:adv?'':it.value,action:act,kind:kind,group:group}; }
       this.ruleDlg=true; },
-    confirmRule(){ var f=this.ruleForm,t=f.type,v=(f.value||'').trim(),a=(f.action||'').trim();
+    actionValue(){ var f=this.ruleForm;
+      if(f.kind==='GROUP') return (f.group||'').trim();
+      if(f.kind==='CUSTOM') return (f.action||'').trim();
+      return f.kind||'DIRECT'; },
+    confirmRule(){ var f=this.ruleForm,t=f.type,v=(f.value||'').trim(),a=this.actionValue();
       if(t!=='MATCH'&&!v){ this.note('请填匹配值',false); return; }
-      if(!a){ this.note('请填动作（DIRECT / REJECT / 策略组名）',false); return; }
+      if(!a){ this.note(f.kind==='GROUP'?'请选择策略组 / 节点':'请填或选择动作',false); return; }
       if(v.indexOf(',')>=0||a.indexOf(',')>=0){ this.note('匹配值和动作不能含逗号',false); return; }
       var raw=t==='MATCH'?('MATCH,'+a):(t+','+v+','+a);
       var item={type:t,typeLabel:'',value:t==='MATCH'?'':v,action:a,raw:raw};
