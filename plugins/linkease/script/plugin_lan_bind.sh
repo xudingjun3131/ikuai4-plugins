@@ -1,20 +1,31 @@
 #!/bin/sh
-# plugin_lan_bind.sh — 全插件统一「默认只绑 lan1」helper（供各插件 service.sh source）
+# plugin_lan_bind.sh — 全插件统一「默认只绑 lan1」helper（由各插件 install.sh source）
 #
-# 「默认只绑定 lan1 口」= 两类动作：
-#   (1) 能指定监听地址的服务 -> lan_bind_addr() 取 lan1 的 IPv4 直接 bind；
-#   (2) 透明 REDIRECT 目标 / 第三方无 bind 选项的二进制 -> 监听必须保持 0.0.0.0
-#       （绑单 IP 会让 REDIRECT 后的目的地址对不上，功能直接坏），改由
-#       lan_guard_add() 在 INPUT 链「非 lan1 入站一律 DROP」达到同等效果。
-# lo 显式放行，避免打断本机 127.0.0.1 回环 API。
-# 取不到 lan1 地址一律安全失败回退 127.0.0.1，绝不回退 0.0.0.0。
+# 策略（admin 2026-12-09 定）:
+#   * 一刀切: 所有插件端口默认只从 LAN1 侧可达, 不留公网服务端白名单。
+#     需要放开的端口由管理员自行做 NAT / 端口转发(转内网机走 FORWARD, 不受本链影响)。
+#   * 接口名不硬编码: 运行时解析 lan1 逻辑口实际绑定的真实网卡。
+#     真机控制台读数 lan1 -> eth1 / wan1 -> eth0; lan.sh 里 lan1 是 brctl 建的
+#     bridge, eth1 是桥成员。解析出的接口全部列为可信入接口, RETURN 放行。
+#   * 其余接口(WAN/其它 LAN/VLAN/VPN)对这些端口一律 DROP, 一刀切无例外。
+#   * 仅 IPv4(iptables), IPv6 不处理(按派单, 不加 ip6tables)。
+#   * 解析不到任何 LAN 接口 -> 一条规则都不下, 防止把设备自己锁死。
+#
 PLUGIN_BIND_LAN=${PLUGIN_BIND_LAN:-lan1}
 GUARD_CHAIN=PLUGIN_LAN_GUARD
+# sysfs 根，仅用于自检可覆盖；真机默认 /sys/class/net
+PLUGIN_SYSFS_NET=${PLUGIN_SYSFS_NET:-/sys/class/net}
 
+# 本地服务端口表（一刀切：全量，含原公网服务端端口，不再留白名单）
+ALL_PLUGIN_TCP_PORTS="18060 18061 18062 18070 18071 18072 18080 18081 18082 \
+18110 18111 19091 9090 7890 7892 7874 19092 3000 2222 9999 6353 7088 \
+8897 1688 1723 9876 8090 1053 7000 880 4443 8024 29888 29889 60650 5912"
+ALL_PLUGIN_UDP_PORTS="53 5353 6353 41641"
+
+# 取指定 LAN 逻辑口的 IPv4；取不到安全失败回 127.0.0.1（绝不回 0.0.0.0）
 lan_bind_addr()
 {
-    _iface=$1
-    [ -n "$_iface" ] || _iface=$PLUGIN_BIND_LAN
+    _iface=${1:-$PLUGIN_BIND_LAN}
     _ip=$(ip -o -4 addr show dev "$_iface" 2>/dev/null \
           | awk '{print $4}' | cut -d/ -f1 | grep -vE '^(169\.254|127|0|255)\.' | head -1)
     [ -n "$_ip" ] && { printf '%s\n' "$_ip"; return 0; }
@@ -22,56 +33,74 @@ lan_bind_addr()
     return 1
 }
 
-# 回读「现在绑在哪个 lan 口」：接口名 + 实际地址，供 show 动作输出到页面
+# 解析 lan1 逻辑口实际绑定的真实网卡集合（每行一个，未去重）
+#   ① 逻辑口本身（爱快 lan1 多为 brctl 建的 bridge 名，也可能是物理网卡名）
+#   ② bridge 成员物理网卡 /sys/class/net/<lan>/brif/* （真机 eth1）
+#   ③ 爱快映射函数（环境里存在时才用，补 VLAN 子口）
+#   ④ 兜底：持有 lan1 IPv4 的接口（ip -o -4 addr show 反查，接口名改了也能认出）
+lan_bind_ifaces()
+{
+    ip link show dev "$PLUGIN_BIND_LAN" >/dev/null 2>&1 \
+        && printf '%s\n' "$PLUGIN_BIND_LAN"
+    for _d in "$PLUGIN_SYSFS_NET/$PLUGIN_BIND_LAN/brif"/*; do
+        [ -e "$_d" ] && basename "$_d"
+    done
+    if type interface_get_ifname >/dev/null 2>&1; then
+        interface_get_ifname lan,vlan 2>/dev/null
+    fi
+    _ip=$(lan_bind_addr)
+    if [ -n "$_ip" ] && [ "$_ip" != "127.0.0.1" ]; then
+        ip -o -4 addr show 2>/dev/null \
+            | awk -v ip="$_ip" '$4 ~ "^"ip"/" {print $2}'
+    fi
+}
+
+# 回读「现在绑在哪个 lan 口」：逻辑口 + 真实网卡集合 + 实际地址，供 show 输出到页面
 lan_bind_show()
 {
     _a=$(lan_bind_addr)
-    printf '{"bindIface":"%s","bindAddr":"%s"}\n' "$PLUGIN_BIND_LAN" "$_a"
+    _ifs=$(lan_bind_ifaces 2>/dev/null | sort -u | tr '\n' ',' | sed 's/,$//')
+    printf '{"bindIface":"%s","bindAddr":"%s","lanIfaces":"%s"}\n' \
+        "$PLUGIN_BIND_LAN" "$_a" "$_ifs"
 }
 
-# 通用防护：非 lan1 入站（含 WAN 与其它 LAN/VLAN）对这些端口一律 DROP；幂等、可撤销
-lan_guard_add()
-{
-    # [safety] lan1 接口不存在时绝不挂规则: "! -i lan1" 会恒为真 -> 所有入站
-    # 被 DROP, 设备直接失联。真机接口名可能是 br0/eth1 等, 必须以实际为准。
-    ip link show dev "$PLUGIN_BIND_LAN" >/dev/null 2>&1 || return 1
-    iptables -t filter -N "$GUARD_CHAIN" 2>/dev/null
-    iptables -t filter -C INPUT -j "$GUARD_CHAIN" 2>/dev/null || \
-        iptables -t filter -I INPUT -j "$GUARD_CHAIN"
-    iptables -t filter -C "$GUARD_CHAIN" -i lo -j RETURN 2>/dev/null || \
-        iptables -t filter -I "$GUARD_CHAIN" 1 -i lo -j RETURN
-    for _p in "$@"; do
-        case "$_p" in
-            *:*) _proto=${_p%%:*}; _port=${_p##*:} ;;
-            *)   _proto=tcp;       _port=$_p ;;
-        esac
-        iptables -t filter -C "$GUARD_CHAIN" ! -i "$PLUGIN_BIND_LAN" \
-            -p "$_proto" --dport "$_port" -j DROP 2>/dev/null || \
-        iptables -t filter -A "$GUARD_CHAIN" ! -i "$PLUGIN_BIND_LAN" \
-            -p "$_proto" --dport "$_port" -j DROP
-    done
-}
-
+# 撤销（幂等）：摘跳链、清链、删链
 lan_guard_del()
 {
-    iptables -t filter -D INPUT -j "$GUARD_CHAIN" 2>/dev/null
+    for _n in 1 2 3 4 5 6 7 8; do
+        iptables -t filter -D INPUT -j "$GUARD_CHAIN" 2>/dev/null || break
+    done
     iptables -t filter -F "$GUARD_CHAIN" 2>/dev/null
     iptables -t filter -X "$GUARD_CHAIN" 2>/dev/null
     true
 }
 
-# 本地服务端口：默认全部只从 lan1 可达
-ALL_PLUGIN_TCP_PORTS="18060 18061 18062 18070 18071 18072 18080 18081 18082 \
-18110 18111 19091 9090 7890 7892 7874 19092 3000 2222 9999 6353 7088 \
-8897 1688 1723 9876 8090 1053"
-ALL_PLUGIN_UDP_PORTS="53 5353 6353"
-# [wan-service-whitelist] 这类插件的用途就是公网接入/组网，一刀切 DROP 会打断功能：
-# frps 7000(FRP服务端) / nps 880,4443,8024(NPS服务端) / vnts 29888,29889(VNT服务端)
-# tailscale 41641(WireGuard UDP) / gecoos 60650 / vremote 5912(rtty) / vnt,zerotier,openp2p(随机端口)
-# 默认不纳入 guard；是否也收紧由群主定，不擅自替产线做决定。
-WAN_SERVICE_PORTS="7000 880 4443 8024 29888 29889 60650 5912"
+# 幂等重建：先解析真实网卡；解析不到则一条规则都不下。
+# 顺序固定：RETURN(lo + 解析出的 LAN 接口) 在前，DROP(全端口) 在后，最后挂 INPUT。
+# 链先建好再挂，避免半成品窗口；每次重建先摘旧跳链/清旧链，防规则累积。
+lan_guard_add()
+{
+    _raw=$(lan_bind_ifaces 2>/dev/null | sort -u | tr '\n' ' ')
+    _ifaces=""
+    for _i in $_raw; do _ifaces="$_ifaces $_i"; done
+    _ifaces=${_ifaces# }
+    [ -n "$_ifaces" ] || return 1
+
+    lan_guard_del
+    iptables -t filter -N "$GUARD_CHAIN" || return 1
+    for _if in lo $_ifaces; do
+        iptables -t filter -A "$GUARD_CHAIN" -i "$_if" -j RETURN
+    done
+    for _p in $ALL_PLUGIN_TCP_PORTS; do
+        iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j DROP
+    done
+    for _p in $ALL_PLUGIN_UDP_PORTS; do
+        iptables -t filter -A "$GUARD_CHAIN" -p udp --dport "$_p" -j DROP
+    done
+    iptables -t filter -I INPUT -j "$GUARD_CHAIN"
+}
+
 lan_guard_all()
 {
-    lan_guard_add $ALL_PLUGIN_TCP_PORTS
-    for _p in $ALL_PLUGIN_UDP_PORTS; do lan_guard_add udp:$_p; done
+    lan_guard_add
 }
