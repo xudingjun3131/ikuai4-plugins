@@ -2,7 +2,7 @@
   "name": "pppoe_scan",
   "alias": "PPPoE Scan",
   "manufacturer": "iKuai",
-  "version": "1.0.2.3",
+  "version": "1.0.2.4",
   "type": "external",
   "description": "扫描 PPPoE 服务器",
   "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",

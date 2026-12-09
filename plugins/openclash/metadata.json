@@ -2,7 +2,7 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.31.4",
+  "version": "1.0.31.5",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [

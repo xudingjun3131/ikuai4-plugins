@@ -1,7 +1,9 @@
 #!/bin/bash /etc/ikcommon
 . "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
 	__lan_ip=$(lan_bind_addr)
-	[ -z "$__lan_ip" ] && { echo "取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)" >&2; return 1; }
+	# [no-unknown-cmd] 取不到地址时不在此 return(否则整个 func 未注册 → 框架报 unknown command)。
+	# 仅标记启动禁用, start 判空安全失败; show/status/stop 等函数正常注册可用。
+	[ -z "$__lan_ip" ] && __lan_bind_unavailable=1
 # NetFence 一体化防火墙 · 插件服务脚本
 # 契约: 经 /usr/ikuai/function/plugin_netfence 软链被 ikcommon 调用;
 # 动作函数由框架的 Command 分发, 参数以局部变量形式注入。
@@ -265,6 +267,10 @@ __bin_check() {
 
 start()
 {
+    # [no-unknown-cmd] 地址不可用时不启动(顶层不 return, 保留 show/status);
+    # 错误写 stdout(func 错误字段, Web 可见), 不再只写 stderr 被框架吞掉(测试②)。
+    [ -n "$__lan_bind_unavailable" ] && { echo '{"ok":false,"error":"取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)"}'; return 1; }
+    [ "$__lan_ip" = "127.0.0.1" ] && echo '# 提示: 取不到 lan1 真实 IP, 已回退 127.0.0.1(loopback, 仅本机+OpenResty 代理可达)'
     __bin_check || return 1
     if __alive; then
         __write_port_file     # 端口文件被清 /tmp 后自愈, 不重启引擎

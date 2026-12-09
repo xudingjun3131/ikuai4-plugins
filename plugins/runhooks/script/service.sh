@@ -473,6 +473,10 @@ __spawn_engine()
 
 start()
 {
+	# [stdout-fallback-note] 取不到 lan1 真实 IP 回退 loopback 时, 提示写 stdout(func 错误字段,
+	# Web 可见), 不再只写 stderr 被框架吞掉(测试②)。
+	__pb=$(__proxy_bind_addr 2>/dev/null)
+	[ "$__pb" = "127.0.0.1" ] && echo '# 提示: 取不到 lan1 真实 IP, 已回退 127.0.0.1(loopback, 仅本机+OpenResty 代理可达)'
 	if [ -f $PIDFILE ] && kill -0 $(cat $PIDFILE) 2>/dev/null; then
 		# 引擎在跑: 仍要确认看门狗在(升级/异常重启后可能只剩引擎没有看门狗)
 		if [ -f $SCHED_PIDFILE ] && kill -0 $(cat $SCHED_PIDFILE) 2>/dev/null; then

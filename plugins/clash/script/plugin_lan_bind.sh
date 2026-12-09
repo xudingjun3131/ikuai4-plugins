@@ -80,10 +80,19 @@ lan_guard_show()
 lan_bind_addr()
 {
     _iface=${1:-$PLUGIN_BIND_LAN}
+    # ① 先查 lan1 逻辑口的真实 IPv4
     _ip=$(ip -o -4 addr show dev "$_iface" 2>/dev/null \
           | awk '{print $4}' | cut -d/ -f1 | grep -vE '^(169\.254|127|0|255)\.' | head -1)
     [ -n "$_ip" ] && { printf '%s\n' "$_ip"; return 0; }
-    # 未取到 lan1 真实 IP -> 回退 127.0.0.1 兜底
+    # ② [multi-iface] 逻辑口取不到(接口名失配) -> 遍历其 bridge 成员物理网卡, 取内网 IPv4。
+    # 内联遍历(不调 lan_bind_ifaces, 避免其 ④ 反查回调本函数造成递归)。
+    # 只接受内网地址(192.168/10/172.16-31), 排除 WAN/公网。
+    for _if in $(ls "$PLUGIN_SYSFS_NET/$_iface/brif" 2>/dev/null); do
+        _ip=$(ip -o -4 addr show dev "$_if" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 \
+              | grep -E '^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -1)
+        [ -n "$_ip" ] && { printf '%s\n' "$_ip"; return 0; }
+    done
+    # ③ 回退 127.0.0.1 兜底(绝不 0.0.0.0 通配绑 WAN)。调用方检测到此值应提示「回退 loopback」。
     printf '%s\n' 127.0.0.1
     return 0
 }

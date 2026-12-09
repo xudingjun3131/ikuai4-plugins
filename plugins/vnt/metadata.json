@@ -2,7 +2,7 @@
   "name": "vnt",
   "alias": "VNT客户端",
   "manufacturer": "iKuai",
-  "version": "1.2.11.3",
+  "version": "1.2.11.4",
   "type": "external",
   "description": "VNT是一个简便高效的异地组网、内网穿透工具。<br>详情访问：<a>https://rustvnt.com/</a>",
   "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
