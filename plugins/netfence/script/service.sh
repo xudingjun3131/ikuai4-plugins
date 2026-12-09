@@ -1,4 +1,5 @@
 #!/bin/bash /etc/ikcommon
+. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
 # NetFence 一体化防火墙 · 插件服务脚本
 # 契约: 经 /usr/ikuai/function/plugin_netfence 软链被 ikcommon 调用;
 # 动作函数由框架的 Command 分发, 参数以局部变量形式注入。
@@ -270,7 +271,7 @@ start()
     local __web_bind
     __web_bind=$(__web_bind_addr)
     local dns_arg=""
-    [ -n "$DNS_PORT" ] && [ "${DNS_ENABLE:-0}" = "1" ] && dns_arg="-dns 0.0.0.0:$DNS_PORT"
+    [ -n "$DNS_PORT" ] && [ "${DNS_ENABLE:-0}" = "1" ] && dns_arg="-dns $(lan_bind_addr):$DNS_PORT"
     # 照 runhooks: 直接后台拉起 + stdout/stderr 全重定向到日志 + stdin /dev/null,
     # 避免子进程继承框架命令替换的管道导致调用挂住; 不依赖 pgrep/start-stop-daemon。
     "$BIN" -api "$__web_bind:$API_PORT" -config "$DATA_DIR" -upstream "$UPSTREAM" \

@@ -11,6 +11,11 @@ if [ ! -f /usr/sbin/msd_lite ]; then
 fi
 
 start() {
+	# [lan1-bind] msd_lite 监听地址从通配(0.0.0.0/[::])改为 lan1 网卡地址(不再 0.0.0.0)
+	. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh"
+	__lan_ip=$(lan_bind_addr)
+	sed -i "s|<address>0\.0\.0\.0:|<address>$__lan_ip:|g; s|<address>\[::\]:|<address>$__lan_ip:|g" "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/msd_lite.conf" 2>/dev/null
+
 
 	if [ -f $EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/msd_lite ]; then
 		# [4.x web栈适配] 守护化+stdio重定向(stderr 泄漏会阻塞 $(...) 致 SIGPIPE)

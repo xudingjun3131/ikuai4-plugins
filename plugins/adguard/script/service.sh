@@ -212,7 +212,13 @@ start() {
 			-c $AGDIR/AdGuardHome.yaml -w $AGDIR/data --no-check-update \
 			>>$LOG 2>&1
 	else
-		( $AGDIR/AdGuardHome -c $AGDIR/AdGuardHome.yaml -w $AGDIR/data --no-check-update >>$LOG 2>&1 & )
+		( 	# [lan1-bind] 管理口/DNS 监听从通配 0.0.0.0 改为 lan1 网卡地址(不再 0.0.0.0)
+	. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh"
+	__lan_ip=$(lan_bind_addr)
+	for __yf in "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/AdGuardHome.yaml" "$AGDIR/AdGuardHome.yaml"; do
+		[ -f "$__yf" ] && sed -i "s/0\.0\.0\.0/$__lan_ip/g" "$__yf"
+	done
+$AGDIR/AdGuardHome -c $AGDIR/AdGuardHome.yaml -w $AGDIR/data --no-check-update >>$LOG 2>&1 & )
 	fi
 
 	# 等待监听(最多5秒), 起不来要把原因报出来(不再静默"成功")

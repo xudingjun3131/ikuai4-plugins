@@ -1,4 +1,5 @@
 #!/bin/bash /etc/ikcommon
+. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
 # runhooks抓包插件 service.sh
 # 三层架构:
 #   层1 iptables(本脚本): 按设备(MAC/IP)+接口/VLAN+端口+时段 精确引流, 绝不全局
@@ -69,15 +70,8 @@ __web_bind_addr()
 __proxy_bind_addr()
 {
 	[ -n "$PROXY_BIND" ] && { echo "$PROXY_BIND"; return; }
-	local wanif ip
-	wanif=$(ip -o -4 route show default 2>/dev/null | awk '{print $5}' | head -1)
-	for ip in $(ip -o -4 addr show 2>/dev/null | awk -v w="$wanif" '$2 != w && $2 != "lo" {print $4}' | cut -d/ -f1); do
-		case "$ip" in
-			127.*|169.254.*|0.*|255.*) continue ;;
-		esac
-		echo "$ip"; return
-	done
-	echo 127.0.0.1
+	# [lan1-bind] 显式代理只绑 lan1 网卡地址(不再用 0.0.0.0 通配/不再任意内网口)。
+	lan_bind_addr
 }
 # OpenResty 代理按插件名查此文件找本地端口(启动/改端口时写, 停止时删)
 PP_PORT_FILE=/tmp/iktmp/plugin_web/runhooks
