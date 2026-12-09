@@ -87,6 +87,15 @@ lan_bind_addr()
     return 1
 }
 
+# [lan-cidr-return] 取 lan1 的 IPv4/掩码(如 192.168.9.1/24), 供源地址网段匹配。
+# iptables -s <ip>/<mask> 按掩码归一化为网段(主机位忽略), 故直接匹配整个 LAN 网段。
+# 不依赖接口名: 解决「-i lan1 与实际入站接口名失配 → LAN 入站插件端口被误 DROP」。
+lan_bind_cidr()
+{
+    _iface=${1:-$PLUGIN_BIND_LAN}
+    ip -o -4 addr show dev "$_iface" 2>/dev/null | awk '{print $4}' | grep -vE '^(169\.254|127|0|255)\.' | head -1
+}
+
 # 解析 lan1 逻辑口实际绑定的真实网卡集合（每行一个，未去重）
 #   ① 逻辑口本身（爱快 lan1 多为 brctl 建的 bridge 名，也可能是物理网卡名）
 #   ② bridge 成员物理网卡 /sys/class/net/<lan>/brif/* （真机 eth1）
@@ -145,6 +154,12 @@ lan_guard_add()
     for _if in lo $_ifaces; do
         iptables -t filter -A "$GUARD_CHAIN" -i "$_if" -j RETURN
     done
+    # [lan-cidr-return] 源地址网段 RETURN(不依赖接口名): 从 lan1 IPv4/掩码推导 LAN 网段,
+    # 来自该网段的入站一律 RETURN。解决「-i lan1 与实际入站接口名失配 → LAN 入站插件端口
+    # 与 AGH 3000/5353 被误 DROP」(测试①②实测: 无 -i 的 443/80/22 通, 插件端口 LAN 也 DROP)。
+    # 与上面的接口名 RETURN 双保险: 接口名失配时由网段兜底, 保证插件端口 LAN 仍可达。
+    _cidr=$(lan_bind_cidr)
+    [ -n "$_cidr" ] && iptables -t filter -A "$GUARD_CHAIN" -s "$_cidr" -j RETURN
     # 管理员放开的端口优先 RETURN（必须在 DROP 之前）；默认空 = 纯一刀切
     for _p in $PLUGIN_LAN_GUARD_ALLOW_PORTS; do
         iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j RETURN
