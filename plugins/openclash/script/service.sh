@@ -4,6 +4,7 @@
 # 动作函数由框架 Command 分发, 参数以局部变量形式注入。
 # 管理口只绑回环(新固件) / 直连(旧固件), 端口文件供 OpenResty 同源代理转发。
 # 数据与日志全部落存储卷 $EXT_PLUGIN_CONFIG_DIR/openclash。
+. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
 PLUGIN_NAME="openclash"
 . /usr/ikuai/script/plugin_env.sh 2>/dev/null || . /etc/mnt/plugins/configs/config.sh 2>/dev/null
 
@@ -91,8 +92,8 @@ __web_bind_addr()
 {
     local __bd
     __bd=$(grep '^BUILD_DATE=' /etc/release 2>/dev/null | cut -d= -f2)
-    case "$__bd" in ''|*[!0-9]*) echo 0.0.0.0; return ;; esac
-    if [ "$__bd" -ge "$__PROXY_MIN_BUILD" ]; then echo 127.0.0.1; else echo 0.0.0.0; fi
+    case "$__bd" in ''|*[!0-9]*) lan_bind_addr; return ;; esac
+    if [ "$__bd" -ge "$__PROXY_MIN_BUILD" ]; then echo 127.0.0.1; else lan_bind_addr; fi
 }
 __write_port_file()
 {

@@ -2,7 +2,7 @@
   "name": "netfence",
   "alias": "NetFence",
   "manufacturer": "iKuai",
-  "version": "1.2.2.2",
+  "version": "1.2.2.3",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetFence 一体化防火墙与上网行为管理: 域名过滤(广告/恶意/钓鱼)、应用识别、按用户组与时间段的统一策略、威胁情报封禁、防绕过(加密 DNS / VPN / 代理 / Tor 分类)、强制安全搜索、全量行为审计, 以及按固件能力自动选 nftables 或 iptables-legacy 的 L3 规则下发。整合 AdGuardHome/Pi-hole/hagezi 的列表与防绕过思路、nDPI/OpenAppFilter 的 L7 识别思路、OPNsense 的策略分层、CrowdSec 的协同封禁、ntopng/Sniffnet 的行为画像。纯 Go 静态引擎, 无需内核模块。",

@@ -1,4 +1,5 @@
 #!/bin/bash /etc/ikcommon
+. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
 PLUGIN_NAME=clash
 # [storage-anchor] 环境变量由框架 helper 解析(存储卷上的 config.sh / p5 默认值),
 # 旧固件(无 helper)回退 sda3 引导文件
@@ -18,8 +19,8 @@ __web_bind_addr()
 {
 	local __bd
 	__bd=$(grep '^BUILD_DATE=' /etc/release 2>/dev/null | cut -d= -f2)
-	case "$__bd" in ''|*[!0-9]*) echo 0.0.0.0; return ;; esac
-	if [ "$__bd" -ge "$__PROXY_MIN_BUILD" ]; then echo 127.0.0.1; else echo 0.0.0.0; fi
+	case "$__bd" in ''|*[!0-9]*) lan_bind_addr; return ;; esac
+	if [ "$__bd" -ge "$__PROXY_MIN_BUILD" ]; then echo 127.0.0.1; else lan_bind_addr; fi
 }
 # OpenResty 代理按插件名查此文件找本地端口(启动写/停止删)
 PP_PORT_FILE=/tmp/iktmp/plugin_web/clash

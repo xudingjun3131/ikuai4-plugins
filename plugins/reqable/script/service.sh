@@ -58,8 +58,8 @@ __web_bind_addr()
 {
 	local __bd
 	__bd=$(grep '^BUILD_DATE=' /etc/release 2>/dev/null | cut -d= -f2)
-	case "$__bd" in ''|*[!0-9]*) echo 0.0.0.0; return ;; esac
-	if [ "$__bd" -ge "$__PROXY_MIN_BUILD" ]; then echo 127.0.0.1; else echo 0.0.0.0; fi
+	case "$__bd" in ''|*[!0-9]*) lan_bind_addr; return ;; esac
+	if [ "$__bd" -ge "$__PROXY_MIN_BUILD" ]; then echo 127.0.0.1; else lan_bind_addr; fi
 }
 # OpenResty 代理按插件名查此文件找本地端口(启动/改端口时写, 停止时删)
 PP_PORT_FILE=/tmp/iktmp/plugin_web/reqable

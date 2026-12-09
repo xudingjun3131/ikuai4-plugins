@@ -58,8 +58,8 @@ __web_bind_addr()
 {
 	local __bd
 	__bd=$(grep '^BUILD_DATE=' /etc/release 2>/dev/null | cut -d= -f2)
-	case "$__bd" in ''|*[!0-9]*) echo 0.0.0.0; return ;; esac
-	if [ "$__bd" -ge "$__PROXY_MIN_BUILD" ]; then echo 127.0.0.1; else echo 0.0.0.0; fi
+	case "$__bd" in ''|*[!0-9]*) lan_bind_addr; return ;; esac
+	if [ "$__bd" -ge "$__PROXY_MIN_BUILD" ]; then echo 127.0.0.1; else lan_bind_addr; fi
 }
 # [proxy-bind-security] 显式代理是零鉴权入口, 绝不能监听 0.0.0.0: 通配地址把
 # 它绑到本机所有 IPv4 接口, 包括 PPPoE 拨号拿到的公网 IP —— 公网可直接当开放
