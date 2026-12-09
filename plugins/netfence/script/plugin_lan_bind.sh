@@ -20,18 +20,59 @@ PLUGIN_SYSFS_NET=${PLUGIN_SYSFS_NET:-/sys/class/net}
 # [full-audit] 逐插件源码审计补齐的真实监听端口:
 #   6060 adguard pprof / 7001 frps dashboard / 7893 clash,socks5 tproxy /
 #   8080 nps web(adguard 探测候选) / 10022 clash,socks5 ssh / 16601 lucky web
+#   [P0-fix] 7891 = openclash mihomo 默认 socks-port (go/core.go:66 defaultConfig),
+#     transparent.sh:168 自注与 tests/wan-port-guard.sh:69 暴露清单均含之, 旧表漏。
+#   注: 7894 全仓仅见于测试探针列表、无源码监听出处, 不补(避免乱封)。
+#   反向断言见 port_sources.py: 逐插件默认 config 端口 ⊆ 本表, 由 selfcheck 强制。
 ALL_PLUGIN_TCP_PORTS="18060 18061 18062 18070 18071 18072 18080 18081 18082 \
-18110 18111 19091 9090 7890 7892 7893 7874 19092 3000 2222 9999 6353 7088 \
+18110 18111 19091 9090 7890 7891 7892 7893 7874 19092 3000 2222 9999 6353 7088 \
 8897 1688 1723 9876 8090 1053 7000 7001 880 4443 8024 29888 29889 60650 5912 \
 6060 8080 10022 16601"
 ALL_PLUGIN_UDP_PORTS="53 5353 6353 41641"
 
-# 管理员可控（空格分隔，运行时由插件配置/页面注入）：
-#   ALLOW = 要从 WAN 放开的端口(自己做端口转发/公网服务时), 优先级高于 DROP；
+# 管理员可控（空格分隔）—— 产品化注入入口, 见文件末 lan_guard_config_load / show。
+#   值来源(优先级从高到低):
+#     ① 进程环境变量(框架 __install/页面 action 显式 export 时);
+#     ② 数据卷全局配置 $PLUGIN_ENV_CONFIG_FILE (plugin_env.sh 导出的 config.sh),
+#        管理员在该文件写 PLUGIN_LAN_GUARD_ALLOW_PORTS="..." 即全插件生效且重启保留;
+#     ③ 都没有 = 空 = 纯一刀切。
+#   ALLOW = 要从 WAN 放开的端口(自己做端口转发/公网服务端时), 优先级高于 DROP；
 #   EXTRA = 插件自定义端口, 追加进一刀切 DROP。
-# 默认都为空 = 纯一刀切, 不留任何例外。
 PLUGIN_LAN_GUARD_ALLOW_PORTS=${PLUGIN_LAN_GUARD_ALLOW_PORTS:-}
 PLUGIN_LAN_GUARD_EXTRA_PORTS=${PLUGIN_LAN_GUARD_EXTRA_PORTS:-}
+
+# 显式从数据卷 config.sh 补读(仅当环境变量未给、且文件存在)。
+# 不覆盖已 export 的值: ${VAR:-} 判空才 source, 且只取这两个变量。
+lan_guard_config_load()
+{
+    [ -n "$PLUGIN_LAN_GUARD_ALLOW_PORTS" ] && [ -n "$PLUGIN_LAN_GUARD_EXTRA_PORTS" ] && return 0
+    [ -n "$PLUGIN_ENV_CONFIG_FILE" ] && [ -f "$PLUGIN_ENV_CONFIG_FILE" ] || return 0
+    # 不 source 整个文件(避免挂载/路径覆盖等副作用), 也不 eval(避免注入):
+    # 只按行抓这两个键, 值先剔除引号再仅保留数字与空格, 纯数据赋值。
+    _f="$PLUGIN_ENV_CONFIG_FILE"
+    _raw_al=$(grep -E '^[[:space:]]*(export[[:space:]]+)?PLUGIN_LAN_GUARD_ALLOW_PORTS=' "$_f" 2>/dev/null | head -1)
+    _raw_ex=$(grep -E '^[[:space:]]*(export[[:space:]]+)?PLUGIN_LAN_GUARD_EXTRA_PORTS=' "$_f" 2>/dev/null | head -1)
+    _cfg_al=$(printf '%s' "${_raw_al#*=}" | tr -d '"'"'"'' | tr -cd '0-9 ' | tr -s ' ' | sed 's/^ //;s/ $//')
+    _cfg_ex=$(printf '%s' "${_raw_ex#*=}" | tr -d '"'"'"'' | tr -cd '0-9 ' | tr -s ' ' | sed 's/^ //;s/ $//')
+    [ -z "$PLUGIN_LAN_GUARD_ALLOW_PORTS" ] && PLUGIN_LAN_GUARD_ALLOW_PORTS="$_cfg_al"
+    [ -z "$PLUGIN_LAN_GUARD_EXTRA_PORTS" ] && PLUGIN_LAN_GUARD_EXTRA_PORTS="$_cfg_ex"
+    export PLUGIN_LAN_GUARD_ALLOW_PORTS PLUGIN_LAN_GUARD_EXTRA_PORTS
+}
+
+# 回读: 当前生效的 ALLOW/EXTRA + 每个 ALLOW 端口的 iptables RETURN 是否真的在位。
+# 管理员/测试据此确认「配置项 -> 规则」链路, 输出 JSON。
+lan_guard_show()
+{
+    _ret=""
+    for _p in $PLUGIN_LAN_GUARD_ALLOW_PORTS; do
+        if iptables -t filter -C "$GUARD_CHAIN" -p tcp --dport "$_p" -j RETURN 2>/dev/null; then
+            _ret="$_ret${_ret:+,}$_p"
+        fi
+    done
+    printf '{"bindLan":"%s","allowPorts":"%s","extraPorts":"%s","allowReturnActive":"%s"}\n' \
+        "$PLUGIN_BIND_LAN" "$PLUGIN_LAN_GUARD_ALLOW_PORTS" \
+        "$PLUGIN_LAN_GUARD_EXTRA_PORTS" "$_ret"
+}
 
 # 取指定 LAN 逻辑口的 IPv4；取不到安全失败回 127.0.0.1（绝不回 0.0.0.0）
 lan_bind_addr()
@@ -107,30 +148,47 @@ lan_guard_add()
         iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j RETURN
         iptables -t filter -A "$GUARD_CHAIN" -p udp --dport "$_p" -j RETURN
     done
-    # 一刀切 DROP = 全量端口表 ∪ EXTRA（去重；ALLOW 中的端口也会被 DROP，
-    # 但前面已 RETURN，所以不生效 DROP —— 优先级由规则顺序保证）
+    # 一刀切 DROP = 全量端口表(TCP∪UDP) ∪ EXTRA，去重。
+    # 每个端口同时下 tcp + udp 两条规则 —— 所有插件的 TCP/UDP 端口都不从
+    # WAN/其它非 LAN 口可达；不区分协议，避免只封 TCP 漏 UDP。
+    # ALLOW 中的端口前面已 RETURN，优先级由规则顺序保证。
     _seen=" "
-    _drop_tcp=""
-    for _p in $ALL_PLUGIN_TCP_PORTS $PLUGIN_LAN_GUARD_EXTRA_PORTS; do
+    _drop=""
+    for _p in $ALL_PLUGIN_TCP_PORTS $ALL_PLUGIN_UDP_PORTS $PLUGIN_LAN_GUARD_EXTRA_PORTS; do
         case "$_seen" in *" $_p "*) continue ;; esac
-        _seen="$_seen$_p "; _drop_tcp="$_drop_tcp $_p"
+        _seen="$_seen$_p "; _drop="$_drop $_p"
     done
-    _seen=" "
-    _drop_udp=""
-    for _p in $ALL_PLUGIN_UDP_PORTS $PLUGIN_LAN_GUARD_EXTRA_PORTS; do
-        case "$_seen" in *" $_p "*) continue ;; esac
-        _seen="$_seen$_p "; _drop_udp="$_drop_udp $_p"
-    done
-    for _p in $_drop_tcp; do
+    for _p in $_drop; do
         iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j DROP
-    done
-    for _p in $_drop_udp; do
         iptables -t filter -A "$GUARD_CHAIN" -p udp --dport "$_p" -j DROP
     done
+    # 兜底(catch-all): 端口表是静态的, 动态/未来/自定义端口会漏。
+    # 对「非 LAN 接口入站」的所有 TCP/UDP 新建连接一律 DROP, 不区分端口 ——
+    # 这才是「所有插件 tcp/udp 端口都去掉 WAN 绑定」。lo/LAN 网卡与 ALLOW
+    # 端口前面已 RETURN, 不会误伤; 已建连回包用 conntrack/state 放行,
+    # 避免打断设备自身对外连接的回程流量。
+    # 优先 conntrack, 固件缺模块时降级 state; 两者都缺则跳过该兜底
+    # (此时仍保留上面的端口表 DROP, 不会变得更宽松)。
+    _ok=0
+    if iptables -t filter -A "$GUARD_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN 2>/dev/null; then
+        for _pr in tcp udp; do
+            iptables -t filter -A "$GUARD_CHAIN" -p "$_pr" -m conntrack --ctstate NEW -j DROP
+        done
+        _ok=1
+    elif iptables -t filter -A "$GUARD_CHAIN" -m state --state ESTABLISHED,RELATED -j RETURN 2>/dev/null; then
+        for _pr in tcp udp; do
+            iptables -t filter -A "$GUARD_CHAIN" -p "$_pr" -m state --state NEW -j DROP
+        done
+        _ok=1
+    fi
+    : "$_ok"
     iptables -t filter -I INPUT -j "$GUARD_CHAIN"
 }
 
 lan_guard_all()
 {
+    # 先加载管理员在数据卷 config.sh 里配置的 ALLOW/EXTRA(若有), 再重建规则。
+    # install.sh 已 source plugin_env.sh(其 export PLUGIN_ENV_CONFIG_FILE), 故此处能定位到该文件。
+    lan_guard_config_load
     lan_guard_add
 }
