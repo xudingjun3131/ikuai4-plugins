@@ -1,5 +1,7 @@
 #!/bin/bash /etc/ikcommon 
 . "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
+	__lan_ip=$(lan_bind_addr)
+	[ -z "$__lan_ip" ] && { echo "取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)" >&2; return 1; }
 # [storage-anchor] 环境变量由框架 helper 解析(存储卷上的 config.sh / p5 默认值),
 # 旧固件(无 helper)回退 sda3 引导文件
 . /usr/ikuai/script/plugin_env.sh 2>/dev/null || . /etc/mnt/plugins/configs/config.sh 2>/dev/null
@@ -24,7 +26,7 @@ start(){
 	if [ $vlmcsd_number -eq 0 ];then
 		iptables -I INPUT -p tcp --dport 1688 -j ACCEPT
 	fi
-	vlmcsd -i $EXT_PLUGIN_CONFIG_DIR/vlmcsd/vlmcsd.ini -L $(lan_bind_addr):1688 >>/tmp/vlmcsd.log &
+	vlmcsd -i $EXT_PLUGIN_CONFIG_DIR/vlmcsd/vlmcsd.ini -L $__lan_ip:1688 >>/tmp/vlmcsd.log &
 
 }
 

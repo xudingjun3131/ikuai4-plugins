@@ -14,6 +14,8 @@ start() {
 	# [lan1-bind] msd_lite 监听地址从通配(0.0.0.0/[::])改为 lan1 网卡地址(不再 0.0.0.0)
 	. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh"
 	__lan_ip=$(lan_bind_addr)
+	[ -z "$__lan_ip" ] && { echo "取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)" >&2; return 1; }
+	__lan_ip=$__lan_ip
 	sed -i "s|<address>0\.0\.0\.0:|<address>$__lan_ip:|g; s|<address>\[::\]:|<address>$__lan_ip:|g" "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/msd_lite.conf" 2>/dev/null
 
 

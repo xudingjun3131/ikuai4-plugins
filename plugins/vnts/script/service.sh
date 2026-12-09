@@ -1,5 +1,7 @@
 #!/bin/bash /etc/ikcommon
 . "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
+	__lan_ip=$(lan_bind_addr)
+	[ -z "$__lan_ip" ] && { echo "取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)" >&2; return 1; }
 PLUGIN_NAME="vnts"
 # [storage-anchor] 环境变量由框架 helper 解析(存储卷上的 config.sh / p5 默认值),
 # 旧固件(无 helper)回退 sda3 引导文件
@@ -25,12 +27,12 @@ start()
 	mkdir -p $DATA_DIR 2>/dev/null
 	local NET="${gateway%.*}.0/${mask:-24}"
 	cat > $CONF <<-EOT
-tcp_bind = "$(lan_bind_addr):${serviceport:-29889}"
-quic_bind = "$(lan_bind_addr):${serviceport:-29889}"
+tcp_bind = "$__lan_ip:${serviceport:-29889}"
+quic_bind = "$__lan_ip:${serviceport:-29889}"
 network = "$NET"
 white_list = []
 lease_duration = 86400
-web_bind = "$(lan_bind_addr):${webport:-29888}"
+web_bind = "$__lan_ip:${webport:-29888}"
 username = "${username:-ikuai}"
 password = "${password}"
 persistence = true

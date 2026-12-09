@@ -1,5 +1,7 @@
 #!/bin/bash /etc/ikcommon
 . "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
+	__lan_ip=$(lan_bind_addr)
+	[ -z "$__lan_ip" ] && { echo "取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)" >&2; return 1; }
 PLUGIN_NAME="smartdns"
 # [storage-anchor] 环境变量由框架 helper 解析(存储卷上的 config.sh / p5 默认值),
 # 旧固件(无 helper)回退 sda3 引导文件
@@ -284,10 +286,10 @@ EOF
         if [ ${ipv6Server} == "true" ]; then
 
             if [ "$tcpServer2" == "true" ]; then
-                echo "bind $(lan_bind_addr):${localPort2} $skipTest $serverGroup $skipAddressRule $skipNameserverRule $skipIPsetRule $skipAddressSOARule $skipDualStack $skipCache $disableIPv62" >>$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/config/smartdns.conf
-                echo "bind-tcp $(lan_bind_addr):${localPort2} $skipTest $serverGroup $skipAddressRule $skipNameserverRule $skipIPsetRule $skipAddressSOARule $skipDualStack $skipCache $disableIPv62" >>$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/config/smartdns.conf
+                echo "bind $__lan_ip:${localPort2} $skipTest $serverGroup $skipAddressRule $skipNameserverRule $skipIPsetRule $skipAddressSOARule $skipDualStack $skipCache $disableIPv62" >>$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/config/smartdns.conf
+                echo "bind-tcp $__lan_ip:${localPort2} $skipTest $serverGroup $skipAddressRule $skipNameserverRule $skipIPsetRule $skipAddressSOARule $skipDualStack $skipCache $disableIPv62" >>$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/config/smartdns.conf
             else
-                echo "bind $(lan_bind_addr):${localPort2} $skipTest $serverGroup $skipAddressRule $skipNameserverRule $skipIPsetRule $skipAddressSOARule $skipDualStack $skipCache $disableIPv62" >>$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/config/smartdns.conf
+                echo "bind $__lan_ip:${localPort2} $skipTest $serverGroup $skipAddressRule $skipNameserverRule $skipIPsetRule $skipAddressSOARule $skipDualStack $skipCache $disableIPv62" >>$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/config/smartdns.conf
             fi
 
         else

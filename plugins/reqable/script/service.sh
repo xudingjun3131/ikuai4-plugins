@@ -1,5 +1,7 @@
 #!/bin/bash /etc/ikcommon
 . "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
+	__lan_ip=$(lan_bind_addr)
+	[ -z "$__lan_ip" ] && { echo "取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)" >&2; return 1; }
 # 小黄鸟抓包插件 service.sh
 # 三层架构:
 #   层1 iptables(本脚本): 按设备(MAC/IP)+接口/VLAN+端口+时段 精确引流, 绝不全局
@@ -301,8 +303,8 @@ start()
 	# [lan1-bind] 显式代理绑 lan1 网卡地址, 不再用 0.0.0.0(通配会绑到 WAN/公网 IP)。
 	# 取不到 lan1 地址时 helper 回退 127.0.0.1(安全失败, 绝不回 0.0.0.0)。
 	. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh"
-	__lan_ip=$(lan_bind_addr)
-	$BIN -proxy-addr $(lan_bind_addr):$PROXY_PORT -transparent-addr 0.0.0.0:$TRANSPARENT_PORT \
+	__lan_ip=$__lan_ip
+	$BIN -proxy-addr $__lan_ip:$PROXY_PORT -transparent-addr 0.0.0.0:$TRANSPARENT_PORT \
 		-api-addr $__web_bind:$API_PORT \
 		-data-dir $DATA_DIR -transparent -scope-file $SCOPE_FILE \
 		>>$LOGDIR/reqable.log 2>&1 </dev/null &

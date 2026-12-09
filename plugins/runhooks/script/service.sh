@@ -448,6 +448,7 @@ __spawn_engine()
 	local __web_bind __proxy_bind
 	__web_bind=$(__web_bind_addr)
 	__proxy_bind=$(__proxy_bind_addr)
+	[ -z "$__proxy_bind" ] && { echo "取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)" >&2; return 1; }
 	# 显式代理零鉴权 -> 只绑内网地址; 透明端口 18062 不是代理入口, 只接
 	# iptables REDIRECT 按设备/接口/端口精确引流过来的连接(公网直连会因取不到
 	# SO_ORIGINAL_DST 被引擎丢弃), 保持 0.0.0.0 以免 REDIRECT 目的地址不匹配。

@@ -215,6 +215,8 @@ start() {
 		( 	# [lan1-bind] 管理口/DNS 监听从通配 0.0.0.0 改为 lan1 网卡地址(不再 0.0.0.0)
 	. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh"
 	__lan_ip=$(lan_bind_addr)
+	[ -z "$__lan_ip" ] && { echo "取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)" >&2; return 1; }
+	__lan_ip=$__lan_ip
 	for __yf in "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/AdGuardHome.yaml" "$AGDIR/AdGuardHome.yaml"; do
 		[ -f "$__yf" ] && sed -i "s/0\.0\.0\.0/$__lan_ip/g" "$__yf"
 	done
