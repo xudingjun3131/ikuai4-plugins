@@ -7,7 +7,7 @@
         "type": "external",
         "description": "AdGuard Home是一个用于拦截广告和跟踪的 DNS 服务器，使您网络冲浪更快速，更安全，更便捷！<br>官网地址：<a>https://adguard.com/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090527",
+        "build": "202612091131",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -22,7 +22,7 @@
         "type": "external",
         "description": "KMS 激活是微软的一种 批量激活 技术，允许通过公司或组织的内部服务器进行操作系统和软件的激活，而不是依赖微软的官方激活服务器。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090527",
+        "build": "202612091131",
         "compatibility": [
             "x86_64"
         ]
@@ -35,7 +35,7 @@
         "type": "external",
         "description": "ShellClash <br>Github地址：<a>https://github.com/juewuy/ShellCrash</a>",
         "releasenotes": "安全加固: ttyd 高级模式终端原来直接绑 0.0.0.0:2222 —— 那是没有鉴权的 root shell 菜单, 局域网内无痕窗口开 IP:2222 就是一台 shell(比 webui 泄密更严重)。本版起(需固件 Build202611181800+)ttyd 只绑 127.0.0.1, 页面「高级模式「改走路由器同源 /plugin_proxy/clash/(OpenResty 校验 iKuai 登录会话 sess_key 后转发; ttyd 客户端路径从 location.pathname 构造, 天然兼容剥前缀代理, 无需 -b base-path), 直连 IP:2222 已拒; 旧固件按 BUILD_DATE 自适应回退直连。",
-        "build": "202612090527",
+        "build": "202612091131",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -51,7 +51,7 @@
         "type": "external",
         "description": "frp 是一个专注于内网穿透的高性能的反向代理应用，支持 TCP、UDP、HTTP、HTTPS 等多种协议。可以将内网服务以安全、便捷的方式通过具有公网 IP 节点的中转暴露到公网。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090527",
+        "build": "202612091131",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -66,7 +66,7 @@
         "type": "external",
         "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
         "releasenotes": "v1.0.31 修复自定义规则丢失(1.0.30 引入的回归): 1.0.30 的 SaveConfig 在热载失败时回滚 config.yaml, hCustomRulesPut 再把 custom-rules.txt 回滚到旧值, 把超时或 5xx 这类瞬态故障当成用户规则也该撤销, 导致新增规则保存后消失。本版新增 ReloadError 区分 4xx(mihomo 明确判配置非法) 与 5xx 及超时: 只有 4xx 回滚磁盘; 瞬态失败保留磁盘新配置与已原子写入的 custom-rules.txt, 仅提示稍后重新点应用。新增三条回归: 4xx 回滚 / 5xx 保留磁盘 / 瞬态失败 custom 规则不丢。纯 Go 热载逻辑改动, 不碰升级脚本与 iptables; 产线 16:25 整机硬复位仍未确证因果, 不在本版范围。｜v1.0.30 修复「新增一条自定义规则 + 点一次热载」疑似触发产线 12-08 11:18 异常硬复位(无「系统关闭」的整机重启、约 1 分钟无响应)的四个软件侧缺陷。根因指向: 5.7MB / 100905 条订阅规则的 config.yaml, 旧 SaveConfig 每次保存都先跑一遍 mihomo -t 全量校验(25s), 再写盘, 再 PUT /configs?force=true 全量重载(仅 8s 超时); 大配置重载常超 8s → Reload 误判失败 → 自动 Restart(Stop+Start) 撤透明规则、重建 wan-guard 并再全量加载一次, 形成断网放大。修法: ① App.writeMu 串行化全部配置写路径(hCustomRulesPut/hConfigRawPut/hConfigPut/UpdateSubscription), 杜绝并发热载放大; ② SaveConfig 幂等短路(内容未变直接返回) + 引擎在跑时由 PUT /configs 一次完成校验与加载(去掉重复的 mihomo -t), 失败回滚 .bak 保证磁盘与运行一致; ③ Reload 超时按配置体量放宽(大配置 90s), 失败仅返回错误、不再 Restart, 仅引擎未运行时才 Start; ④ 自定义规则改单事务: 先原子写 custom 再热载, 任一失败整体回滚。新增 hotreload_v130_test.go 六项回归(超时按体量/幂等短路/失败回滚/不 Restart/写路径全覆盖加锁/并发串行)。保留 1.0.23-1.0.29 全部修复。注: 测试机代表性复现已排除必然触发, 本次未逐字复刻群主操作、未做产线满载复现; 内核/硬件层(kdump 未预留、无 pstore)仍无法归因, 见交付文档。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ],
@@ -80,7 +80,7 @@
         "type": "external",
         "description": "Socat (Socket CAT) 是一个功能强大的网络工具，它可以在不同类型的套接字（sockets）之间进行数据转发和代理。本插件可以实现将IPV6的端口转发到IPV4的端口。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ]
@@ -93,7 +93,7 @@
         "type": "external",
         "description": "本插件允许将本地日志上传至指定的syslog服务器，或兼容syslog协议的腾讯云、阿里云等云服务的日志收集器。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "all"
         ]
@@ -106,7 +106,7 @@
         "type": "external",
         "description": "NPS (Nginx Proxy Switcher)是一种流行的工具，通常用于通过反向代理管理和切换不同的网络代理设置。它允许用户在同一台机器上管理不同的代理服务器，轻松切换和配置。</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -121,7 +121,7 @@
         "type": "external",
         "description": "本插件可以实现屏蔽视频类网站或APP的视频流量而不影响点赞、评论、收藏等操作。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -136,7 +136,7 @@
         "type": "external",
         "description": "Lucky(万吉)是软硬路由公网神器,功能包括：ipv6/ipv4端口转发、反向代理、DDNS、WOL、ipv4 stun内网穿透、cron、ACME证书自动续签,阿里云盘、ftp、webdav、filebrowser等众多功能  <br>详情访问：<a>https://lucky666.cn/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -151,7 +151,7 @@
         "type": "external",
         "description": "网易UU网游加速器是由网易公司推出的游戏加速工具，于2013年3月正式上线。网易UU网游加速器提供游戏加速服务，支持3000余款手游加速，涵盖吃鸡类、MOBA类等多种游戏，可一键加速。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -166,7 +166,7 @@
         "type": "external",
         "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
         "releasenotes": "v1.1.49 非 Root 安卓 App 解密判定(回答『加强方案有没有解决非 Root 安卓解密』): 结论是没有, 且网关/中间人原理上做不到——Android 7+ 默认不信任用户 CA、证书固定、双向认证都在客户端拒绝 TLS 握手, 装用户 CA/刷系统证书目录/网关 MITM 都改变不了客户端校验。本版不假装能解密, 而是把既有准确说明做成可操作能力: 使用说明页新增『非 Root 安卓 App 解密判定』卡片, 含可解范围(HTTP/浏览器及单独导入 CA 的 Firefox/targetSdk<24 老 App/自带 NSC 信任 user CA 的 App)、不可解范围(targetSdk>=24 默认、Pinning、mTLS、独立证书库)、以及逐 App 改包配方(apktool d → res/xml network_security_config.xml 的 trust-anchors 加 certificates 的 src 取 user → AndroidManifest application 加 networkSecurityConfig → apktool b → 自签名 → adb install), 并写明边界(逐 App、破坏签名校验、加固可能失败、Pinning 还需 hook、本页不提供任何 APK 下载)。保留 1.1.47 口径与 1.1.48 全部能力。｜v1.1.48 长期可观测: 新增 GET /api/metrics(Prometheus 文本) 与 GET /api/timeseries(JSON 环形时序)。每分钟采一个轻量点(Go runtime 堆/GC、/proc/self RSS·HWM·CPU jiffies 差分、history.jsonl 大小、flow 数与字节预算占用), 保留 24h/1440 点窗口, 输出 CPU 百分比与 GC 增速。承接「经常性卡顿」主线缺长期基线的诊断需求, 可接 Prometheus/Grafana; 纯只读, 不接路径/查询参数, 不改捕获/引擎运行态。保留 1.1.47 与全部 1.1.46 性能优化、perfdiag 端点。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ],
@@ -180,7 +180,7 @@
         "type": "external",
         "description": "扩展API插件可以提供扩展API接口，用于外部系统调用来实现自动化功能。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "all"
         ]
@@ -193,7 +193,7 @@
         "type": "external",
         "description": "Tailscale 是一个基于 WireGuard 协议的 零配置 虚拟专用网络（VPN）解决方案，旨在为用户提供安全、简单和高效的网络连接。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ]
@@ -206,7 +206,7 @@
         "type": "external",
         "description": "GecoOS 集客 AC 是 GecoOS 操作系统中的一部分，主要用于提供集成管理的 无线局域网控制器(AC, Access Controller)。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ]
@@ -219,7 +219,7 @@
         "type": "external",
         "description": "‌DDNSTO是一种远程控制工具，支持多种设备和应用，无需公网IP，提供多种远程控制功能。。<br>地址：<a>https://www.kooldns.cn/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -234,7 +234,7 @@
         "type": "external",
         "description": "NetFence 一体化防火墙与上网行为管理: 域名过滤(广告/恶意/钓鱼)、应用识别、按用户组与时间段的统一策略、威胁情报封禁、防绕过(加密 DNS / VPN / 代理 / Tor 分类)、强制安全搜索、全量行为审计, 以及按固件能力自动选 nftables 或 iptables-legacy 的 L3 规则下发。整合 AdGuardHome/Pi-hole/hagezi 的列表与防绕过思路、nDPI/OpenAppFilter 的 L7 识别思路、OPNsense 的策略分层、CrowdSec 的协同封禁、ntopng/Sniffnet 的行为画像。纯 Go 静态引擎, 无需内核模块。",
         "releasenotes": "v1.2.2 53 归属只读可观测: show 新增 dnsOwner 对象(preroutingTop / dns53Chains / firstDns53Chain / listeners / selfChainPresent / selfFirst), 输出 nat PREROUTING 规则顺序、带 --dport 53 的跳链、5353/1053 监听与自身链是否在位/是否首位。纯只读, 不下发/撤销任何规则、不改 dnsEnable、不改 DNS 路径、不推断归属; apply 前后各调一次 show 即得归属 diff。承接 NETFENCE-IMPACT-ASSESSMENT 的三方抢首位结论, OpenClash 1.0.23 最终件保持不动。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ],
@@ -248,7 +248,7 @@
         "type": "external",
         "description": "VNT是一个简便高效的异地组网、内网穿透工具。<br>详情访问：<a>https://rustvnt.com/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -263,7 +263,7 @@
         "type": "external",
         "description": "VRemote服务配合相应的移动端App，可实现对路由器远程管理及网络共享等功能。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "all"
         ]
@@ -276,7 +276,7 @@
         "type": "external",
         "description": "Socks5 插件支持连接远程多个socks5服务器，同时支持本地设备进行分流",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -291,7 +291,7 @@
         "type": "external",
         "description": "小黄鸟(Reqable)式流量捕获与 HTTPS 解密插件：透明捕获全局域网 HTTP/HTTPS 流量，MITM 解密后可查看/分析请求响应，支持规则改写、JS 脚本、断点、REST Composer、HAR 导入导出。首次使用请先在客户端安装 CA 证书。",
         "releasenotes": "安全加固+界面优化: ① [安全] WebUI 原来直接绑 0.0.0.0, 局域网无痕窗口开 IP:18081 即可看全部抓包内容/改设置——零鉴权重大隐患。本版起(需固件 Build202611181800+)WebUI 只绑 127.0.0.1, 页面 iframe 改走路由器同源 /plugin_proxy/reqable/(OpenResty 校验 iKuai 登录会话 sess_key 后转发, 自动带 cookie; 无会话的直连/代理都被跳登录页), 同时修复 HTTPS 管理页 mixed-content 拦 iframe 的问题; 旧固件自动回退直连形态不影响使用。引擎双挂载路径(裸 /api/* 供插件本地调用 + 前缀路径), Vite base 与 fetch/EventSource 包装同步改造。② [界面] 去掉顶部「开启抓包「按钮(与下方 Reqable 面板的「继续「同一功能, 用户实锤), 保留「关闭抓包「(撤规则+暂停, 面板暂停管不到 iptables 规则); 使用步骤文案同步更新。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ]
@@ -304,7 +304,7 @@
         "type": "external",
         "description": "Go 静态实现的 UDP/SIP 伪装插件, 使用 AF_PACKET 旁路注入低 TTL 报文。支持接口、方向、IPv4/IPv6、TTL、重复次数和自定义 payload。新装默认不注入, 管理口仅监听回环。实际 DPI 效果需按运营商与网络拓扑验证。",
         "releasenotes": "v1.0.7 修复历史存储路径启动的遗留引擎无法回收问题: 服务通过 proc/exe 识别当前及历史路径下的 FakeSIP 进程, 升级和停止可正确清理, 新引擎自行写真实 PID; 包含离线启动、错误接口不卡死、端口冲突诊断、启动日志回传、日志过滤和默认关闭注入等修复。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ],
@@ -318,7 +318,7 @@
         "type": "external",
         "description": "VNT是一个简便高效的异地组网、内网穿透工具。<br>详情访问：<a>https://rustvnt.com/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -333,7 +333,7 @@
         "type": "external",
         "description": "FRPC 客户端用于连接 FRP 服务器（FRPS），将本地服务（如 Web 服务、SSH、RDP 等）暴露给外部网络。FRPC 会主动连接 FRPS，并通过隧道将内网的流量转发到 FRPS",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -348,7 +348,7 @@
         "type": "external",
         "description": "OpenP2P是一个开源、免费、轻量级的P2P共享网络。你的设备将组成一个私有P2P网络，里面的设备可以直接访问其它成员，或者通过其它成员转发数据间接访问。 如果私有网络无法完成通信，将会到公有P2P网络寻找共享节点协助通信。 相比BT网络用来共享文件，OpenP2P网络用来共享带宽。<br>地址：<a>https://www.openp2p.cn/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ]
@@ -361,7 +361,7 @@
         "type": "external",
         "description": "ZeroTier 是一款开源的虚拟局域网（VPN）解决方案，旨在通过软件定义的网络技术让设备跨越不同的网络环境（如局域网、广域网、互联网等）进行无缝连接。<br>详情访问：<a>https://www.zerotier.com/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ]
@@ -374,7 +374,7 @@
         "type": "external",
         "description": "NPC (Nginx Proxy Switcher)是一种流行的工具，通常用于通过反向代理管理和切换不同的网络代理设置。它允许用户在同一台机器上管理不同的代理服务器，轻松切换和配置。</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -389,7 +389,7 @@
         "type": "external",
         "description": "易有云（Yiyouyun）是一个提供 企业级云服务 的平台，主要面向 企业、政府机构以及开发者，提供包括 云计算、云存储、云数据库、云安全 等一系列云服务解决方案。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090528",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ]
@@ -402,7 +402,7 @@
         "type": "external",
         "description": "扫描 PPPoE 服务器",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090529",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ]
@@ -415,7 +415,7 @@
         "type": "external",
         "description": "smartdns - 一个本地DNS服务器，获取最快的网站IP，获得最佳上网体验，支持DoH，DoT。<br>详情查看:<a>https://github.com/pymumu/smartdns</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090529",
+        "build": "202612091132",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -430,7 +430,7 @@
         "type": "external",
         "description": "msd_lite - 轻量级多流守护进程。 这是一个轻量级的Multi Stream守护进程（msd）程序，用于通过HTTP在网络上组织IP电视流媒体。<br>详情查看：<a>https://github.com/rozhuk-im/msd_lite</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612090529",
+        "build": "202612091132",
         "compatibility": [
             "x86_64"
         ]
