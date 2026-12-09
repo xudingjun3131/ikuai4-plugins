@@ -17,10 +17,21 @@ GUARD_CHAIN=PLUGIN_LAN_GUARD
 PLUGIN_SYSFS_NET=${PLUGIN_SYSFS_NET:-/sys/class/net}
 
 # 本地服务端口表（一刀切：全量，含原公网服务端端口，不再留白名单）
+# [full-audit] 逐插件源码审计补齐的真实监听端口:
+#   6060 adguard pprof / 7001 frps dashboard / 7893 clash,socks5 tproxy /
+#   8080 nps web(adguard 探测候选) / 10022 clash,socks5 ssh / 16601 lucky web
 ALL_PLUGIN_TCP_PORTS="18060 18061 18062 18070 18071 18072 18080 18081 18082 \
-18110 18111 19091 9090 7890 7892 7874 19092 3000 2222 9999 6353 7088 \
-8897 1688 1723 9876 8090 1053 7000 880 4443 8024 29888 29889 60650 5912"
+18110 18111 19091 9090 7890 7892 7893 7874 19092 3000 2222 9999 6353 7088 \
+8897 1688 1723 9876 8090 1053 7000 7001 880 4443 8024 29888 29889 60650 5912 \
+6060 8080 10022 16601"
 ALL_PLUGIN_UDP_PORTS="53 5353 6353 41641"
+
+# 管理员可控（空格分隔，运行时由插件配置/页面注入）：
+#   ALLOW = 要从 WAN 放开的端口(自己做端口转发/公网服务时), 优先级高于 DROP；
+#   EXTRA = 插件自定义端口, 追加进一刀切 DROP。
+# 默认都为空 = 纯一刀切, 不留任何例外。
+PLUGIN_LAN_GUARD_ALLOW_PORTS=${PLUGIN_LAN_GUARD_ALLOW_PORTS:-}
+PLUGIN_LAN_GUARD_EXTRA_PORTS=${PLUGIN_LAN_GUARD_EXTRA_PORTS:-}
 
 # 取指定 LAN 逻辑口的 IPv4；取不到安全失败回 127.0.0.1（绝不回 0.0.0.0）
 lan_bind_addr()
@@ -91,10 +102,29 @@ lan_guard_add()
     for _if in lo $_ifaces; do
         iptables -t filter -A "$GUARD_CHAIN" -i "$_if" -j RETURN
     done
-    for _p in $ALL_PLUGIN_TCP_PORTS; do
+    # 管理员放开的端口优先 RETURN（必须在 DROP 之前）；默认空 = 纯一刀切
+    for _p in $PLUGIN_LAN_GUARD_ALLOW_PORTS; do
+        iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j RETURN
+        iptables -t filter -A "$GUARD_CHAIN" -p udp --dport "$_p" -j RETURN
+    done
+    # 一刀切 DROP = 全量端口表 ∪ EXTRA（去重；ALLOW 中的端口也会被 DROP，
+    # 但前面已 RETURN，所以不生效 DROP —— 优先级由规则顺序保证）
+    _seen=" "
+    _drop_tcp=""
+    for _p in $ALL_PLUGIN_TCP_PORTS $PLUGIN_LAN_GUARD_EXTRA_PORTS; do
+        case "$_seen" in *" $_p "*) continue ;; esac
+        _seen="$_seen$_p "; _drop_tcp="$_drop_tcp $_p"
+    done
+    _seen=" "
+    _drop_udp=""
+    for _p in $ALL_PLUGIN_UDP_PORTS $PLUGIN_LAN_GUARD_EXTRA_PORTS; do
+        case "$_seen" in *" $_p "*) continue ;; esac
+        _seen="$_seen$_p "; _drop_udp="$_drop_udp $_p"
+    done
+    for _p in $_drop_tcp; do
         iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j DROP
     done
-    for _p in $ALL_PLUGIN_UDP_PORTS; do
+    for _p in $_drop_udp; do
         iptables -t filter -A "$GUARD_CHAIN" -p udp --dport "$_p" -j DROP
     done
     iptables -t filter -I INPUT -j "$GUARD_CHAIN"
