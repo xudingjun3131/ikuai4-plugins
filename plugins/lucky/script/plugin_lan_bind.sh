@@ -75,16 +75,17 @@ lan_guard_show()
 }
 
 # 取指定 LAN 逻辑口的真实 IPv4（LAN 网段地址, 如 192.168.9.1, 不是 127.0.0.1）。
-# 取不到时【返回失败】而非回退 127.0.0.1 —— loopback 只会让插件对本机可达、
-# LAN 客户端连不上导致功能失效(admin 2026-12-09 指出 lan1 网卡 IP 一般不是 127.0.0.1);
-# 也绝不回退 0.0.0.0 通配(会绑到 WAN/公网)。调用方须判空: 取不到则不启动/安全失败。
+# 兜底逻辑(admin 2026-12-09 定): 先尝试绑定 lan1 真实网卡 IP; 仅当该 IP 不存在/
+# 获取不到时, 才回退 127.0.0.1 兜底。绝不回退 0.0.0.0 通配(会绑到 WAN/公网)。
 lan_bind_addr()
 {
     _iface=${1:-$PLUGIN_BIND_LAN}
     _ip=$(ip -o -4 addr show dev "$_iface" 2>/dev/null \
           | awk '{print $4}' | cut -d/ -f1 | grep -vE '^(169\.254|127|0|255)\.' | head -1)
     [ -n "$_ip" ] && { printf '%s\n' "$_ip"; return 0; }
-    return 1
+    # 未取到 lan1 真实 IP -> 回退 127.0.0.1 兜底
+    printf '%s\n' 127.0.0.1
+    return 0
 }
 
 # [lan-cidr-return] 取 lan1 的 IPv4/掩码(如 192.168.9.1/24), 供源地址网段匹配。
