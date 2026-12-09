@@ -233,6 +233,11 @@ def check_engine_version(plugin_path: str, metadata: dict) -> None:
         elif isinstance(spec, str):
             candidates.append(spec)
     want = metadata["version"].encode()
+    # [4位版本号兼容] 包版本号允许写成「主版本.补丁段」(x.y.z.w)。
+    # 此时引擎内嵌只需等于主版本 x.y.z 即视为一致 —— 引擎未重编、仅重新打包,
+    # 第 4 段是「包级补丁号」, 与 compare_version() 的 4 位比较配套。
+    # 两种合法情形: found=={want}(重编过, 内嵌含补丁段) 或 found=={base}(内嵌主版本)。
+    base = want.rsplit(b".", 1)[0] if want.count(b".") == 3 else want
     for rel in candidates:
         path = os.path.join(plugin_path, rel)
         if not os.path.isfile(path):
@@ -242,7 +247,7 @@ def check_engine_version(plugin_path: str, metadata: dict) -> None:
         if b"-X main.Version=" not in blob:
             continue
         found = set(re.findall(rb"-X main\.Version=([0-9][0-9A-Za-z._+-]*)", blob))
-        if found != {want}:
+        if found != {want} and found != {base}:
             raise SystemExit(
                 f"\n[version-gate] 拒绝打包: {path} 内嵌引擎版本与 metadata 不一致\n"
                 f"  二进制内嵌版本: {sorted(v.decode(errors='replace') for v in found)}\n"

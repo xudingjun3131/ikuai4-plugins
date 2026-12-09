@@ -1,23 +1,23 @@
 {
-    "name": "fakesip",
-    "alias": "FakeSIP 伪装",
-    "manufacturer": "iKuai",
-    "version": "1.0.7",
-    "type": "external",
-    "upgradetype": "upgrade",
-    "include": [
-        "NOTICE",
-        "LICENSE",
-        "UPSTREAM"
-    ],
-    "description": "Go 静态实现的 UDP/SIP 伪装插件, 使用 AF_PACKET 旁路注入低 TTL 报文。支持接口、方向、IPv4/IPv6、TTL、重复次数和自定义 payload。新装默认不注入, 管理口仅监听回环。实际 DPI 效果需按运营商与网络拓扑验证。",
-    "releasenotes": "v1.0.7 修复历史存储路径启动的遗留引擎无法回收问题: 服务通过 proc/exe 识别当前及历史路径下的 FakeSIP 进程, 升级和停止可正确清理, 新引擎自行写真实 PID; 包含离线启动、错误接口不卡死、端口冲突诊断、启动日志回传、日志过滤和默认关闭注入等修复。",
-    "arch": [
-        "x86_64"
-    ],
-    "bin": {
-        "x86_64": {
-            "bins/fakesip-x86_64": "bin/fakesipd"
-        }
+  "name": "fakesip",
+  "alias": "FakeSIP 伪装",
+  "manufacturer": "iKuai",
+  "version": "1.0.7.1",
+  "type": "external",
+  "upgradetype": "upgrade",
+  "include": [
+    "NOTICE",
+    "LICENSE",
+    "UPSTREAM"
+  ],
+  "description": "Go 静态实现的 UDP/SIP 伪装插件, 使用 AF_PACKET 旁路注入低 TTL 报文。支持接口、方向、IPv4/IPv6、TTL、重复次数和自定义 payload。新装默认不注入, 管理口仅监听回环。实际 DPI 效果需按运营商与网络拓扑验证。",
+  "releasenotes": "v1.0.7 修复历史存储路径启动的遗留引擎无法回收问题: 服务通过 proc/exe 识别当前及历史路径下的 FakeSIP 进程, 升级和停止可正确清理, 新引擎自行写真实 PID; 包含离线启动、错误接口不卡死、端口冲突诊断、启动日志回传、日志过滤和默认关闭注入等修复。",
+  "arch": [
+    "x86_64"
+  ],
+  "bin": {
+    "x86_64": {
+      "bins/fakesip-x86_64": "bin/fakesipd"
     }
+  }
 }
