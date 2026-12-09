@@ -148,6 +148,13 @@ lan_guard_add()
         iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j RETURN
         iptables -t filter -A "$GUARD_CHAIN" -p udp --dport "$_p" -j RETURN
     done
+    # [mgmt-no-lockout] 设备管理面/系统服务永不 DROP(排在所有 DROP 之前)。
+    # 本 guard 只管「插件端口只 LAN 可达」, 不得罩住 iKuai 自身 Web 管理(443/80)与 SSH(22)——
+    # 否则从 WAN/上游网段访问管理面被静默丢包, 设备自我锁死(2026-12-09 P0)。
+    # 这些端口非插件端口, 本不该进本链作用域; 显式 RETURN 作为永不锁死的硬保险。
+    for _p in 443 80 22; do
+        iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j RETURN
+    done
     # 一刀切 DROP = 全量端口表(TCP∪UDP) ∪ EXTRA，去重。
     # 每个端口同时下 tcp + udp 两条规则 —— 所有插件的 TCP/UDP 端口都不从
     # WAN/其它非 LAN 口可达；不区分协议，避免只封 TCP 漏 UDP。
@@ -162,26 +169,13 @@ lan_guard_add()
         iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j DROP
         iptables -t filter -A "$GUARD_CHAIN" -p udp --dport "$_p" -j DROP
     done
-    # 兜底(catch-all): 端口表是静态的, 动态/未来/自定义端口会漏。
-    # 对「非 LAN 接口入站」的所有 TCP/UDP 新建连接一律 DROP, 不区分端口 ——
-    # 这才是「所有插件 tcp/udp 端口都去掉 WAN 绑定」。lo/LAN 网卡与 ALLOW
-    # 端口前面已 RETURN, 不会误伤; 已建连回包用 conntrack/state 放行,
-    # 避免打断设备自身对外连接的回程流量。
-    # 优先 conntrack, 固件缺模块时降级 state; 两者都缺则跳过该兜底
-    # (此时仍保留上面的端口表 DROP, 不会变得更宽松)。
-    _ok=0
-    if iptables -t filter -A "$GUARD_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN 2>/dev/null; then
-        for _pr in tcp udp; do
-            iptables -t filter -A "$GUARD_CHAIN" -p "$_pr" -m conntrack --ctstate NEW -j DROP
-        done
-        _ok=1
-    elif iptables -t filter -A "$GUARD_CHAIN" -m state --state ESTABLISHED,RELATED -j RETURN 2>/dev/null; then
-        for _pr in tcp udp; do
-            iptables -t filter -A "$GUARD_CHAIN" -p "$_pr" -m state --state NEW -j DROP
-        done
-        _ok=1
-    fi
-    : "$_ok"
+    # [mgmt-no-lockout] 已删除全端口 catch-all(-m conntrack --ctstate NEW -j DROP)。
+    # 该兜底对「非 LAN 接口入站的所有 TCP/UDP 新建连接不区分端口一律 DROP」, 把设备自身
+    # Web 管理 443/80、SSH 22、DNS 等系统服务也罩住 → 从 WAN/上游网段访问被静默丢包,
+    # 设备自我锁死(P0)。且其依赖 conntrack(固件缺 libxt_conntrack.so)并不可靠。
+    # 本 guard 作用域收敛为「仅插件端口表」: 插件端口只 LAN 可达; 设备管理面/系统服务
+    # 到链尾自然 RETURN 回 INPUT 继续, 不受本链影响。插件动态/未来端口改由
+    # port_sources.py 反向断言补进端口表覆盖, 而非全端口 DROP(避免误伤系统服务)。
     iptables -t filter -I INPUT -j "$GUARD_CHAIN"
 }
 

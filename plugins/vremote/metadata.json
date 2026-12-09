@@ -2,7 +2,7 @@
   "name": "vremote",
   "alias": "VRemote服务",
   "manufacturer": "iKuai",
-  "version": "1.2.9.1",
+  "version": "1.2.9.2",
   "type": "external",
   "description": "VRemote服务配合相应的移动端App，可实现对路由器远程管理及网络共享等功能。",
   "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
