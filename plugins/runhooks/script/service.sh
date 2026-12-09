@@ -1,5 +1,6 @@
 #!/bin/bash /etc/ikcommon
-. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
+__src="${BASH_SOURCE[0]:-$0}"; __slf="$(readlink -f "$__src")"
+. "$(cd "$(dirname "$__slf")" && pwd)/plugin_lan_bind.sh" || { echo "plugin_lan_bind.sh 加载失败(软链自定位): $(dirname "$__slf")" >&1; __lan_bind_unavailable=1; }
 # runhooks抓包插件 service.sh
 # 三层架构:
 #   层1 iptables(本脚本): 按设备(MAC/IP)+接口/VLAN+端口+时段 精确引流, 绝不全局

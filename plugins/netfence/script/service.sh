@@ -1,5 +1,6 @@
 #!/bin/bash /etc/ikcommon
-. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
+__src="${BASH_SOURCE[0]:-$0}"; __slf="$(readlink -f "$__src")"
+. "$(cd "$(dirname "$__slf")" && pwd)/plugin_lan_bind.sh" || { echo "plugin_lan_bind.sh 加载失败(软链自定位): $(dirname "$__slf")" >&1; __lan_bind_unavailable=1; }
 	__lan_ip=$(lan_bind_addr)
 	# [no-unknown-cmd] 取不到地址时不在此 return(否则整个 func 未注册 → 框架报 unknown command)。
 	# 仅标记启动禁用, start 判空安全失败; show/status/stop 等函数正常注册可用。

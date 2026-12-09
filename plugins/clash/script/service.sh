@@ -1,5 +1,6 @@
 #!/bin/bash /etc/ikcommon
-. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
+__src="${BASH_SOURCE[0]:-$0}"; __slf="$(readlink -f "$__src")"
+. "$(cd "$(dirname "$__slf")" && pwd)/plugin_lan_bind.sh" || { echo "plugin_lan_bind.sh 加载失败(软链自定位): $(dirname "$__slf")" >&1; __lan_bind_unavailable=1; }
 PLUGIN_NAME=clash
 # [storage-anchor] 环境变量由框架 helper 解析(存储卷上的 config.sh / p5 默认值),
 # 旧固件(无 helper)回退 sda3 引导文件

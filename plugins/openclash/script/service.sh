@@ -4,7 +4,8 @@
 # 动作函数由框架 Command 分发, 参数以局部变量形式注入。
 # 管理口只绑回环(新固件) / 直连(旧固件), 端口文件供 OpenResty 同源代理转发。
 # 数据与日志全部落存储卷 $EXT_PLUGIN_CONFIG_DIR/openclash。
-. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
+__src="${BASH_SOURCE[0]:-$0}"; __slf="$(readlink -f "$__src")"
+. "$(cd "$(dirname "$__slf")" && pwd)/plugin_lan_bind.sh" || { echo "plugin_lan_bind.sh 加载失败(软链自定位): $(dirname "$__slf")" >&1; __lan_bind_unavailable=1; }
 PLUGIN_NAME="openclash"
 . /usr/ikuai/script/plugin_env.sh 2>/dev/null || . /etc/mnt/plugins/configs/config.sh 2>/dev/null
 

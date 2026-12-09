@@ -12,7 +12,8 @@ fi
 
 start() {
 	# [lan1-bind] msd_lite 监听地址从通配(0.0.0.0/[::])改为 lan1 网卡地址(不再 0.0.0.0)
-	. "$(cd "$(dirname "$0")" && pwd)/plugin_lan_bind.sh"
+__src="${BASH_SOURCE[0]:-$0}"; __slf="$(readlink -f "$__src")"
+. "$(cd "$(dirname "$__slf")" && pwd)/plugin_lan_bind.sh" || { echo "plugin_lan_bind.sh 加载失败(软链自定位): $(dirname "$__slf")" >&1; __lan_bind_unavailable=1; }
 	__lan_ip=$(lan_bind_addr)
 	[ -z "$__lan_ip" ] && { echo "取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)" >&2; return 1; }
 	__lan_ip=$__lan_ip
