@@ -21,6 +21,10 @@ debug() {
 
 install()
 {
+	# [lan1-bind] 默认只绑 lan1: 非 lan1 入站(含 WAN)对这些端口一律 DROP
+	__lbd="${INSTALL_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+	[ -f "$__lbd/script/plugin_lan_bind.sh" ] && . "$__lbd/script/plugin_lan_bind.sh" && lan_guard_all >/dev/null 2>&1
+
 	# 安装类型如下：
 	# 1、new:新安装; 
 	# 2、upgrade:保留配置更新; 

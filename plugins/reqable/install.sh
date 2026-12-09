@@ -17,6 +17,10 @@ if [ ! -s "$INSTALL_DIR/bins/reqable-x86_64" ]; then
 fi
 install()
 {
+	# [lan1-bind] 默认只绑 lan1: 非 lan1 入站(含 WAN)对这些端口一律 DROP
+	__lbd="${INSTALL_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+	[ -f "$__lbd/script/plugin_lan_bind.sh" ] && . "$__lbd/script/plugin_lan_bind.sh" && lan_guard_all >/dev/null 2>&1
+
 	# 安装类型: new 新装 / upgrade 保留配置更新 / reinstall 不保留配置更新 / boot 开机
 	# (框架每次开机对每个已装插件跑 install.sh boot, 见 init_plugins.sh boot())
 	type=$1

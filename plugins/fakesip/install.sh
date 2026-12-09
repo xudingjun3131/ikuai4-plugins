@@ -8,6 +8,10 @@ chmod +x $INSTALL_DIR/script/* $INSTALL_DIR/bin/* 2>/dev/null
 [ -n "$EXT_PLUGIN_CONFIG_DIR" ] || EXT_PLUGIN_CONFIG_DIR="$INSTALL_DIR/../.fakesip_config"
 
 install() {
+	# [lan1-bind] 默认只绑 lan1: 非 lan1 入站(含 WAN)对这些端口一律 DROP
+	__lbd="${INSTALL_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+	[ -f "$__lbd/script/plugin_lan_bind.sh" ] && . "$__lbd/script/plugin_lan_bind.sh" && lan_guard_all >/dev/null 2>&1
+
     local type="${1-boot}" was_running=0 size
     size=$(wc -c < "$INSTALL_DIR/bin/fakesipd" 2>/dev/null)
     case "$size" in ''|*[!0-9]*) size=0 ;; esac

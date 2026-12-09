@@ -13,6 +13,10 @@ chmod +x $INSTALL_DIR/script/* $INSTALL_DIR/bin/* 2>/dev/null
 
 install()
 {
+	# [lan1-bind] 默认只绑 lan1: 非 lan1 入站(含 WAN)对这些端口一律 DROP
+	__lbd="${INSTALL_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+	[ -f "$__lbd/script/plugin_lan_bind.sh" ] && . "$__lbd/script/plugin_lan_bind.sh" && lan_guard_all >/dev/null 2>&1
+
     # [autostart-fix] 框架每次开机跑 install.sh boot；new/upgrade/reinstall 是安装升级。
     # 旧版不区分类型、无条件 start → 关掉开机自启后重启仍自动起来(用户实报)。
     local type="${1-boot}"

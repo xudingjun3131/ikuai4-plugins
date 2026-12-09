@@ -9,6 +9,10 @@ chmod +x $INSTALL_DIR/script/*
 
 install()
 {
+	# [lan1-bind] 默认只绑 lan1: 非 lan1 入站(含 WAN)对这些端口一律 DROP
+	__lbd="${INSTALL_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+	[ -f "$__lbd/script/plugin_lan_bind.sh" ] && . "$__lbd/script/plugin_lan_bind.sh" && lan_guard_all >/dev/null 2>&1
+
 	rm -f /tmp/iktmp/plugins/${PLUGIN_NAME}_installed
 
 	rm -rf /usr/ikuai/www/plugins/$PLUGIN_NAME
