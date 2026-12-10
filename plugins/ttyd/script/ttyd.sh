@@ -12,7 +12,13 @@ chmod +x $BIN_DIR/* 2>/dev/null
 
 start(){
 	if killall -q -0 ttyd 2>/dev/null; then return; fi
+	# [bug-fix] helper 未加载成功时 lan_bind_addr 未定义, 绑定地址退化为空(可能 0.0.0.0 通配 root shell)。
+	# 安全失败: helper 缺失或取不到 lan1 地址就不启动, 绝不绑 0.0.0.0。
+	if ! type lan_bind_addr >/dev/null 2>&1; then
+		echo "lan_bind_addr 未定义(helper 未加载), 安全失败不启动(不绑 0.0.0.0)" >&2; return 1
+	fi
 	local __lan_ip=$(lan_bind_addr)
+	[ -z "$__lan_ip" ] && { echo "取不到 lan1 网卡地址, 安全失败不启动(不绑 0.0.0.0)" >&2; return 1; }
 	[ -f "$CONF_DIR/credential" ] || echo "admin:$(head -c 12 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 16)" >"$CONF_DIR/credential"
 	local cred=$(cat "$CONF_DIR/credential")
 	$BIN_DIR/ttyd -c "$cred" -p 2222 -i "$__lan_ip" /bin/bash >>$EXT_PLUGIN_LOG_DIR/$PLUGIN_NAME.log 2>&1 &
