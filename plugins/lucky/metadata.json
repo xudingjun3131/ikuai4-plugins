@@ -2,7 +2,7 @@
   "name": "lucky",
   "alias": "Lucky(万吉)",
   "manufacturer": "iKuai",
-  "version": "2.1.2.4",
+  "version": "2.1.2.5",
   "type": "external",
   "description": "Lucky(万吉)是软硬路由公网神器,功能包括：ipv6/ipv4端口转发、反向代理、DDNS、WOL、ipv4 stun内网穿透、cron、ACME证书自动续签,阿里云盘、ftp、webdav、filebrowser等众多功能  <br>详情访问：<a>https://lucky666.cn/</a>",
   "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",

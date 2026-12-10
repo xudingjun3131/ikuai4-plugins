@@ -2,7 +2,7 @@
   "name": "vnts",
   "alias": "VNT服务端",
   "manufacturer": "iKuai",
-  "version": "2.0.2.5",
+  "version": "2.0.2.6",
   "type": "external",
   "description": "VNT是一个简便高效的异地组网、内网穿透工具。<br>详情访问：<a>https://rustvnt.com/</a>",
   "arch": [

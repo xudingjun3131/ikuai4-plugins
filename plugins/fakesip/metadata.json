@@ -2,7 +2,7 @@
   "name": "fakesip",
   "alias": "FakeSIP 伪装",
   "manufacturer": "iKuai",
-  "version": "1.0.7.4",
+  "version": "1.0.7.5",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
