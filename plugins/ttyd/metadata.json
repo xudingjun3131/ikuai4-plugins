@@ -2,7 +2,7 @@
   "name": "ttyd",
   "alias": "Ttyd终端",
   "manufacturer": "iKuai",
-  "version": "1.1.9",
+  "version": "1.1.9.1",
   "type": "external",
   "description": "Ttyd 将命令行终端共享到 Web 浏览器。默认只绑 lan1 网卡地址并启用鉴权, 不监听 0.0.0.0。",
   "arch": [

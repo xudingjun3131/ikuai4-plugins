@@ -90,11 +90,11 @@
                         param: {autostart: this.autostart}
                     };
                     AjaxPost('/Action/call', payload, (response) => {
-                        if(response.Result % 10000 == 0) {
+                        if(response.code == 0) {
                             this.$message({message: `UpSnap已${this.autostart ? '设为开机自启动' : '取消开机自启动'}！`, type: 'success'});
                         } else {
                             this.autostart = !this.autostart;
-                            this.$message.error(`操作失败！${response.ErrMsg}`);
+                            this.$message.error(`操作失败！${response.message}`);
                         }
                     });
                 },
@@ -109,7 +109,7 @@
                     };
                     AjaxPost('/Action/call', payload, (response) => {
                         this.loading = false;
-                        if(response.Result % 10000 == 0) {
+                        if(response.code == 0) {
                             if(this.statusMessage == "已启动") {
                                 this.statusMessage = "已停止";
                                 this.statusClass = "status-stopped";
@@ -123,7 +123,7 @@
                                 this.statusclick = "停止";
                             }
                         } else {
-                            this.$message.error(`操作失败！${response.ErrMsg}`);
+                            this.$message.error(`操作失败！${response.message}`);
                         }
                             this.upsnap_status();
                     });
@@ -137,8 +137,8 @@
                         }
                     };
                     AjaxPost('/Action/call', payload, (response) => {
-                        if (response.Data && response.Data.status !== undefined) {
-                            if (response.Data.status == 1) {
+                        if (response.results && response.results.status !== undefined) {
+                            if (response.results.status == 1) {
                                 this.statusMessage = "已启动";
                                 this.statusClass = "status-started";
                                 this.statusclick = "停止";
@@ -148,14 +148,14 @@
                                 this.statusclick = "启动";
                             }
                             
-                            if (response.Data.status == 2) {
+                            if (response.results.status == 2) {
                                 this.statusMessage = "已停止";
                                 this.statusClass = "status-stopped";
                                 this.statusclick = "安装";
                             }
 
-                            if (response.Data.autostart !== undefined) {
-                                this.autostart = response.Data.autostart == 1;
+                            if (response.results.autostart !== undefined) {
+                                this.autostart = response.results.autostart == 1;
                             }
                         } else {
                             console.error('Status is undefined in the response', response);
@@ -175,13 +175,13 @@
                     };
                     AjaxPost('/Action/call', payload, (response) => {
                         this.loading = false;
-                        if(response.Result % 10000 == 0) {
+                        if(response.code == 0) {
                             this.statusMessage = "已停止";
                             this.statusClass = "status-stopped";
                             this.$message.success('UpSnap禁用成功');
                             this.upsnap_status();
                         } else {
-                            this.$message.error(`禁用失败！${response.ErrMsg}`);
+                            this.$message.error(`禁用失败！${response.message}`);
                         }
                     });
                 },
