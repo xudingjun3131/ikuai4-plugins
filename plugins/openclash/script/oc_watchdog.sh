@@ -146,13 +146,14 @@ tick(){
   wg_script="$wg_dir/transparent.sh"
   ipt="${OC_IPT:-/usr/sbin/iptables}"
   if [ -f "$wg_script" ]; then
-    "$ipt" -t filter -S INPUT 2>/dev/null | grep -q -- '-j OPENCLASH_WAN_GUARD' && in_ok=1
-    "$ipt" -t filter -S OPENCLASH_WAN_GUARD 2>/dev/null | grep -q -- '-j DROP' && drop_ok=1
-    if [ "$in_ok" != "1" ] || [ "$drop_ok" != "1" ]; then
+    # [no-wan-guard] 已按 admin 2026-12-10 撤除 WAN guard, 不再自愈重建 DROP 规则。
+    # 仅在检测到历史残留旧 INPUT 跳链时清理一次(do_wan_guard 现在只清理不重建),
+    # 避免每 tick 空转重建。
+    if "$ipt" -t filter -S INPUT 2>/dev/null | grep -q -- '-j OPENCLASH_WAN_GUARD'; then
       OC_DATA_DIR="$D" OC_INSTALL_DIR="$wg_dir/.." \
         /bin/bash "$wg_script" wan-guard >/dev/null 2>&1 || true
-      printf '%s [OCWATCHDOG] WAN guard rebuilt (in=%s drop=%s)\n' \
-        "$(date '+%F %T')" "$in_ok" "$drop_ok" >> "$ENGINELOG" 2>/dev/null || true
+      printf '%s [OCWATCHDOG] WAN guard 残留旧链已清理(不再重建)\n' \
+        "$(date '+%F %T')" >> "$ENGINELOG" 2>/dev/null || true
     fi
   fi
   if [ "$f" = "0" ]; then

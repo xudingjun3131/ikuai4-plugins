@@ -191,23 +191,15 @@ ipt(){ "$IPT" "$@" >>"$LOG" 2>&1; }
 # 周期调本动作做幂等自检(先摘旧跳链/清旧链再重建), 掉链后 <=1 个 tick 自愈。
 do_wan_guard(){
   ensure_libdir
-  local d p
-  # 幂等: 先摘所有旧 INPUT 跳链, 清/删旧链, 再重建。避免重复挂载累积。
+  # [no-wan-guard] admin 2026-12-10: 「不要通过这些规则去操作, 只绑定 lan1 网卡 IP 即可,
+  # 公网由 admin 自行 NAT/端口转发」。撤掉 OPENCLASH_WAN_GUARD 的 WAN 入站 DROP 规则:
+  # 此处只清理历史旧链/旧跳链, 不再重建任何 DROP。代理端口能否走公网由 admin 自行
+  # NAT/端口转发控制(透明代理 REDIRECT 引流本身不受影响, 不在此函数)。
   for i in 1 2 3 4 5 6 7 8; do ipt -t filter -D INPUT -j "$GUARD_CHAIN" || break; done
   ipt -t filter -F "$GUARD_CHAIN" 2>/dev/null
   ipt -t filter -X "$GUARD_CHAIN" 2>/dev/null
-  ipt -t filter -N "$GUARD_CHAIN"
-  for d in $(wan_devs); do
-    for p in $(wan_guard_ports); do
-      ipt -t filter -A "$GUARD_CHAIN" -i "$d" -p tcp --dport "$p" -j DROP
-      ipt -t filter -A "$GUARD_CHAIN" -i "$d" -p udp --dport "$p" -j DROP
-    done
-  done
-  ipt -t filter -I INPUT 1 -j "$GUARD_CHAIN" || { fail_json "WAN 防护链下发失败"; return 1; }
-  log "wan-guard rebuilt"
-  # apply 内部复用时会接 do_status 再输出一行, 故支持静默模式避免双 JSON。
   if [ "${OC_WG_SILENT:-0}" != "1" ]; then
-    jout "{\"ok\":true,\"action\":\"wan-guard\",\"note\":\"WAN 入站防护链已幂等重建\"}"
+    jout "{\"ok\":true,\"action\":\"wan-guard\",\"note\":\"已按 admin 要求撤除 WAN 入站防护规则(仅绑定 lan1 IP, 公网自行 NAT/端口转发)\"}"
   fi
   return 0
 }
