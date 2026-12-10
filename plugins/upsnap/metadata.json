@@ -2,7 +2,7 @@
   "name": "upsnap",
   "alias": "UpSnap",
   "manufacturer": "iKuai",
-  "version": "1.0.0.1",
+  "version": "1.0.0.3",
   "type": "external",
   "description": "UpSnap 简单局域网唤醒工具, Go + PocketBase。",
   "arch": [
