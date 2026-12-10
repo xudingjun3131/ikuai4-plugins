@@ -69,8 +69,8 @@
             methods: {
                 Ttyd_start() {
                     var payload = {
-                        func_name: 'plugin_Ttyd',
-                        action: 'Ttyd_start',
+                        func_name: 'plugin_ttyd',
+                        action: 'start',
                         param: {}
                     };
                     AjaxPost('/Action/call', payload, (response) => {
@@ -84,8 +84,8 @@
                 },
                Ttyd_stop() {
                     var payload = {
-                        func_name: 'plugin_Ttyd',
-                        action: 'Ttyd_stop',
+                        func_name: 'plugin_ttyd',
+                        action: 'stop',
                         param: {}
                     };
                     AjaxPost('/Action/call', payload, (response) => {
@@ -99,7 +99,7 @@
                 },
                 Ttyd_status() {
                     var payload = {
-                        func_name: 'plugin_Ttyd',
+                        func_name: 'plugin_ttyd',
                         action: 'show',
                         param: {
                             TYPE: 'status'

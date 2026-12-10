@@ -166,8 +166,8 @@
             methods: {
                 EasyTier_start() {
                     var payload = {
-                        func_name: 'plugin_EasyTier',
-                        action: 'EasyTier_start',
+                        func_name: 'plugin_easytier',
+                        action: 'start',
                         param: {}
                     };
                     AjaxPost('/Action/call', payload, (response) => {
@@ -193,7 +193,7 @@
                     }
 
 					var payload = {
-						func_name: 'plugin_EasyTier',
+						func_name: 'plugin_easytier',
 						action: 'update_config',
 						param: {
 							server: this.serverInput,
@@ -213,7 +213,7 @@
 				},
                 EasyTier_stop() {
                     var payload = {
-                        func_name: 'plugin_EasyTier',
+                        func_name: 'plugin_easytier',
                         action: 'stop',
                         param: {}
                     };
@@ -230,7 +230,7 @@
                 },
                 EasyTier_status() {
                     var payload = {
-                        func_name: 'plugin_EasyTier',
+                        func_name: 'plugin_easytier',
                         action: 'show',
                         param: {
                             TYPE: 'status'
@@ -305,7 +305,7 @@
             },
 		 EasyTier_config() {
                 var payload = {
-                    func_name: 'plugin_EasyTier',
+                    func_name: 'plugin_easytier',
                     action: 'config',
                     param: {}
                 };

@@ -2,7 +2,7 @@
   "name": "easytier",
   "alias": "EasyTier组网",
   "manufacturer": "iKuai",
-  "version": "2.4.5.2",
+  "version": "2.4.5.3",
   "type": "external",
   "description": "EasyTier 简单安全去中心化的内网穿透 VPN 组网方案, Rust 实现。",
   "arch": [

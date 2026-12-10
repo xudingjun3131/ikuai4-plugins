@@ -24,9 +24,11 @@ __show_status(){
 	killall -q -0 ttyd 2>/dev/null && status=1
 	json_append __json_result__ status:int
 	# [credential-display] 返回数据卷里的真实随机口令, 供插件页显示(管理员需用此登录 ttyd)。
-	# 此前页面硬编码 admin:ttyd 占位, 与真实随机口令不符 → 用户用占位口令 401 无法登录。
+	# json_append 的值从同名变量读(参考 adguard runningTime:str), 不从参数传 —— 须先赋值变量 credential。
+	# 含冒号值 admin:xxxx 会被正确序列化(json_append 只解析参数 credential:str 的冒号, 不动变量值内的冒号)。
 	if [ -f "$CONF_DIR/credential" ]; then
-		json_append __json_result__ credential:str "$(cat "$CONF_DIR/credential")"
+		credential="$(cat "$CONF_DIR/credential")"
+		json_append __json_result__ credential:str
 	fi
 }
 show(){ Show __json_result__; }
