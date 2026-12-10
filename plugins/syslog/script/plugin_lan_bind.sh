@@ -153,74 +153,13 @@ lan_guard_del()
 # 链先建好再挂，避免半成品窗口；每次重建先摘旧跳链/清旧链，防规则累积。
 lan_guard_add()
 {
-    _raw=$(lan_bind_ifaces 2>/dev/null | sort -u | tr '\n' ' ')
-    _ifaces=""
-    for _i in $_raw; do _ifaces="$_ifaces $_i"; done
-    _ifaces=${_ifaces# }
-    [ -n "$_ifaces" ] || return 1
-
+    # [no-iptables-guard] admin 2026-12-10: 「不要通过这些规则去操作, 只绑定 lan1 网卡 IP
+    # 即可, 公网由 admin 自行 NAT/端口转发」。隔离改由服务绑定 lan_bind_addr() 实现:
+    # 服务只监听 lan1 真实内网 IP, WAN/公网路由不到该内网地址自然连不上; 内网各段
+    # (lan1/lan2/lan3/wireguard)路由可达正常访问(含 DNS 53)。不再下 PLUGIN_LAN_GUARD 任何
+    # iptables 规则(避免误伤内网 DNS/隧道), 这里只清理历史遗留的旧 guard 链后返回。
     lan_guard_del
-    iptables -t filter -N "$GUARD_CHAIN" || return 1
-    for _if in lo $_ifaces; do
-        iptables -t filter -A "$GUARD_CHAIN" -i "$_if" -j RETURN
-    done
-    # [lan-cidr-return] 源地址网段 RETURN(不依赖接口名): 从 lan1 IPv4/掩码推导 LAN 网段,
-    # 来自该网段的入站一律 RETURN。解决「-i lan1 与实际入站接口名失配 → LAN 入站插件端口
-    # 与 AGH 3000/5353 被误 DROP」(测试①②实测: 无 -i 的 443/80/22 通, 插件端口 LAN 也 DROP)。
-    # 与上面的接口名 RETURN 双保险: 接口名失配时由网段兜底, 保证插件端口 LAN 仍可达。
-    _cidr=$(lan_bind_cidr)
-    [ -n "$_cidr" ] && iptables -t filter -A "$GUARD_CHAIN" -s "$_cidr" -j RETURN
-    # [wireguard/vpn-fix] VPN/隧道接口入站 RETURN(WireGuard wg*/OpenVPN tun*/tap*/zt* 等
-    # 内网延伸, 不是 WAN)。admin 2026-12-10 报「wireguard 对端走 lan1 口 DNS 无法解析,
-    # 内网其它 IP 正常」。根因: 插件端口 DROP 不带接口, WireGuard 对端(wg0 入站 + 隧道
-    # 网段源)既不命中 lan1 接口 RETURN 也不命中 lan1 网段 source RETURN → 被 53 等端口
-    # DROP。按接口放行隧道: wg/tun/tap/zt 入站一律 RETURN(含 DNS 53 与插件端口),
-    # WAN 侧(非这些接口)DROP 保持不变。
-    for _v in wg+ tun+ tap+ zt+; do
-        iptables -t filter -A "$GUARD_CHAIN" -i "$_v" -j RETURN
-    done
-    # [lan2-dns-fix] 私网源地址 RETURN(RFC1918): admin 2026-12-10「只放 wg 接口不对,
-    # lan2 等其它段访问 lan1 的 DNS 也坏了」。lan2/lan3 等其它内网段、WireGuard 隧道
-    # 网段的源 IP 都是私网(10/8,172.16/12,192.168/16), 与 lan1 网段同属内网, 访问 lan1
-    # 的服务(含 DNS 53)不该被一刀切 DROP。私网源一律 RETURN → 内网各段 DNS 全通;
-    # 只有公网源才落到后面的 DROP(WAN 去绑定目标不变)。
-    for _s in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
-        iptables -t filter -A "$GUARD_CHAIN" -s "$_s" -j RETURN
-    done
-    # 管理员放开的端口优先 RETURN（必须在 DROP 之前）；默认空 = 纯一刀切
-    for _p in $PLUGIN_LAN_GUARD_ALLOW_PORTS; do
-        iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j RETURN
-        iptables -t filter -A "$GUARD_CHAIN" -p udp --dport "$_p" -j RETURN
-    done
-    # [mgmt-no-lockout] 设备管理面/系统服务永不 DROP(排在所有 DROP 之前)。
-    # 本 guard 只管「插件端口只 LAN 可达」, 不得罩住 iKuai 自身 Web 管理(443/80)与 SSH(22)——
-    # 否则从 WAN/上游网段访问管理面被静默丢包, 设备自我锁死(2026-12-09 P0)。
-    # 这些端口非插件端口, 本不该进本链作用域; 显式 RETURN 作为永不锁死的硬保险。
-    for _p in 443 80 22; do
-        iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j RETURN
-    done
-    # 一刀切 DROP = 全量端口表(TCP∪UDP) ∪ EXTRA，去重。
-    # 每个端口同时下 tcp + udp 两条规则 —— 所有插件的 TCP/UDP 端口都不从
-    # WAN/其它非 LAN 口可达；不区分协议，避免只封 TCP 漏 UDP。
-    # ALLOW 中的端口前面已 RETURN，优先级由规则顺序保证。
-    _seen=" "
-    _drop=""
-    for _p in $ALL_PLUGIN_TCP_PORTS $ALL_PLUGIN_UDP_PORTS $PLUGIN_LAN_GUARD_EXTRA_PORTS; do
-        case "$_seen" in *" $_p "*) continue ;; esac
-        _seen="$_seen$_p "; _drop="$_drop $_p"
-    done
-    for _p in $_drop; do
-        iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j DROP
-        iptables -t filter -A "$GUARD_CHAIN" -p udp --dport "$_p" -j DROP
-    done
-    # [mgmt-no-lockout] 已删除全端口 catch-all(-m conntrack --ctstate NEW -j DROP)。
-    # 该兜底对「非 LAN 接口入站的所有 TCP/UDP 新建连接不区分端口一律 DROP」, 把设备自身
-    # Web 管理 443/80、SSH 22、DNS 等系统服务也罩住 → 从 WAN/上游网段访问被静默丢包,
-    # 设备自我锁死(P0)。且其依赖 conntrack(固件缺 libxt_conntrack.so)并不可靠。
-    # 本 guard 作用域收敛为「仅插件端口表」: 插件端口只 LAN 可达; 设备管理面/系统服务
-    # 到链尾自然 RETURN 回 INPUT 继续, 不受本链影响。插件动态/未来端口改由
-    # port_sources.py 反向断言补进端口表覆盖, 而非全端口 DROP(避免误伤系统服务)。
-    iptables -t filter -I INPUT -j "$GUARD_CHAIN"
+    return 0
 }
 
 lan_guard_all()
