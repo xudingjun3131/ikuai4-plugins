@@ -1,6 +1,6 @@
 #!/bin/bash /etc/ikcommon
 __src="${BASH_SOURCE[0]:-$0}"; __slf="$(readlink -f "$__src")"
-. "$(cd "$(dirname "$__slf")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
+. "$(cd "$(dirname "$__slf")" && pwd)/plugin_lan_bind.sh" || { echo "plugin_lan_bind.sh 加载失败(软链自定位): $(dirname "$__slf")" >&1; __lan_bind_unavailable=1; }
 . /usr/ikuai/script/plugin_env.sh 2>/dev/null || . /etc/mnt/plugins/configs/config.sh 2>/dev/null
 PLUGIN_NAME=ttyd
 BIN_DIR="$(cd "$(dirname "$__slf")/.." && pwd)/bins"

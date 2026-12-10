@@ -8,5 +8,11 @@
   "arch": [
     "x86_64"
   ],
-  "releasenotes": "引入自第三方 external 包并适配: 配置目录改存数据卷; 服务管理口默认只绑 lan1 网卡地址, 不监听 0.0.0.0。"
+  "releasenotes": "引入自第三方 external 包并适配: 配置目录改存数据卷; 服务管理口默认只绑 lan1 网卡地址, 不监听 0.0.0.0。",
+  "bin": {
+    "x86_64": {
+      "bins/upsnap": "bins/upsnap"
+    }
+  },
+  "upgradetype": "upgrade"
 }
