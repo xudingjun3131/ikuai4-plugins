@@ -39,6 +39,11 @@ type Core struct {
 	cmd     *exec.Cmd
 	logFile *os.File
 	started time.Time
+
+	// ConfigSummary 缓存: 大配置(6.5MB/10万行)全量解析极贵, 按 (mtime,size) 复用
+	summaryCache map[string]any
+	summaryMtime time.Time
+	summarySize  int64
 }
 
 func NewCore(bin, dataDir string, port int, logger *log.Logger) *Core {
@@ -452,7 +457,23 @@ func tailLines(s string, n int) string {
 }
 
 // ConfigSummary 给管理页概览用(只读)。
+// [perf] 真机大配置(6.5MB/10万行 rules)每次全量 ReadFile+yaml.Unmarshal 极贵;
+// /api/status 被轮询时 CPU 持续高(admin 2026-12-10「加载几万条规则卡死」实为此处,
+// 并非 mihomo 内核)。按 (mtime,size) 缓存: 配置未变直接复用, 仅变更时才重新解析。
 func (c *Core) ConfigSummary() map[string]any {
+	fi, serr := os.Stat(c.ConfigPath)
+	if serr != nil {
+		return map[string]any{}
+	}
+	mtime, size := fi.ModTime(), fi.Size()
+	c.cfgMu.RLock()
+	if c.summaryCache != nil && c.summaryMtime.Equal(mtime) && c.summarySize == size {
+		out := c.summaryCache
+		c.cfgMu.RUnlock()
+		return out
+	}
+	c.cfgMu.RUnlock()
+
 	b, err := os.ReadFile(c.ConfigPath)
 	if err != nil {
 		return map[string]any{}
@@ -477,7 +498,7 @@ func (c *Core) ConfigSummary() map[string]any {
 			}
 		}
 	}
-	return map[string]any{
+	out := map[string]any{
 		"mode":           m["mode"],
 		"log_level":      m["log-level"],
 		"mixed_port":     m["mixed-port"],
@@ -493,6 +514,12 @@ func (c *Core) ConfigSummary() map[string]any {
 		"tun_enable":     nestedBool(m, "tun", "enable"),
 		"external_ctrl":  m["external-controller"],
 	}
+	c.cfgMu.Lock()
+	c.summaryCache = out
+	c.summaryMtime = mtime
+	c.summarySize = size
+	c.cfgMu.Unlock()
+	return out
 }
 
 func nestedBool(m map[string]any, key, sub string) bool {
