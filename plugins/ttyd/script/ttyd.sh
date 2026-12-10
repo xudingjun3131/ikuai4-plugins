@@ -26,7 +26,7 @@ __show_status(){
 	# [credential-display] 返回数据卷里的真实随机口令, 供插件页显示(管理员需用此登录 ttyd)。
 	# 此前页面硬编码 admin:ttyd 占位, 与真实随机口令不符 → 用户用占位口令 401 无法登录。
 	if [ -f "$CONF_DIR/credential" ]; then
-		json_append __json_result__ credential:string "$(cat "$CONF_DIR/credential")"
+		json_append __json_result__ credential:str "$(cat "$CONF_DIR/credential")"
 	fi
 }
 show(){ Show __json_result__; }
