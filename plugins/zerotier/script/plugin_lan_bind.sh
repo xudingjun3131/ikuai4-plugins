@@ -170,6 +170,23 @@ lan_guard_add()
     # 与上面的接口名 RETURN 双保险: 接口名失配时由网段兜底, 保证插件端口 LAN 仍可达。
     _cidr=$(lan_bind_cidr)
     [ -n "$_cidr" ] && iptables -t filter -A "$GUARD_CHAIN" -s "$_cidr" -j RETURN
+    # [wireguard/vpn-fix] VPN/隧道接口入站 RETURN(WireGuard wg*/OpenVPN tun*/tap*/zt* 等
+    # 内网延伸, 不是 WAN)。admin 2026-12-10 报「wireguard 对端走 lan1 口 DNS 无法解析,
+    # 内网其它 IP 正常」。根因: 插件端口 DROP 不带接口, WireGuard 对端(wg0 入站 + 隧道
+    # 网段源)既不命中 lan1 接口 RETURN 也不命中 lan1 网段 source RETURN → 被 53 等端口
+    # DROP。按接口放行隧道: wg/tun/tap/zt 入站一律 RETURN(含 DNS 53 与插件端口),
+    # WAN 侧(非这些接口)DROP 保持不变。
+    for _v in wg+ tun+ tap+ zt+; do
+        iptables -t filter -A "$GUARD_CHAIN" -i "$_v" -j RETURN
+    done
+    # [lan2-dns-fix] 私网源地址 RETURN(RFC1918): admin 2026-12-10「只放 wg 接口不对,
+    # lan2 等其它段访问 lan1 的 DNS 也坏了」。lan2/lan3 等其它内网段、WireGuard 隧道
+    # 网段的源 IP 都是私网(10/8,172.16/12,192.168/16), 与 lan1 网段同属内网, 访问 lan1
+    # 的服务(含 DNS 53)不该被一刀切 DROP。私网源一律 RETURN → 内网各段 DNS 全通;
+    # 只有公网源才落到后面的 DROP(WAN 去绑定目标不变)。
+    for _s in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+        iptables -t filter -A "$GUARD_CHAIN" -s "$_s" -j RETURN
+    done
     # 管理员放开的端口优先 RETURN（必须在 DROP 之前）；默认空 = 纯一刀切
     for _p in $PLUGIN_LAN_GUARD_ALLOW_PORTS; do
         iptables -t filter -A "$GUARD_CHAIN" -p tcp --dport "$_p" -j RETURN
