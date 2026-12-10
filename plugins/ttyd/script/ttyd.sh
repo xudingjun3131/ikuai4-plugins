@@ -1,0 +1,32 @@
+#!/bin/bash /etc/ikcommon
+__src="${BASH_SOURCE[0]:-$0}"; __slf="$(readlink -f "$__src")"
+. "$(cd "$(dirname "$__slf")" && pwd)/plugin_lan_bind.sh" 2>/dev/null || true
+. /usr/ikuai/script/plugin_env.sh 2>/dev/null || . /etc/mnt/plugins/configs/config.sh 2>/dev/null
+PLUGIN_NAME=ttyd
+BIN_DIR="$(cd "$(dirname "$__slf")/.." && pwd)/bins"
+CONF_DIR=$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME
+mkdir -p "$CONF_DIR"
+chmod +x $BIN_DIR/* 2>/dev/null
+# [安全红线修复] 原包 `ttyd -c admin:ttyd -i 0.0.0.0 /bin/bash`(root shell 绑全网 + 硬编码口令)。
+# 改为: 绑 lan1 网卡 IP(lan_bind_addr) + basic auth 口令从配置读(不硬编码), 首次生成随机口令。
+
+start(){
+	if killall -q -0 ttyd 2>/dev/null; then return; fi
+	local __lan_ip=$(lan_bind_addr)
+	[ -f "$CONF_DIR/credential" ] || echo "admin:$(head -c 12 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 16)" >"$CONF_DIR/credential"
+	local cred=$(cat "$CONF_DIR/credential")
+	$BIN_DIR/ttyd -c "$cred" -p 2222 -i "$__lan_ip" /bin/bash >>$EXT_PLUGIN_LOG_DIR/$PLUGIN_NAME.log 2>&1 &
+}
+stop(){ killall ttyd 2>/dev/null; }
+
+__show_status(){
+	local status=0
+	killall -q -0 ttyd 2>/dev/null && status=1
+	json_append __json_result__ status:int
+}
+show(){ Show __json_result__; }
+
+case "$1" in
+	start) start ;;
+	stop) stop ;;
+esac

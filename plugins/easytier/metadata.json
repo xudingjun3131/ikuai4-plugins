@@ -1,0 +1,12 @@
+{
+  "name": "easytier",
+  "alias": "EasyTier组网",
+  "manufacturer": "iKuai",
+  "version": "2.4.5",
+  "type": "external",
+  "description": "EasyTier 简单安全去中心化的内网穿透 VPN 组网方案, Rust 实现。",
+  "arch": [
+    "x86_64"
+  ],
+  "releasenotes": "引入自第三方 external 包并适配: 剥离 Naixi genuine activate 授权检查; 配置目录改存数据卷; 服务管理口默认只绑 lan1 网卡地址, 不监听 0.0.0.0。"
+}

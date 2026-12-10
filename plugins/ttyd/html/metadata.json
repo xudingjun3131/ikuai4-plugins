@@ -1,0 +1,12 @@
+{
+  "name": "ttyd",
+  "alias": "Ttyd终端",
+  "manufacturer": "iKuai",
+  "version": "1.1.9",
+  "type": "external",
+  "description": "Ttyd 将命令行终端共享到 Web 浏览器。默认只绑 lan1 网卡地址并启用鉴权, 不监听 0.0.0.0。",
+  "arch": [
+    "x86_64"
+  ],
+  "releasenotes": "引入自第三方 external 包并适配: 修复安全红线(去除 0.0.0.0 全网 root shell + 硬编码口令), 默认只绑 lan1 网卡地址并启用鉴权; 配置目录改存数据卷。"
+}
