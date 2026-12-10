@@ -813,3 +813,20 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 
 ## 2026-12-07 OpenClash v1.0.26 WAN 入站端口防护（commit 8b3b4f4）
 群主指出 1.0.25 没解决「端口被 WAN 口暴露」：mihomo 默认 bind-address '*' + allow-lan true → 7890/7891/7892/7874 监听 0.0.0.0，WAN 可直连当开放代理；1.0.25 的 PREROUTING 私网源限定只拦公网源被 REDIRECT。修法：filter 表建 OPENCLASH_WAN_GUARD 链，按 wan_devs 与 config.yaml 实际端口(不硬编码)逐条 tcp/udp DROP 挂 INPUT 首位；do_remove 幂等清理；status 新增 wan_guard/wan_guard_drop 回读。不改 mihomo bind-address——REDIRECT 把目的改为 LAN 口 IP，只绑回环会打断透明代理。回归 tests/wan-port-guard.sh 先 FAIL=17 后 PASS，既有两回归不破坏，go test/vet 绿，出包四证齐。**产线仍未升级**：exporter 只读账号 1002 无插件管理权限，需有权限会话刷新软件源并升级；真机 apply 未实跑。
+
+## 2026-12-10 OpenClash 性能修复：/api/status 大配置全量解析（commit f1a1f6f）
+
+- **背景**：admin 问「openclash 加载几万条规则导致 CPU 卡死」是否真实 bug。
+- **根因**：不在 mihomo 内核，在管理面 `GET /api/status` → `Core.ConfigSummary()` 每次都 `os.ReadFile` + `yaml.Unmarshal` 整个大配置（真机 6.5MB/100905 行 rules），只为统计规则数；面板轮询 /api/status 时反复全量解析，CPU 持续高、页面卡。`/api/health` 不解析配置，所以此前「health 200 但页面卡」。实测 4.1MB/10万行全量解析单次秒级（Python safe_load 11.5s，Go yaml 快些但路由器 CPU 上仍百毫秒~秒级）。
+- **修法**：`ConfigSummary()` 按 `(mtime, size)` 缓存解析结果——配置未变直接复用，仅配置变更（mtime/size 变化）才重新解析；Core 加 `summaryCache/summaryMtime/summarySize` 字段，`cfgMu` 读写锁保护。
+- **验证**：Go 重编 `bins/openclash-x86_64`（版本 1.0.31.6）；专项测试（缓存命中 + 变更后重解析）PASS；线上 `1.0.31.6/Build202612100019` 的 `bin/openclashd` sha256 与修复后重编逐字节一致（`571a33e3…4176a53`）；测试同设备 100905 条规则 A/B：修复前 `/api/status` ≈0.75s 每次全量解析，修复后首次 0.73s、随后 ≈0.055s（提速 13.4x），三点验证全过。
+- **勿重蹈**：openclash 引擎是**预编译** `bins/openclash-x86_64`，build.py 只打包不编译 `go/`——改 Go 源码后必须用 `plugins/openclash/go/Makefile`（`/usr/local/go/bin/go`）重编引擎并一起提交，否则发布件不含修复。性能问题先查管理面是否对大配置做全量解析/全量拷贝，别默认归因内核。
+
+## 2026-12-09/10 服务监听绑定 lan1 真实网卡 + 启动链修复（43ea3ef / b84aaaf / 9ab1d86 / 414616e / e918029 / 039abab）
+
+- **背景**：admin 要求「服务监听不要用 0.0.0.0，绑定 lan1 对应网卡地址，这样插件就不会有问题」——0.0.0.0 通配会绑到 WAN/公网 IP 导致暴露。
+- **改动**：reqable/runhooks/vlmcsd/netfence/smartdns/vnts/adguard/msd_lite 共 8 处服务监听从 `0.0.0.0`/`[::]` 改为 `lan_bind_addr()`（helper 取 lan1 真实 IPv4，如 192.168.9.1）。透明 REDIRECT 端口（18062/18082/18110）保留 0.0.0.0（iptables REDIRECT 目的地址技术要求，非 WAN 监听）。
+- **兜底逻辑（admin 定）**：先尝试绑 lan1 真实网卡 IP；仅当该 IP 不存在/获取不到时才回退 `127.0.0.1` 兜底；**绝不回退 0.0.0.0** 通配。
+- **启动链修复**：`/usr/ikuai/function/plugin_*` 是软链，service.sh 用 `dirname $0` 自定位会解析到软链目录、source 不到 `plugin_lan_bind.sh`，`|| true` 又吞错导致函数未注册、启动失败（start 空输出/unknown command）。改为 `readlink -f` 自定位真实路径并去掉吞错；另加 source-CIDR RETURN 修 guard 接口名失配导致的 LAN 侧误 DROP。
+- **验证**：全部改动 `bash -n`/`sh -n` 通过，31 个 helper 副本同步一致。真机 0745 回归 start 后 /api/health 200、upgrade_online 不重启。
+- **勿重蹈**：service.sh 自定位一律 `readlink -f`，别用 `dirname $0`（软链下解析到软链目录）；source helper 不要 `|| true` 吞错（函数没加载会静默启动失败）。
