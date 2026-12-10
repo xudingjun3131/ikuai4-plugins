@@ -125,6 +125,13 @@ func (a *AppID) LoadFile(path string) error {
 	return nil
 }
 
+// Count 只读计数(不复制切片), 供 /api/status 替代 len(List()) 的全量复制。
+func (a *AppID) Count() int {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return len(a.sigs)
+}
+
 func (a *AppID) List() []AppSignature {
 	a.mu.RLock()
 	defer a.mu.RUnlock()

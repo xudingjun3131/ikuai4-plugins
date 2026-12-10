@@ -108,6 +108,13 @@ func sortRules(rs []Rule) {
 	}
 }
 
+// Count 只读计数(不复制切片), 供 /api/status 替代 len(List()) 的全量复制。
+func (p *Policy) Count() int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return len(p.rules)
+}
+
 func (p *Policy) List() []Rule {
 	p.mu.RLock()
 	defer p.mu.RUnlock()

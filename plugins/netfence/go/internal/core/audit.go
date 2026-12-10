@@ -19,6 +19,12 @@ type Audit struct {
 	cap  int
 	head int
 	n    int
+
+	// Summary 缓存: 审计未新增(头指针不变)且在同一小时窗口内时复用, 避免每次全量遍历
+	sumCache Summary
+	sumHead  int
+	sumHour  int
+	sumValid bool
 }
 
 func NewAudit(capacity int) *Audit {
@@ -101,6 +107,17 @@ type Summary struct {
 }
 
 func (a *Audit) Summary(since time.Time) Summary {
+	// [perf] /api/status 轮询调用, 原实现每次全量遍历 24h 审计(Query Limit 1<<30)。
+	// 按 (头指针 + 小时窗口) 缓存: 审计未新增且同小时则复用, 避免重复全量遍历。
+	hour := int(time.Now().Unix() / 3600)
+	a.mu.RLock()
+	if a.sumValid && a.sumHead == a.head && a.sumHour == hour {
+		out := a.sumCache
+		a.mu.RUnlock()
+		return out
+	}
+	a.mu.RUnlock()
+
 	s := Summary{ByApp: map[string]int{}, ByCat: map[string]int{}}
 	clients := map[string]bool{}
 	for _, d := range a.Query(AuditQuery{Since: since, Limit: 1 << 30}) {
@@ -115,5 +132,11 @@ func (a *Audit) Summary(since time.Time) Summary {
 		clients[d.ClientIP] = true
 	}
 	s.Clients = len(clients)
+	a.mu.Lock()
+	a.sumCache = s
+	a.sumHead = a.head
+	a.sumHour = hour
+	a.sumValid = true
+	a.mu.Unlock()
 	return s
 }
