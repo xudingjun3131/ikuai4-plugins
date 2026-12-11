@@ -1,24 +1,42 @@
 # NetLoom MCP 与条件抓包
 
-## 接入
+## 接入（2026-12-11 真机实测口径）
 
-NetLoom 引擎原生提供 MCP Streamable HTTP：
+### 经 iKuai 插件代理（推荐，实测可用）
 
-- 直接 HTTP：`http://<lan1-IP>:18081/mcp`
-- 经 iKuai 插件代理：`/plugin_proxy/runhooks/mcp`（沿用固件会话鉴权）
-- stdio：在设备上执行 `runhooks -mcp-stdio`；需保留原 `-data-dir`、`-scope-file`、`-devices-file` 参数。
+`http://<设备IP>/plugin_proxy/runhooks/mcp`，沿用固件会话鉴权。
 
-Hermes 配置示例：
+**客户端必须把 `Host` 头覆盖为 `localhost` 或 `127.0.0.1`**，否则返回 403 `invalid Host header`（引擎 Host 白名单仅接受 localhost/127.0.0.1）。curl 验证：
+
+```bash
+curl -s http://192.168.9.1/plugin_proxy/runhooks/mcp \
+  -H 'Host: localhost' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}'
+```
+
+Hermes 配置示例（HTTP 传输支持 `headers`）：
 
 ```yaml
 mcp_servers:
   netloom:
-    url: "http://192.168.9.1:18081/mcp"
+    url: "http://192.168.9.1/plugin_proxy/runhooks/mcp"
+    headers:
+      Host: "localhost"
     timeout: 180
     connect_timeout: 30
 ```
 
-API 只绑定 lan1 真实 IPv4，禁止改成 `0.0.0.0`，不要把管理口做公网 NAT。
+### 直连引擎端口
+
+新版固件（4.0.318 Build202612111641）插件 API 只绑 `127.0.0.1`，经 OpenResty 同源代理对外；引擎实际端口 PROXY `18060` / TRANSPARENT `18062` / API `18061`。旧文档写的 `http://<lan1-IP>:18081/mcp` 直连在当前固件不可达（ConnectionRefused），不要照抄。
+
+### stdio
+
+在设备上执行 `runhooks -mcp-stdio`；需保留原 `-data-dir`、`-scope-file`、`-devices-file` 参数。
+
+REST 同样走代理前缀：`/plugin_proxy/runhooks/api/capture/policy`、`/plugin_proxy/runhooks/api/flows`。不要把管理口做公网 NAT。
 
 ## MCP 工具
 
