@@ -30,9 +30,17 @@ func (s *legacyHTTP) Handler() http.HandlerFunc {
 					{"name": "list_rules", "description": "List MITM rules"},
 					{"name": "add_host_block_rule", "description": "Block a host"},
 					{"name": "rest_from_flow", "description": "REST from capture"},
+					{"name": "get_capture_policy", "description": "Read conditional capture policy"},
+					{"name": "set_capture_policy", "description": "Set device/rule/subscription capture conditions"},
+					{"name": "list_devices", "description": "List known LAN devices"},
+					{"name": "list_subscriptions", "description": "List subscriptions"},
+					{"name": "add_subscription", "description": "Add and apply a subscription"},
+					{"name": "set_subscription", "description": "Update subscription metadata"},
+					{"name": "update_subscription", "description": "Refresh a subscription"},
+					{"name": "remove_subscription", "description": "Remove a subscription"},
 				},
 				"mcp": map[string]string{
-					"stdio": "proxying -mcp-stdio",
+					"stdio": "runhooks -mcp-stdio",
 					"http":  "/mcp (Streamable HTTP, official MCP)",
 				},
 			})

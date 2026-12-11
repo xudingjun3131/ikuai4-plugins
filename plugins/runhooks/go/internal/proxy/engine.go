@@ -28,17 +28,24 @@ type ConnectPolicy interface {
 	SecondaryProxyURL(host string) string
 }
 
+// FlowAttributor enriches a completed flow and decides whether to retain it.
+// It never controls forwarding and runs only at the record boundary.
+type FlowAttributor interface {
+	Attribut(*store.Flow) bool
+}
+
 // Engine is the HTTP(S) MITM capture proxy (goproxy + local CA + store.Store).
 type Engine struct {
-	auth    *ca.Authority
-	sink    *store.Store
-	maxBody int64
-	hooksMu sync.RWMutex
-	hooks   HookSlots
-	policy  ConnectPolicy
-	px      *goproxy.ProxyHttpServer
-	log     *slog.Logger
-	scope   *ScopeStore // 域名拦截范围(nil=解密所有)
+	auth       *ca.Authority
+	sink       *store.Store
+	maxBody    int64
+	hooksMu    sync.RWMutex
+	hooks      HookSlots
+	policy     ConnectPolicy
+	px         *goproxy.ProxyHttpServer
+	log        *slog.Logger
+	scope      *ScopeStore    // 域名拦截范围(nil=解密所有)
+	attributor FlowAttributor // 设备/规则/订阅归属与条件抓包(nil=全记录)
 }
 
 // logf 透明模式等新增路径的诊断日志(不传 logger 时静默)。
@@ -51,12 +58,13 @@ func (e *Engine) logf(format string, args ...any) {
 
 // EngineConfig constructs an Engine.
 type EngineConfig struct {
-	Authority *ca.Authority
-	Sink      *store.Store
-	MaxBody   int64 // max captured body bytes per message; <0 → 0
-	Hooks     HookSlots
-	Policy    ConnectPolicy
-	Scope     *ScopeStore
+	Authority  *ca.Authority
+	Sink       *store.Store
+	MaxBody    int64 // max captured body bytes per message; <0 → 0
+	Hooks      HookSlots
+	Policy     ConnectPolicy
+	Scope      *ScopeStore
+	Attributor FlowAttributor
 }
 
 // NewEngine builds a MITM proxy. Authority and Sink are required.
@@ -75,14 +83,15 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	}
 
 	e := &Engine{
-		auth:    cfg.Authority,
-		sink:    cfg.Sink,
-		maxBody: maxBody,
-		hooks:   cfg.Hooks,
-		policy:  cfg.Policy,
-		scope:   cfg.Scope,
-		log:     slog.Default(),
-		px:      goproxy.NewProxyHttpServer(),
+		auth:       cfg.Authority,
+		sink:       cfg.Sink,
+		maxBody:    maxBody,
+		hooks:      cfg.Hooks,
+		policy:     cfg.Policy,
+		scope:      cfg.Scope,
+		attributor: cfg.Attributor,
+		log:        slog.Default(),
+		px:         goproxy.NewProxyHttpServer(),
 	}
 	e.px.Verbose = false
 	e.px.AllowHTTP2 = true
@@ -101,7 +110,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		// 拆连重建(TCP+TLS 双握手), 是 HTTPS 突发 CPU 的主因之一。
 		MaxIdleConns:        256,
 		MaxIdleConnsPerHost: 32,
-		ForceAttemptHTTP2:     true,
+		ForceAttemptHTTP2:   true,
 		TLSClientConfig: &tls.Config{
 			MinVersion:         tls.VersionTLS12,
 			InsecureSkipVerify: true, //nolint:gosec // MITM capture origin dial
@@ -442,6 +451,9 @@ func (e *Engine) record(f store.Flow) (store.FlowID, bool) {
 		firstHeader(f.Response.Headers, "Content-Type"),
 		f.Response.Size,
 	) {
+		return "", false
+	}
+	if e.attributor != nil && !e.attributor.Attribut(&f) {
 		return "", false
 	}
 	return e.sink.Add(f)

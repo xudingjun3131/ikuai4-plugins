@@ -474,6 +474,9 @@ func stripPort(h string) string {
 	return h
 }
 
+// HostMatch 使用与捕获范围相同的通配语义匹配主机名。
+func HostMatch(pattern, host string) bool { return hostMatch(pattern, host) }
+
 // hostMatch 通配匹配（*.example.com 匹配子域；*keyword* 中间通配，订阅 DOMAIN-KEYWORD 用）。
 func hostMatch(pattern, host string) bool {
 	host = strings.ToLower(stripPort(host))

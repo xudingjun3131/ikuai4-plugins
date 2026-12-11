@@ -16,21 +16,22 @@ type flowsResponse struct {
 
 // flowDTO is the JSON shape for one captured flow.
 type flowDTO struct {
-	ID             string       `json:"id"`
-	State          string       `json:"state"`
-	StartedAt      time.Time    `json:"startedAt"`
-	DoneAt         *time.Time   `json:"doneAt,omitempty"`
-	ClientAddr     string       `json:"clientAddr,omitempty"`
-	Scheme         string       `json:"scheme,omitempty"`
-	Protocol       string       `json:"protocol,omitempty"`
-	Request        messageDTO   `json:"request"`
-	Response       messageDTO   `json:"response"`
-	Error          string       `json:"error,omitempty"`
-	Tags           []string     `json:"tags,omitempty"`
-	WSFrames       []wsFrameDTO `json:"wsFrames,omitempty"`
-	HighlightColor string       `json:"highlightColor,omitempty"`
-	HighlightLabel string       `json:"highlightLabel,omitempty"`
-	Domain         string       `json:"domain,omitempty"`
+	ID             string                `json:"id"`
+	State          string                `json:"state"`
+	StartedAt      time.Time             `json:"startedAt"`
+	DoneAt         *time.Time            `json:"doneAt,omitempty"`
+	ClientAddr     string                `json:"clientAddr,omitempty"`
+	Scheme         string                `json:"scheme,omitempty"`
+	Protocol       string                `json:"protocol,omitempty"`
+	Request        messageDTO            `json:"request"`
+	Response       messageDTO            `json:"response"`
+	Error          string                `json:"error,omitempty"`
+	Tags           []string              `json:"tags,omitempty"`
+	WSFrames       []wsFrameDTO          `json:"wsFrames,omitempty"`
+	HighlightColor string                `json:"highlightColor,omitempty"`
+	HighlightLabel string                `json:"highlightLabel,omitempty"`
+	Domain         string                `json:"domain,omitempty"`
+	Attribution    store.FlowAttribution `json:"attribution"`
 }
 
 // wsFrameDTO is one captured WebSocket frame in API JSON.
@@ -70,6 +71,13 @@ func flowToSummaryDTO(f store.Flow) flowDTO {
 }
 
 func flowToDTOEx(f store.Flow, includeBody bool) flowDTO {
+	attribution := f.Attribution
+	if attribution.RuleIDs == nil {
+		attribution.RuleIDs = []string{}
+	}
+	if attribution.SubscriptionIDs == nil {
+		attribution.SubscriptionIDs = []string{}
+	}
 	dto := flowDTO{
 		ID:             string(f.ID),
 		State:          string(f.State),
@@ -84,6 +92,7 @@ func flowToDTOEx(f store.Flow, includeBody bool) flowDTO {
 		HighlightColor: f.HighlightColor,
 		HighlightLabel: f.HighlightLabel,
 		Domain:         f.Domain,
+		Attribution:    attribution,
 	}
 	if !f.DoneAt.IsZero() {
 		t := f.DoneAt

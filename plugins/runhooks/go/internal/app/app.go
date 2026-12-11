@@ -15,6 +15,7 @@ import (
 	"github.com/GitterBois/runhooks/internal/bookmark"
 	"github.com/GitterBois/runhooks/internal/breakpoint"
 	"github.com/GitterBois/runhooks/internal/ca"
+	"github.com/GitterBois/runhooks/internal/capture"
 	"github.com/GitterBois/runhooks/internal/config"
 	"github.com/GitterBois/runhooks/internal/mcp"
 	"github.com/GitterBois/runhooks/internal/netcond"
@@ -99,11 +100,10 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	}
 	rep := report.New(sink, cfg.ReportToken)
 	nc := netcond.New()
-	mcpSrv := mcp.New(mcp.Deps{
-		Store: sink,
-		REST:  restSvc,
-		Rules: chain,
-	})
+	capturePolicy, err := capture.NewPolicy(cfg.DataDir, cfg.DevicesFile, chain)
+	if err != nil {
+		return nil, fmt.Errorf("app: capture policy: %w", err)
+	}
 
 	scope := proxy.NewScopeStore(cfg.ScopeFile, filepath.Join(cfg.DataDir, "geoip.csv"))
 	eng, err := proxy.NewEngine(proxy.EngineConfig{
@@ -116,7 +116,8 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 			Script:     scr,
 			Breakpoint: bp,
 		},
-		Policy: chain,
+		Policy:     chain,
+		Attributor: capturePolicy,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: proxy: %w", err)
@@ -143,6 +144,11 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: subscription: %w", err)
 	}
+	capturePolicy.SetSubscriptionMatcher(subs)
+	mcpSrv := mcp.New(mcp.Deps{
+		Store: sink, REST: restSvc, Rules: chain,
+		Capture: capturePolicy, Subs: subs, Version: version,
+	})
 	subs.OnRulesChanged = func() {
 		eng.SetRulesSlot(chain)
 		eng.SetPolicy(chain)
@@ -215,6 +221,7 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		MCP:            mcpSrv,
 		Subs:           subs,
 		Metrics:        met,
+		Capture:        capturePolicy,
 	})
 	return a, nil
 }

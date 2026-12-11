@@ -65,9 +65,9 @@ func parsePaging(r *http.Request) (limit, offset int) {
 func parseFlowFilter(r *http.Request) (store.Filter, error) {
 	q := r.URL.Query()
 	f := store.Filter{
-		Host:   strings.TrimSpace(q.Get("host")),
-		Method: strings.TrimSpace(q.Get("method")),
-		Q:      strings.TrimSpace(q.Get("q")),
+		Host: strings.TrimSpace(q.Get("host")), Method: strings.TrimSpace(q.Get("method")),
+		Q: strings.TrimSpace(q.Get("q")), Device: strings.TrimSpace(q.Get("device")),
+		RuleID: strings.TrimSpace(q.Get("rule_id")), SubscriptionID: strings.TrimSpace(q.Get("subscription_id")),
 	}
 	if rt := strings.ToLower(strings.TrimSpace(q.Get("resp_type"))); rt != "" {
 		if !store.IsValidResponseType(rt) {

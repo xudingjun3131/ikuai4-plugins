@@ -30,7 +30,9 @@ type Store struct {
 // [perf-opt P0-a] SetByteBudget 设置环缓冲的 body/payload 累计字节上限。
 // 置 0 表示只按条数淘汰(旧行为)。设置时立即按新预算淘汰已有条目。
 func (s *Store) SetByteBudget(n int64) {
-	if n < 0 { n = 0 }
+	if n < 0 {
+		n = 0
+	}
 	s.mu.Lock()
 	s.maxBytes = n
 	s.evictLocked()
@@ -53,8 +55,12 @@ func (s *Store) ListMeta(filter Filter) []Flow {
 	out := make([]Flow, 0, len(s.order))
 	for _, id := range s.order {
 		f := s.byID[id]
-		if f == nil { continue }
-		if !matchFilter(f, filter) { continue }
+		if f == nil {
+			continue
+		}
+		if !matchFilter(f, filter) {
+			continue
+		}
 		cp := *f
 		cp.Request.Body = nil
 		cp.Response.Body = nil
@@ -66,7 +72,9 @@ func (s *Store) ListMeta(filter Filter) []Flow {
 
 func flowBytes(f Flow) int64 {
 	n := int64(len(f.Request.Body) + len(f.Response.Body))
-	for i := range f.WSFrames { n += int64(len(f.WSFrames[i].Payload)) }
+	for i := range f.WSFrames {
+		n += int64(len(f.WSFrames[i].Payload))
+	}
 	// headers map / 结构体 / tags 的保守固定开销：全是小 body 时预算也不能失效。
 	n += int64(len(f.Request.Headers)+len(f.Response.Headers)) * 128
 	n += 1024
@@ -80,7 +88,6 @@ func (s *Store) hasSubscribers() bool {
 	s.subMu.RUnlock()
 	return n > 0
 }
-
 
 func (s *Store) SetHistory(h *History) { s.hist = h }
 
@@ -147,7 +154,9 @@ func (s *Store) Update(id FlowID, mut func(*Flow)) bool {
 		f.Tags = append([]string(nil), f.Tags...)
 	}
 	s.usedBytes += flowBytes(*f) - before
-	if s.usedBytes < 0 { s.usedBytes = 0 }
+	if s.usedBytes < 0 {
+		s.usedBytes = 0
+	}
 	s.mu.Unlock()
 	if s.hasSubscribers() {
 		notify := cloneFlow(f)
@@ -219,7 +228,9 @@ func (s *Store) evictLocked() {
 		s.order = s.order[1:]
 		if f := s.byID[old]; f != nil {
 			s.usedBytes -= flowBytes(*f)
-			if s.usedBytes < 0 { s.usedBytes = 0 }
+			if s.usedBytes < 0 {
+				s.usedBytes = 0
+			}
 		}
 		delete(s.byID, old)
 	}
@@ -227,6 +238,8 @@ func (s *Store) evictLocked() {
 
 func cloneFlow(f *Flow) Flow {
 	cp := *f
+	cp.Attribution.RuleIDs = append([]string(nil), f.Attribution.RuleIDs...)
+	cp.Attribution.SubscriptionIDs = append([]string(nil), f.Attribution.SubscriptionIDs...)
 	if f.Tags != nil {
 		cp.Tags = append([]string(nil), f.Tags...)
 	}
@@ -293,6 +306,37 @@ func matchFilter(f *Flow, filter Filter) bool {
 	// 响应类型下拉：只看响应 Content-Type，不看请求 Accept 等头。
 	if filter.RespType != "" && ResponseTypeOf(f.Response.Headers) != filter.RespType {
 		return false
+	}
+	if filter.Device != "" {
+		needle := strings.ToLower(filter.Device)
+		hay := strings.ToLower(f.ClientAddr + " " + f.Attribution.Device.IP + " " + f.Attribution.Device.MAC + " " + f.Attribution.Device.Name)
+		if !strings.Contains(hay, needle) {
+			return false
+		}
+	}
+	if filter.RuleID != "" {
+		found := false
+		for _, id := range f.Attribution.RuleIDs {
+			if id == filter.RuleID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	if filter.SubscriptionID != "" {
+		found := false
+		for _, id := range f.Attribution.SubscriptionIDs {
+			if id == filter.SubscriptionID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
 	}
 	if len(filter.Conds) == 0 {
 		return true

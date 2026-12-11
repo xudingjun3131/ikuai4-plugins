@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/GitterBois/runhooks/internal/proxy"
@@ -45,6 +46,9 @@ type Manager struct {
 
 	mu   sync.Mutex
 	subs []Sub
+
+	// matcher 是 applyAll 发布的只读归属匹配快照，流路径无锁读取。
+	matcher atomic.Pointer[flowMatcher]
 
 	client *http.Client
 
@@ -748,10 +752,12 @@ func (m *Manager) applyAll() {
 	}
 	m.mu.Unlock()
 
-	// 1) scope.sub.json
+	// 1) scope.sub.json；同一次适配结果同时供引擎规则和归属匹配快照使用。
 	var patch ScopePatch
+	adapted := make([]flowMatcherItem, 0, len(items))
 	for _, it := range items {
 		a := Adapt(it.pars)
+		adapted = append(adapted, flowMatcherItem{id: it.id, adapted: a})
 		patch.Domains = append(patch.Domains, a.Scope.Domains...)
 		patch.DstIPs = append(patch.DstIPs, a.Scope.DstIPs...)
 		patch.Countries = append(patch.Countries, a.Scope.Countries...)
@@ -766,9 +772,8 @@ func (m *Manager) applyAll() {
 
 	// 2) rules.sub.json
 	var subRules []rules.Rule
-	for _, it := range items {
-		a := Adapt(it.pars)
-		for i, ar := range a.Rules {
+	for _, it := range adapted {
+		for i, ar := range it.adapted.Rules {
 			subRules = append(subRules, toEngineRule(it.id, i, ar))
 		}
 	}
@@ -797,7 +802,8 @@ func (m *Manager) applyAll() {
 		}
 	}
 
-	// 4) 热生效
+	// 4) 发布本次启用订阅的只读匹配快照，再热生效。
+	m.matcher.Store(newFlowMatcher(adapted, m.scope))
 	if m.OnScriptsChanged != nil {
 		m.OnScriptsChanged()
 	}

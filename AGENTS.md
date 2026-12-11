@@ -830,3 +830,12 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 - **启动链修复**：`/usr/ikuai/function/plugin_*` 是软链，service.sh 用 `dirname $0` 自定位会解析到软链目录、source 不到 `plugin_lan_bind.sh`，`|| true` 又吞错导致函数未注册、启动失败（start 空输出/unknown command）。改为 `readlink -f` 自定位真实路径并去掉吞错；另加 source-CIDR RETURN 修 guard 接口名失配导致的 LAN 侧误 DROP。
 - **验证**：全部改动 `bash -n`/`sh -n` 通过，31 个 helper 副本同步一致。真机 0745 回归 start 后 /api/health 200、upgrade_online 不重启。
 - **勿重蹈**：service.sh 自定位一律 `readlink -f`，别用 `dirname $0`（软链下解析到软链目录）；source helper 不要 `|| true` 吞错（函数没加载会静默启动失败）。
+
+## 2026-12-11 NetLoom v1.1.49.8 MCP + 设备/规则/订阅条件抓包
+
+- **既有能力先复用**：引擎原已有官方 Go SDK 的 `/mcp`（Streamable HTTP）与 `-mcp-stdio`，本次不是另起 Python 服务。实现名改 `netloom`，工具总数 16；新增 `get/set_capture_policy`、`list_devices` 与订阅 list/add/set/update/remove。`list_flows` 支持 `device/rule_id/subscription_id` 并返回 `attribution`。
+- **条件语义**：设备 ∩ 规则 ∩ 订阅（跨维 AND，同维 OR，空维度不限）；`enabled=false` 只关过滤、仍记录归属。`capture.Policy.Attribut` 仅在 `proxy.Engine.record` 的记录边界执行，**不阻断转发**，也不影响已有流量。配置原子写 `capture-policy.json`，非法 IP/MAC/空选择器拒绝。
+- **归属实现**：设备经 `-devices-file` 关联现有 devices.json 的 IP/MAC/name；规则走 `rules.Chain.MatchRules` 只读匹配；订阅走 `Manager.MatchFlow`，复用 applyAll 的 Adapt 产物，atomic.Pointer 发布匹配快照，禁止逐流重读 parsed.json 或编译 regexp。`proxy.HostMatch` 只导出既有语义，不改捕获范围。
+- **REST 同步**：`GET/PUT /api/capture/policy`；`/api/flows` 新增 device/rule_id/subscription_id 查询，DTO 始终输出 attribution，空 rule/sub 列表归一为 []。
+- **验证**：全量 `go test ./...`、`go vet ./...`、关键包 `-race` 全绿；官方 MCP SDK 实测 tools/list + set/get policy；ipk 独立解包后启动真实引擎，SDK 发现 16 个工具并写入/回读持久化均 PASS。静态二进制 PT_INTERP=absent，`bins/runhooks-x86_64` 与 go/bin/runhooks SHA256 一致。真机升级与按真实终端/订阅过滤尚未验收，不能把构建机结果写成真机 PASS。
+- **接入/勿重蹈**：文档 `go/docs/mcp.md`。管理口只绑 lan1，禁止 0.0.0.0；改 Go 后必须重编 bins 再过 build.py version-gate。新条件只筛记录，别把它接成访问控制或丢包逻辑。

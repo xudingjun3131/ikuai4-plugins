@@ -10,16 +10,21 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/GitterBois/runhooks/internal/capture"
 	"github.com/GitterBois/runhooks/internal/rest"
 	"github.com/GitterBois/runhooks/internal/rules"
 	"github.com/GitterBois/runhooks/internal/store"
+	"github.com/GitterBois/runhooks/internal/subscription"
 )
 
 // Deps wires capture store, optional REST client, and rules for MCP tools.
 type Deps struct {
-	Store *store.Store
-	REST  *rest.Service
-	Rules *rules.Chain
+	Store   *store.Store
+	REST    *rest.Service
+	Rules   *rules.Chain
+	Capture *capture.Policy
+	Subs    *subscription.Manager
+	Version string
 }
 
 // Server is the Model Context Protocol server for proxying (local only).
@@ -36,9 +41,13 @@ func New(deps Deps) *Server {
 		deps:   deps,
 		legacy: &legacyHTTP{sink: deps.Store},
 	}
+	version := deps.Version
+	if version == "" {
+		version = "1.0.0"
+	}
 	ms := mcp.NewServer(&mcp.Implementation{
-		Name:    "proxying",
-		Version: "1.0.0",
+		Name:    "netloom",
+		Version: version,
 	}, nil)
 	registerTools(ms, deps)
 	s.mcp = ms
@@ -79,11 +88,14 @@ func (s *Server) MCP() *mcp.Server { return s.mcp }
 
 func registerTools(ms *mcp.Server, deps Deps) {
 	type listIn struct {
-		Host   string `json:"host,omitempty" jsonschema:"filter by host substring"`
-		Method string `json:"method,omitempty" jsonschema:"HTTP method filter"`
-		Status int    `json:"status,omitempty" jsonschema:"response status code filter"`
-		Q      string `json:"q,omitempty" jsonschema:"free-text query"`
-		Limit  int    `json:"limit,omitempty" jsonschema:"max flows to return (default 50)"`
+		Host           string `json:"host,omitempty" jsonschema:"filter by host substring"`
+		Method         string `json:"method,omitempty" jsonschema:"HTTP method filter"`
+		Status         int    `json:"status,omitempty" jsonschema:"response status code filter"`
+		Q              string `json:"q,omitempty" jsonschema:"free-text query"`
+		Device         string `json:"device,omitempty" jsonschema:"LAN device IP, MAC or name"`
+		RuleID         string `json:"rule_id,omitempty" jsonschema:"matched rewrite rule ID"`
+		SubscriptionID string `json:"subscription_id,omitempty" jsonschema:"matched subscription ID"`
+		Limit          int    `json:"limit,omitempty" jsonschema:"max flows to return (default 50)"`
 	}
 	mcp.AddTool(ms, &mcp.Tool{
 		Name:        "list_flows",
@@ -91,11 +103,12 @@ func registerTools(ms *mcp.Server, deps Deps) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listIn) (*mcp.CallToolResult, any, error) {
 		// structuredContent MUST be a JSON object (OpenCode wrapper rejects bare arrays).
 		type brief struct {
-			ID     string `json:"id"`
-			Method string `json:"method"`
-			URL    string `json:"url"`
-			Status int    `json:"status"`
-			Scheme string `json:"scheme,omitempty"`
+			ID          string                `json:"id"`
+			Method      string                `json:"method"`
+			URL         string                `json:"url"`
+			Status      int                   `json:"status"`
+			Scheme      string                `json:"scheme,omitempty"`
+			Attribution store.FlowAttribution `json:"attribution"`
 		}
 		type listOut struct {
 			Flows []brief `json:"flows"`
@@ -104,10 +117,8 @@ func registerTools(ms *mcp.Server, deps Deps) {
 		out := listOut{Flows: []brief{}}
 		if deps.Store != nil {
 			list := deps.Store.List(store.Filter{
-				Host:   in.Host,
-				Method: in.Method,
-				Status: in.Status,
-				Q:      in.Q,
+				Host: in.Host, Method: in.Method, Status: in.Status, Q: in.Q,
+				Device: in.Device, RuleID: in.RuleID, SubscriptionID: in.SubscriptionID,
 			})
 			limit := in.Limit
 			if limit <= 0 {
@@ -118,11 +129,8 @@ func registerTools(ms *mcp.Server, deps Deps) {
 			}
 			for _, f := range list {
 				out.Flows = append(out.Flows, brief{
-					ID:     string(f.ID),
-					Method: f.Request.Method,
-					URL:    f.Request.URL,
-					Status: f.Response.Status,
-					Scheme: f.Scheme,
+					ID: string(f.ID), Method: f.Request.Method, URL: f.Request.URL,
+					Status: f.Response.Status, Scheme: f.Scheme, Attribution: f.Attribution,
 				})
 			}
 		}
@@ -308,6 +316,7 @@ func registerTools(ms *mcp.Server, deps Deps) {
 		return textResult(string(b)), payload, nil
 	})
 
+	registerCaptureTools(ms, deps)
 	_ = strings.Builder{} // keep import if needed
 }
 

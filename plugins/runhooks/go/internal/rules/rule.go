@@ -336,6 +336,19 @@ func (c *Chain) matchRule(r *Rule, host, path, method string) bool {
 	return true
 }
 
+// MatchRules returns enabled rule IDs matching this request. It is read-only and
+// used for capture attribution/filtering, separate from the mutation hook chain.
+func (c *Chain) MatchRules(host, path, method string) []string {
+	list := c.List()
+	ids := make([]string, 0)
+	for i := range list {
+		if c.matchRule(&list[i], host, path, method) {
+			ids = append(ids, list[i].ID)
+		}
+	}
+	return ids
+}
+
 // SSLBypass reports whether host should tunnel without MITM.
 func (c *Chain) SSLBypass(host string) bool {
 	host = stripPort(host)

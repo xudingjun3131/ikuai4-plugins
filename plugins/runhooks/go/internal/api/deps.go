@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/GitterBois/runhooks/internal/bookmark"
 	"github.com/GitterBois/runhooks/internal/breakpoint"
+	"github.com/GitterBois/runhooks/internal/capture"
 	"github.com/GitterBois/runhooks/internal/mcp"
 	"github.com/GitterBois/runhooks/internal/netcond"
 	"github.com/GitterBois/runhooks/internal/report"
@@ -34,4 +35,5 @@ type Deps struct {
 	MCP            *mcp.Server
 	Subs           *subscription.Manager
 	Metrics        *Metrics
+	Capture        *capture.Policy
 }

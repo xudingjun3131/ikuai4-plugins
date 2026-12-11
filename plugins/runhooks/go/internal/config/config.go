@@ -24,22 +24,23 @@ const (
 
 // Config is the process runtime configuration (CLI boundary).
 type Config struct {
-	ProxyAddr     string
-	APIAddr       string
-	DataDir       string
-	MaxFlows      int
-	MaxBody       int64
-	MaxStoreBytes int64
-	BPMax         int
-	BPTimeout     time.Duration
-	ScriptTimeout time.Duration
-	ShowVersion   bool
-	Turbo         bool
-	ReportToken   string
-	MCPStdio      bool
-	Transparent   bool   // iKuai 插件版: 透明模式(配合 iptables REDIRECT, 无需客户端配代理)
+	ProxyAddr       string
+	APIAddr         string
+	DataDir         string
+	MaxFlows        int
+	MaxBody         int64
+	MaxStoreBytes   int64
+	BPMax           int
+	BPTimeout       time.Duration
+	ScriptTimeout   time.Duration
+	ShowVersion     bool
+	Turbo           bool
+	ReportToken     string
+	MCPStdio        bool
+	Transparent     bool   // iKuai 插件版: 透明模式(配合 iptables REDIRECT, 无需客户端配代理)
 	TransparentAddr string // iKuai 插件版: 透明监听地址(默认同 ProxyAddr; 双监听时必须分开)
-	ScopeFile     string // iKuai 插件版: 域名拦截范围配置(domain_mode/domains), SIGHUP 热重载
+	ScopeFile       string // iKuai 插件版: 域名拦截范围配置(domain_mode/domains), SIGHUP 热重载
+	DevicesFile     string // iKuai 插件版: 设备身份表 [{ip,mac,name}], 用于条件抓包归属
 }
 
 // Defaults returns loopback-safe defaults (data dir under $HOME/.proxying).
@@ -88,6 +89,7 @@ func Parse(fs *flag.FlagSet, args []string) (Config, error) {
 	fs.BoolVar(&cfg.Transparent, "transparent", false, "transparent mode: proxy listener uses SO_ORIGINAL_DST (for iptables REDIRECT)")
 	fs.StringVar(&cfg.TransparentAddr, "transparent-addr", "", "transparent listener addr (default: same as -proxy-addr; set separately to run both)")
 	fs.StringVar(&cfg.ScopeFile, "scope-file", "", "domain intercept scope config (JSON: domain_mode all_except|only, domains []); SIGHUP reloads")
+	fs.StringVar(&cfg.DevicesFile, "devices-file", "", "device identity JSON [{ip,mac,name}] for conditional capture attribution")
 
 	if err := fs.Parse(args); err != nil {
 		return Config{}, fmt.Errorf("parse flags: %w", err)

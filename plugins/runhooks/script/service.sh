@@ -455,7 +455,7 @@ __spawn_engine()
 	# SO_ORIGINAL_DST 被引擎丢弃), 保持 0.0.0.0 以免 REDIRECT 目的地址不匹配。
 	$BIN -proxy-addr $__proxy_bind:$PROXY_PORT -transparent-addr 0.0.0.0:$TRANSPARENT_PORT \
 		-api-addr $__web_bind:$API_PORT \
-		-data-dir $DATA_DIR -transparent -scope-file $SCOPE_FILE \
+		-data-dir $DATA_DIR -transparent -scope-file $SCOPE_FILE -devices-file $DEVICES_FILE \
 		>>$LOGDIR/runhooks.log 2>&1 </dev/null &
 	echo $! > $PIDFILE
 	# [plugin-proxy] 落端口文件: OpenResty 代理按插件名查此文件找本地端口
