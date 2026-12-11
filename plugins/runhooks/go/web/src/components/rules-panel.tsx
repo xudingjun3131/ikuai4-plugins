@@ -109,6 +109,66 @@ function summarize(r: Rule): string {
   return parts.join("  ")
 }
 
+/* [templates v1.3] 粘贴导入快捷模板: 常用规则一键填入文本框 */
+const IMPORT_TEMPLATES: { name: string; text: string }[] = [
+  {
+    name: "去广告·拦截",
+    text: JSON.stringify([
+      { id: "tpl-ad-doubleclick", type: "host_block", match: { host: "*.doubleclick.net" } },
+      { id: "tpl-ad-syndication", type: "host_block", match: { host: "*.googlesyndication.com" } },
+      { id: "tpl-ad-umeng", type: "host_block", match: { host: "*.umeng.com" } },
+    ], null, 2),
+  },
+  {
+    name: "CORS 放行",
+    text: JSON.stringify({
+      id: "tpl-cors", type: "header", match: { host: "api.example.com" },
+      header: { phase: "response", set: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" } },
+    }, null, 2),
+  },
+  {
+    name: "去 CSP",
+    text: JSON.stringify({
+      id: "tpl-nocsp", type: "header", match: { host: "*" },
+      header: { phase: "response", remove: ["Content-Security-Policy"] },
+    }, null, 2),
+  },
+  {
+    name: "改 UA",
+    text: JSON.stringify({
+      id: "tpl-ua", type: "header", match: { host: "*" },
+      header: { phase: "request", set: { "User-Agent": "NetLoom/1.0" } },
+    }, null, 2),
+  },
+  {
+    name: "mock JSON 响应",
+    text: JSON.stringify({
+      id: "tpl-mock", type: "map_local", match: { host: "api.example.com", path: "/status" },
+      map_local: { status: 200, body: "{\\\"code\\\":0,\\\"data\\\":\\\"ok\\\"}" },
+    }, null, 2),
+  },
+  {
+    name: "防追踪高亮",
+    text: JSON.stringify([
+      { id: "tpl-hl-ga", type: "highlight", match: { host: "*.google-analytics.com" }, highlight: { color: "#f59e0b", label: "追踪" } },
+      { id: "tpl-hl-clarity", type: "highlight", match: { host: "*.clarity.ms" }, highlight: { color: "#f59e0b", label: "遥测" } },
+    ], null, 2),
+  },
+  {
+    name: "外部导出包示例",
+    text: JSON.stringify({
+      name: "示例分组", enabled: true,
+      paths: [{
+        host: "my.example.cn", method: "ALL",
+        regrexPath: "^https?://.*\\.example\\.cn/.*",
+        rules: [
+          { type: "response", mode: "regular", regularAction: "modifyBody", matchKey: "\"status\":\"[^\"]*\"", modifyValue: "\"status\":\"ok\"" },
+        ],
+      }],
+    }, null, 2),
+  },
+]
+
 export function RulesPanel() {
   const [rules, setRules] = useState<Rule[]>([])
   const [editing, setEditing] = useState<Rule | null>(null)
@@ -343,6 +403,14 @@ export function RulesPanel() {
             onChange={(e) => setImportText(e.target.value)}
             data-testid="rules-import-text"
           />
+          <div className="flex flex-wrap items-center gap-1" data-testid="rules-import-templates">
+            <span className="text-[11px] text-muted-foreground">模板:</span>
+            {IMPORT_TEMPLATES.map((tpl) => (
+              <Button key={tpl.name} size="xs" variant="ghost" disabled={busy} onClick={() => setImportText(tpl.text)} data-testid={`rules-import-template-${tpl.name}`}>
+                {tpl.name}
+              </Button>
+            ))}
+          </div>
           <div className="flex items-center gap-1">
             <Button size="xs" variant="outline" disabled={busy} onClick={() => void importPaste()} data-testid="rules-import-submit">
               <ClipboardPaste className="h-3 w-3" /> 导入

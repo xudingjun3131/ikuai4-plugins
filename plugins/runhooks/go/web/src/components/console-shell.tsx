@@ -12,6 +12,7 @@ export type ToolId =
   | "rules" | "subs" | "rest" | "explorer" | "scripts" | "rewrite"
   | "service" | "help" | "devices" | "network" | "decrypt" | "record"
   | "apikey"
+  | "rulecenter" | "conditions"
 
 const VIEWS: { id: ViewId; label: string; hint: string }[] = [
   { id: "overview", label: "总览", hint: "全网流量脉搏与关键指标" },
@@ -23,18 +24,16 @@ const VIEWS: { id: ViewId; label: string; hint: string }[] = [
 // [v1.1.31] 设置不再作为独立聚合页: 拆成横向 tab 直接挂在工具箱下;
 // 「订阅」只保留原有的 subs(SubsPanel), 设置里同名分区已去重删除。
 // [v1.1.33] 订阅固定紧跟脚本, 服务与端口后紧跟使用说明; id 全表唯一。
+// [IA v1.3] 工具箱收敛: 规则/断点改包/脚本/订阅 → 「规则」单页(rulecenter, 段内
+// 切换); 解密/记录/网络三范围 → 「条件」单页(conditions)。旧 tool id 经
+// TOOL_HASH 映射进新页并落到对应段, #tool= 深链不破坏。
 const TOOLS: { id: ToolId; label: string }[] = [
   { id: "explorer", label: "浏览" },
-  { id: "rules", label: "规则" },
-  { id: "devices", label: "观测设备" },
-  { id: "rewrite", label: "断点改包" },
+  { id: "rulecenter", label: "规则" },
   { id: "rest", label: "编写" },
-  { id: "decrypt", label: "解密范围" },
-  { id: "record", label: "记录范围" },
-  { id: "network", label: "网络范围" },
-  { id: "scripts", label: "脚本" },
+  { id: "conditions", label: "条件" },
+  { id: "devices", label: "观测设备" },
   { id: "apikey", label: "API 密钥" },
-  { id: "subs", label: "订阅" },
   { id: "service", label: "服务与端口" },
   { id: "help", label: "使用说明" },
 ]
