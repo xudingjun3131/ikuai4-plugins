@@ -1,6 +1,6 @@
 import { apiURL } from "@/lib/api"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Library, Pencil, Plus, Trash2, X } from "lucide-react"
+import { ClipboardPaste, Library, Pencil, Plus, Trash2, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils"
 type Match = { host?: string; path?: string; methods?: string[] }
 
 type HeaderMut = { phase: string; set?: Record<string, string>; remove?: string[] }
-type BodyReplace = { phase: string; from: string; to: string }
+type BodyReplace = { phase: string; from: string; to: string; regex?: boolean }
 type MapLocal = { status: number; file: string }
 type AccessControl = { cidrs?: string[]; action?: string }
 type Gateway = { upstream: string }
@@ -113,6 +113,8 @@ export function RulesPanel() {
   const [rules, setRules] = useState<Rule[]>([])
   const [editing, setEditing] = useState<Rule | null>(null)
   const [isNew, setIsNew] = useState(false)
+  const [showImport, setShowImport] = useState(false)
+  const [importText, setImportText] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -256,6 +258,36 @@ export function RulesPanel() {
     }
   }
 
+  /* [rules-import v1.2.1.0] 粘贴导入(JSON/YAML/外部工具导出包): 引擎解析并 upsert */
+  async function importPaste() {
+    if (!importText.trim()) {
+      setError("请先粘贴规则文本")
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch(apiURL("/api/rules/import"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format: "auto", text: importText }),
+      })
+      if (!res.ok) {
+        setError(await res.text())
+        return
+      }
+      const data = (await res.json()) as { imported?: number; appended?: number; replaced?: number }
+      setMsg(`已导入 ${data.imported ?? 0} 条规则(新增 ${data.appended ?? 0} / 替换 ${data.replaced ?? 0})`)
+      setImportText("")
+      setShowImport(false)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "导入失败")
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const typeHint = useMemo(() => RULE_TYPES.find((t) => t.value === editing?.type)?.hint ?? "", [editing?.type])
 
   return (
@@ -278,6 +310,16 @@ export function RulesPanel() {
             >
               <Library className="h-3 w-3" /> 内置
             </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => setShowImport((v) => !v)}
+              title="粘贴导入: NetLoom 规则 JSON/YAML(单条/数组/{rules:[]})或外部工具导出包(含 paths/regularAction)"
+              data-testid="rules-paste-toggle"
+            >
+              <ClipboardPaste className="h-3 w-3" /> 粘贴
+            </Button>
             <Button size="xs" variant="outline" onClick={startAdd} data-testid="rules-add">
               <Plus className="h-3 w-3" /> 新建
             </Button>
@@ -287,6 +329,30 @@ export function RulesPanel() {
 
       {error ? <p className="shrink-0 text-xs text-destructive">{error}</p> : null}
       {msg && !error ? <p className="shrink-0 text-xs text-emerald-500">{msg}</p> : null}
+
+      {!editing && showImport ? (
+        <div className="shrink-0 space-y-2 rounded border border-border bg-card/40 p-2" data-testid="rules-import-box">
+          <p className="text-[11px] text-muted-foreground">
+            粘贴规则文本后导入(JSON / YAML 自动识别)。支持三种形态：单条规则、规则数组、{"{"}&quot;rules&quot;:[...]{'}'} 包装，
+            以及外部工具导出包(含 paths/regularAction，modifyBody/modifyHeader 自动映射，正则 matchKey 用引擎 RE2 执行)。
+          </p>
+          <textarea
+            className="h-36 w-full resize-y rounded border border-border bg-card/60 p-2 font-mono text-[11px] text-foreground"
+            placeholder='{"id":"r1","type":"host_block","match":{"host":"ads.example.com"}}  或粘贴外部工具导出的 JSON/YAML'
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            data-testid="rules-import-text"
+          />
+          <div className="flex items-center gap-1">
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => void importPaste()} data-testid="rules-import-submit">
+              <ClipboardPaste className="h-3 w-3" /> 导入
+            </Button>
+            <Button size="xs" variant="ghost" disabled={busy} onClick={() => setShowImport(false)}>
+              取消
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {editing ? (
         <RuleEditor

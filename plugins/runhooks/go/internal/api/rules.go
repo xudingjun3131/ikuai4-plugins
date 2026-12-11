@@ -130,3 +130,49 @@ func newID() string {
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
+
+// [rules-import v1.2.1.0] POST /api/rules/import: 粘贴导入规则文本。
+// body: {"format":"auto"|"json"|"yaml", "text":"..."}；载荷支持单条规则、
+// 裸数组、{"rules":[...]}（与 rules.json 导出一致）。缺 enabled 默认 true，
+// 缺 id 自动 imp-<rand>；sub-* id 拒绝（订阅管理层）。
+func rulesImportHandler(chain *rules.Chain, onChange func()) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if chain == nil {
+			http.Error(w, "rules unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Format string `json:"format"`
+			Text   string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid json body", http.StatusBadRequest)
+			return
+		}
+		parsed, err := rules.ImportRuleText(body.Text, body.Format)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		replaced, appended, err := chain.UpsertRules(parsed)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if onChange != nil {
+			onChange()
+		}
+		ids := make([]string, 0, len(parsed))
+		for _, r := range parsed {
+			ids = append(ids, r.ID)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": true, "imported": len(parsed), "replaced": replaced,
+			"appended": appended, "ids": ids, "rules": parsed,
+		})
+	}
+}

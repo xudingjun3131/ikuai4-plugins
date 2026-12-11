@@ -1,5 +1,15 @@
 # NetLoom MCP 与条件抓包
 
+## 规则粘贴导入（v1.2.1.0）
+
+规则页新增「粘贴」按钮：JSON / YAML 自动识别，支持单条规则、规则数组、rules 包装对象，以及外部工具规则导出包（paths/host/method/regrexPath/regularAction 结构）。REST：`POST /api/rules/import`（body `{format:"auto", text:...}`）；MCP 工具 `import_rules` 同能力（共 26 工具）。
+
+- `modifyBody` → body_replace：`matchKey`→from、`modifyValue`→to、`mode=regular`→regex 执行；正则里的 PCRE 风格 `\uXXXX`、`\/` 转义自动翻译为 RE2，编译失败回退字面量。
+- `modifyHeader` → header（set/remove）。
+- `paths[].host/method` → match；带 scheme 的 `regrexPath` 拆出路径部分，纯通配视为不限路径。
+- 缺 `enabled` 默认启用；缺 `id` 自动 `imp-*`；`sub-*` id 拒绝（订阅管理）。
+- 引擎 `body_replace` 新增 `regex` 字段，默认关闭（完全兼容旧行为）。
+
 ## API 密钥（v1.1.49.9）
 
 引擎支持 API Key 鉴权，供 AI 客户端从局域网直接调 MCP / REST：

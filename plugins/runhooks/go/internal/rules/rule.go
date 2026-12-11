@@ -44,10 +44,14 @@ type HeaderMut struct {
 }
 
 // BodyReplace is string replace on body.
+// [rules-import v1.2.1.0] Regex=true 时 From/To 按 Go regexp(RE2) 解释;
+// 导入器负责把 PCRE 风格的 \u/\/ 转义翻译成 RE2 等价形式。默认 false
+// (字面量替换), 与既有规则/订阅语义完全兼容。
 type BodyReplace struct {
 	Phase string `json:"phase"` // request|response
 	From  string `json:"from"`
 	To    string `json:"to"`
+	Regex bool   `json:"regex,omitempty"`
 }
 
 // MapLocal serves a local file instead of upstream.

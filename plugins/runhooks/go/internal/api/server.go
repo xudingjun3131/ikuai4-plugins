@@ -31,6 +31,8 @@ func NewMux(d Deps) *http.ServeMux {
 	mux.HandleFunc("/api/ca.pem", caPEMHandler(d.RootPEM))
 	mux.HandleFunc("/api/rules", rulesCollection(d.Rules, d.OnRulesChange))
 	mux.HandleFunc("/api/rules/", rulesItem(d.Rules, d.OnRulesChange))
+	// [rules-import v1.2.1.0] 粘贴导入(JSON/YAML): 精确路由优先于 /api/rules/ 前缀。
+	mux.HandleFunc("/api/rules/import", rulesImportHandler(d.Rules, d.OnRulesChange))
 	mux.HandleFunc("/api/breakpoints", breakpointsCollection(d.Breakpoints))
 	mux.HandleFunc("/api/breakpoints/", breakpointsItem(d.Breakpoints))
 	mux.HandleFunc("/api/diagnostics", diagnosticsHandler(d.ScriptRunner))

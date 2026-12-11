@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -131,6 +132,13 @@ func encodeOne(b []byte, c coding) ([]byte, error) {
 // to b, honouring the Content-Encoding header, and returns bytes encoded the
 // same way. It never mutates the caller's slice.
 func ReplaceContent(b []byte, encHeader, from, to string) ([]byte, error) {
+	return ReplaceContentAdvanced(b, encHeader, from, to, false)
+}
+
+// ReplaceContentAdvanced decodes, replaces, re-encodes. isRegex=true 时 from
+// 按 RE2 解释(先做 PCRE 兼容翻译, 见 CompilePseudoRE; 编译失败回退字面量,
+// 绝不让规则把乱码写回)。
+func ReplaceContentAdvanced(b []byte, encHeader, from, to string, isRegex bool) ([]byte, error) {
 	codings, err := parseCodings(encHeader)
 	if err != nil {
 		return nil, err
@@ -146,21 +154,40 @@ func ReplaceContent(b []byte, encHeader, from, to string) ([]byte, error) {
 		plain = out
 		resolved[i] = got
 	}
-	var nb []byte
-	if from == "" {
-		nb = []byte(to)
-	} else {
-		nb = bytes.ReplaceAll(plain, []byte(from), []byte(to))
-	}
+	nb := replaceText(plain, from, to, isRegex)
 	encoded := nb
 	for i := 0; i < len(resolved); i++ {
 		out, err := encodeOne(encoded, resolved[i])
 		if err != nil {
-			return nil, fmt.Errorf("encode %s: %w", resolved[i].name, err)
+			return nil, fmt.Errorf("encode %s: %w", encoded[i:], err)
 		}
 		encoded = out
 	}
 	return encoded, nil
+}
+
+// replaceText: from=="" ⇒ 整包替换(QuanX body 语义); isRegex ⇒ RE2。
+func replaceText(plain []byte, from, to string, isRegex bool) []byte {
+	if from == "" {
+		return []byte(to)
+	}
+	if isRegex {
+		if re, err := CompilePseudoRE(from); err == nil {
+			return re.ReplaceAll(plain, []byte(to))
+		}
+		// 编译失败回退字面量: 保持"改不成就不动原文"的保守语义。
+	}
+	return bytes.ReplaceAll(plain, []byte(from), []byte(to))
+}
+
+// CompilePseudoRE compiles a pasted/PCRE-ish pattern under RE2, translating
+// common PCRE escapes Go regexp rejects: literal `\uXXXX` becomes `\\uXXXX`
+// (match a literal backslash-u in the body), `\/` becomes `/`. Everything
+// else passes through; RE2-incompatible constructs still error out.
+func CompilePseudoRE(pattern string) (*regexp.Regexp, error) {
+	fixed := strings.ReplaceAll(pattern, `\u`, `\\u`)
+	fixed = strings.ReplaceAll(fixed, `\/`, `/`)
+	return regexp.Compile(fixed)
 }
 
 // NormalizeBodyHeaders fixes Content-Length after a body rewrite and drops

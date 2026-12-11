@@ -465,6 +465,38 @@ func registerMaintenanceTools(ms *mcp.Server, deps Deps) {
 		return textResult(string(b)), out, nil
 	})
 
+	// [rules-import v1.2.1.0] 粘贴导入: JSON/YAML 规则文本 → upsert。
+	type importIn struct {
+		Text   string `json:"text" jsonschema:"rule text: JSON or YAML; single rule, bare array, or {\"rules\":[...]}; keys follow the rules.json schema"`
+		Format string `json:"format,omitempty" jsonschema:"auto (default: sniff by leading {/[) | json | yaml"`
+	}
+	mcp.AddTool(ms, &mcp.Tool{
+		Name:        "import_rules",
+		Description: "Create/replace rules from pasted JSON or YAML text (single rule, array, or {\"rules\":[...]}); missing enabled defaults true, missing id gets imp-<rand>",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in importIn) (*mcp.CallToolResult, any, error) {
+		if deps.Rules == nil {
+			return nil, nil, fmt.Errorf("rules not configured")
+		}
+		parsed, err := rules.ImportRuleText(in.Text, in.Format)
+		if err != nil {
+			return nil, nil, err
+		}
+		replaced, appended, err := deps.Rules.UpsertRules(parsed)
+		if err != nil {
+			return nil, nil, err
+		}
+		if deps.OnRulesChange != nil {
+			deps.OnRulesChange()
+		}
+		ids := make([]string, 0, len(parsed))
+		for _, r := range parsed {
+			ids = append(ids, r.ID)
+		}
+		out := map[string]any{"ok": true, "imported": len(parsed), "replaced": replaced, "appended": appended, "ids": ids}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		return textResult(string(b)), out, nil
+	})
+
 	if deps.Scripts != nil {
 		type templatesOut struct {
 			Templates []map[string]any `json:"templates"`
