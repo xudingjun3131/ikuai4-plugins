@@ -453,8 +453,16 @@ __spawn_engine()
 	# 显式代理零鉴权 -> 只绑内网地址; 透明端口 18062 不是代理入口, 只接
 	# iptables REDIRECT 按设备/接口/端口精确引流过来的连接(公网直连会因取不到
 	# SO_ORIGINAL_DST 被引擎丢弃), 保持 0.0.0.0 以免 REDIRECT 目的地址不匹配。
+	__api_lan_args=""
+	__lan_ip="$(lan_bind_addr 2>/dev/null || true)"
+	# [apikey v1.1.49.9] LAN 控制 API(严格 API Key 门禁): 新固件 web 绑回环时,
+	# API 再开一个 lan1 监听供 AI 客户端远程调 MCP/REST; web 已绑 lan1(旧固件)
+	# 则不加, 避免同地址双绑定 EADDRINUSE。绝不绑 0.0.0.0。
+	if [ "$__web_bind" = "127.0.0.1" ] && [ -n "$__lan_ip" ] && [ "$__lan_ip" != "127.0.0.1" ]; then
+		__api_lan_args="-api-lan-addr $__lan_ip:$API_PORT"
+	fi
 	$BIN -proxy-addr $__proxy_bind:$PROXY_PORT -transparent-addr 0.0.0.0:$TRANSPARENT_PORT \
-		-api-addr $__web_bind:$API_PORT \
+		-api-addr $__web_bind:$API_PORT ${__api_lan_args:+$__api_lan_args} \
 		-data-dir $DATA_DIR -transparent -scope-file $SCOPE_FILE -devices-file $DEVICES_FILE \
 		>>$LOGDIR/runhooks.log 2>&1 </dev/null &
 	echo $! > $PIDFILE

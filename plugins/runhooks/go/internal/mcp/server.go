@@ -13,6 +13,7 @@ import (
 	"github.com/GitterBois/runhooks/internal/capture"
 	"github.com/GitterBois/runhooks/internal/rest"
 	"github.com/GitterBois/runhooks/internal/rules"
+	"github.com/GitterBois/runhooks/internal/script"
 	"github.com/GitterBois/runhooks/internal/store"
 	"github.com/GitterBois/runhooks/internal/subscription"
 )
@@ -24,7 +25,12 @@ type Deps struct {
 	Rules   *rules.Chain
 	Capture *capture.Policy
 	Subs    *subscription.Manager
-	Version string
+	Scripts *script.Gallery
+	// OnRulesChange / OnScriptChange notify the engine of out-of-band rule /
+	// script changes made via MCP (reverse proxy listeners, script reload).
+	OnRulesChange  func()
+	OnScriptChange func()
+	Version        string
 }
 
 // Server is the Model Context Protocol server for proxying (local only).
@@ -317,7 +323,268 @@ func registerTools(ms *mcp.Server, deps Deps) {
 	})
 
 	registerCaptureTools(ms, deps)
+	registerMaintenanceTools(ms, deps)
 	_ = strings.Builder{} // keep import if needed
+}
+
+// registerMaintenanceTools exposes full rule CRUD + script maintenance so an
+// AI client can operate the engine backend (v1.1.49.9). Rules follow the
+// /api/rules object shape; scripts are the engine's .js hook files.
+func registerMaintenanceTools(ms *mcp.Server, deps Deps) {
+	// ---- rules -------------------------------------------------------
+	type upsertIn struct {
+		Rule map[string]any `json:"rule" jsonschema:"full rule object, same shape as POST/PUT /api/rules (id/type/match/header/body_replace/...)"`
+	}
+	mcp.AddTool(ms, &mcp.Tool{
+		Name:        "upsert_rule",
+		Description: "Create or replace a MITM rule by id (full rule object, same JSON as POST /api/rules). Subscription-owned ids (sub-*) are rejected.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in upsertIn) (*mcp.CallToolResult, any, error) {
+		if deps.Rules == nil {
+			return nil, nil, fmt.Errorf("rules not configured")
+		}
+		if in.Rule == nil {
+			return nil, nil, fmt.Errorf("rule required")
+		}
+		raw, err := json.Marshal(in.Rule)
+		if err != nil {
+			return nil, nil, err
+		}
+		var rule rules.Rule
+		if err := json.Unmarshal(raw, &rule); err != nil {
+			return nil, nil, fmt.Errorf("invalid rule: %w", err)
+		}
+		if rule.Type == "" {
+			return nil, nil, fmt.Errorf("rule.type required")
+		}
+		if strings.HasPrefix(rule.ID, rules.SubRulePrefix) {
+			return nil, nil, fmt.Errorf("sub-* rules are managed by subscriptions; pick another id")
+		}
+		if rule.ID == "" {
+			rule.ID = fmt.Sprintf("mcp-%d", time.Now().UnixMilli())
+		}
+		list := deps.Rules.List()
+		replaced := false
+		for i := range list {
+			if list[i].ID == rule.ID {
+				list[i] = rule
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			list = append(list, rule)
+		}
+		if err := deps.Rules.Save(list); err != nil {
+			return nil, nil, err
+		}
+		if deps.OnRulesChange != nil {
+			deps.OnRulesChange()
+		}
+		out := map[string]any{"ok": true, "id": rule.ID, "type": string(rule.Type), "replaced": replaced}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		return textResult(string(b)), out, nil
+	})
+
+	type ruleIDIn struct {
+		ID string `json:"id" jsonschema:"rule id (sub-* rules are subscription-managed and rejected)"`
+	}
+	mcp.AddTool(ms, &mcp.Tool{
+		Name:        "delete_rule",
+		Description: "Delete a user rule by id",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ruleIDIn) (*mcp.CallToolResult, any, error) {
+		if deps.Rules == nil {
+			return nil, nil, fmt.Errorf("rules not configured")
+		}
+		if in.ID == "" {
+			return nil, nil, fmt.Errorf("id required")
+		}
+		if strings.HasPrefix(in.ID, rules.SubRulePrefix) {
+			return nil, nil, fmt.Errorf("sub-* rules are managed by subscriptions")
+		}
+		list := deps.Rules.List()
+		out := list[:0]
+		found := false
+		for _, r := range list {
+			if r.ID == in.ID {
+				found = true
+				continue
+			}
+			out = append(out, r)
+		}
+		if !found {
+			return nil, nil, fmt.Errorf("rule %q not found", in.ID)
+		}
+		if err := deps.Rules.Save(out); err != nil {
+			return nil, nil, err
+		}
+		if deps.OnRulesChange != nil {
+			deps.OnRulesChange()
+		}
+		outm := map[string]any{"ok": true, "id": in.ID}
+		b, _ := json.Marshal(outm)
+		return textResult(string(b)), outm, nil
+	})
+
+	type setEnabledIn struct {
+		ID      string `json:"id" jsonschema:"rule id (sub-* rules are subscription-managed)"`
+		Enabled bool   `json:"enabled" jsonschema:"true to enable, false to disable"`
+	}
+	mcp.AddTool(ms, &mcp.Tool{
+		Name:        "set_rule_enabled",
+		Description: "Enable or disable a rule by id",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnabledIn) (*mcp.CallToolResult, any, error) {
+		if deps.Rules == nil {
+			return nil, nil, fmt.Errorf("rules not configured")
+		}
+		if in.ID == "" {
+			return nil, nil, fmt.Errorf("id required")
+		}
+		if strings.HasPrefix(in.ID, rules.SubRulePrefix) {
+			return nil, nil, fmt.Errorf("sub-* rules are managed by subscriptions")
+		}
+		list := deps.Rules.List()
+		found := false
+		for i := range list {
+			if list[i].ID == in.ID {
+				list[i].Enabled = in.Enabled
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, nil, fmt.Errorf("rule %q not found", in.ID)
+		}
+		if err := deps.Rules.Save(list); err != nil {
+			return nil, nil, err
+		}
+		if deps.OnRulesChange != nil {
+			deps.OnRulesChange()
+		}
+		out := map[string]any{"ok": true, "id": in.ID, "enabled": in.Enabled}
+		b, _ := json.Marshal(out)
+		return textResult(string(b)), out, nil
+	})
+
+	if deps.Scripts != nil {
+		type templatesOut struct {
+			Templates []map[string]any `json:"templates"`
+			Count     int              `json:"count"`
+		}
+		mcp.AddTool(ms, &mcp.Tool{
+			Name:        "list_script_templates",
+			Description: "List bundled script templates (id/name/description; apply with apply_script_template)",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			out := templatesOut{}
+			if deps.Scripts != nil {
+				for _, t := range deps.Scripts.List() {
+					out.Templates = append(out.Templates, map[string]any{
+						"id": t.ID, "name": t.Name, "description": t.Description,
+					})
+				}
+			}
+			out.Count = len(out.Templates)
+			b, _ := json.MarshalIndent(out, "", "  ")
+			return textResult(string(b)), out, nil
+		})
+
+		type applyTplIn struct {
+			ID   string `json:"id" jsonschema:"template id from list_script_templates"`
+			Name string `json:"name,omitempty" jsonschema:"target .js file name (defaults to <id>.js)"`
+		}
+		mcp.AddTool(ms, &mcp.Tool{
+			Name:        "apply_script_template",
+			Description: "Materialize a bundled script template into the engine scripts dir (hot-reloads)",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, in applyTplIn) (*mcp.CallToolResult, any, error) {
+			if deps.Scripts == nil {
+				return nil, nil, fmt.Errorf("scripts not configured")
+			}
+			name, err := deps.Scripts.Apply(in.ID, in.Name)
+			if err != nil {
+				return nil, nil, err
+			}
+			if deps.OnScriptChange != nil {
+				deps.OnScriptChange()
+			}
+			out := map[string]any{"ok": true, "file": name}
+			b, _ := json.MarshalIndent(out, "", "  ")
+			return textResult(string(b)), out, nil
+		})
+
+		type scriptIn struct {
+			Name    string `json:"name" jsonschema:"script file name (.js appended if missing)"`
+			Content string `json:"content" jsonschema:"script source; define function onRequest(flow) and/or onResponse(flow) and mutate the flow object"`
+		}
+		mcp.AddTool(ms, &mcp.Tool{
+			Name:        "add_script",
+			Description: "Write a custom JS hook script into the engine scripts dir (goja sandbox: flow.request/response mutatable)",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, in scriptIn) (*mcp.CallToolResult, any, error) {
+			if deps.Scripts == nil {
+				return nil, nil, fmt.Errorf("scripts not configured")
+			}
+			if strings.TrimSpace(in.Content) == "" {
+				return nil, nil, fmt.Errorf("content required")
+			}
+			name, err := deps.Scripts.Add(in.Name, in.Content)
+			if err != nil {
+				return nil, nil, err
+			}
+			if deps.OnScriptChange != nil {
+				deps.OnScriptChange()
+			}
+			out := map[string]any{"ok": true, "file": name}
+			b, _ := json.MarshalIndent(out, "", "  ")
+			return textResult(string(b)), out, nil
+		})
+
+		mcp.AddTool(ms, &mcp.Tool{
+			Name:        "list_scripts",
+			Description: "List installed engine scripts (.js files)",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			if deps.Scripts == nil {
+				return nil, nil, fmt.Errorf("scripts not configured")
+			}
+			out := map[string]any{"scripts": deps.Scripts.ListInstalled()}
+			b, _ := json.MarshalIndent(out, "", "  ")
+			return textResult(string(b)), out, nil
+		})
+
+		type nameIn struct {
+			Name string `json:"name" jsonschema:"script file name"`
+		}
+		mcp.AddTool(ms, &mcp.Tool{
+			Name:        "get_script",
+			Description: "Read the source of an installed script",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, in nameIn) (*mcp.CallToolResult, any, error) {
+			if deps.Scripts == nil || in.Name == "" {
+				return nil, nil, fmt.Errorf("name required")
+			}
+			src, err := deps.Scripts.Read(in.Name)
+			if err != nil {
+				return nil, nil, err
+			}
+			out := map[string]any{"name": in.Name, "content": src}
+			b, _ := json.MarshalIndent(out, "", "  ")
+			return textResult(string(b)), out, nil
+		})
+
+		mcp.AddTool(ms, &mcp.Tool{
+			Name:        "remove_script",
+			Description: "Delete an installed script file",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, in nameIn) (*mcp.CallToolResult, any, error) {
+			if deps.Scripts == nil {
+				return nil, nil, fmt.Errorf("scripts not configured")
+			}
+			if err := deps.Scripts.Remove(in.Name); err != nil {
+				return nil, nil, err
+			}
+			if deps.OnScriptChange != nil {
+				deps.OnScriptChange()
+			}
+			out := map[string]any{"ok": true, "removed": in.Name}
+			b, _ := json.Marshal(out)
+			return textResult(string(b)), out, nil
+		})
+	}
 }
 
 func textResult(s string) *mcp.CallToolResult {

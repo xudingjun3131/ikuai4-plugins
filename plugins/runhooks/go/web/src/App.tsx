@@ -18,6 +18,7 @@ import { ScriptsPanel } from "@/components/scripts-panel"
 import { SessionsPanel } from "@/components/sessions"
 import { SettingsPanel } from "@/components/settings-panel"
 import { SubsPanel } from "@/components/subs-panel"
+import { ApiKeysPanel } from "@/components/apikeys-panel"
 import { TrafficDetail } from "@/components/traffic-detail"
 import { TrafficList } from "@/components/traffic-list"
 import { useFlows } from "@/hooks/use-flows"
@@ -38,6 +39,7 @@ const TOOL_HASH: Record<string, ToolId> = {
   network: "network",
   decrypt: "decrypt",
   record: "record",
+  apikey: "apikey",
 }
 
 function toolFromHash(): { tool: ToolId; view: ViewId } | null {
@@ -171,6 +173,11 @@ function App() {
               {tool === "scripts" ? (
                 <div className="nl-tool-grid nl-tool-grid--full">
                   <ScriptsPanel />
+                </div>
+              ) : null}
+              {tool === "apikey" ? (
+                <div className="nl-tool-grid nl-tool-grid--full">
+                  <ApiKeysPanel />
                 </div>
               ) : null}
               {(tool === "service" || tool === "help" || tool === "devices" ||

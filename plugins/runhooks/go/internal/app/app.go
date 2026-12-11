@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/GitterBois/runhooks/internal/api"
+	"github.com/GitterBois/runhooks/internal/apikey"
 	"github.com/GitterBois/runhooks/internal/bookmark"
 	"github.com/GitterBois/runhooks/internal/breakpoint"
 	"github.com/GitterBois/runhooks/internal/ca"
@@ -48,10 +49,12 @@ type App struct {
 	mcp       *mcp.Server
 	rev       *proxy.ReverseManager
 	apiSrv    *http.Server
+	lanSrv    *http.Server
 	pxSrv     *http.Server
 	scope     *proxy.ScopeStore
 	subs      *subscription.Manager
 	metrics   *api.Metrics
+	keys      *apikey.Store
 	wg        sync.WaitGroup
 	errCh     chan error
 }
@@ -145,9 +148,22 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		return nil, fmt.Errorf("app: subscription: %w", err)
 	}
 	capturePolicy.SetSubscriptionMatcher(subs)
+	// 前置声明: reloadScripts 定义在 mcpSrv 之后, 闭包经变量解环。
+	var reloadScriptsFn func()
 	mcpSrv := mcp.New(mcp.Deps{
 		Store: sink, REST: restSvc, Rules: chain,
 		Capture: capturePolicy, Subs: subs, Version: version,
+		Scripts: gallery,
+		OnRulesChange: func() {
+			eng.SetRulesSlot(chain)
+			eng.SetPolicy(chain)
+			reloadReverse()
+		},
+		OnScriptChange: func() {
+			if reloadScriptsFn != nil {
+				reloadScriptsFn()
+			}
+		},
 	})
 	subs.OnRulesChanged = func() {
 		eng.SetRulesSlot(chain)
@@ -165,6 +181,7 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		eng.SetScriptSlot(scr)
 	}
 	subs.OnScriptsChanged = reloadScripts
+	reloadScriptsFn = reloadScripts
 	// NewManager 在回调注册前已重建订阅产物；启动时主动重载内存态，
 	// 否则重启后页面能看到订阅，但 scope/scripts 仍可能是启动前的旧内容。
 	subs.OnScopeChanged()
@@ -197,7 +214,15 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	met.Start()
 	a.metrics = met
 
-	a.apiSrv = api.NewServer(cfg.APIAddr, api.Deps{
+	// [apikey] v1.1.49.9: key store + LAN control-plane listener (strict
+	// key auth) — MCP/REST reachable from LAN for AI clients.
+	keysStore, err := apikey.NewStore(cfg.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("app: api keys: %w", err)
+	}
+	a.keys = keysStore
+
+	apiDeps := api.Deps{
 		Version:   version,
 		DataDir:   cfg.DataDir,
 		ProxyAddr: cfg.ProxyAddr,
@@ -222,7 +247,12 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		Subs:           subs,
 		Metrics:        met,
 		Capture:        capturePolicy,
-	})
+		Keys:           keysStore,
+	}
+	a.apiSrv = api.NewServer(cfg.APIAddr, apiDeps)
+	if cfg.APILanAddr != "" {
+		a.lanSrv = api.NewLanServer(cfg.APILanAddr, apiDeps)
+	}
 	return a, nil
 }
 
@@ -254,6 +284,11 @@ func (a *App) Start() {
 		}()
 	}
 	start("api", a.apiSrv)
+	if a.lanSrv != nil {
+		// [apikey] LAN 控制 API: 严格 API Key 门禁(lanKeyAuth), 供 AI
+		// 客户端远程调 MCP/REST 维护规则/订阅/脚本。
+		start("api-lan", a.lanSrv)
+	}
 	// 显式代理监听常开: 设备手动设代理 router:18080 也能被抓(不动 iptables)
 	start("proxy", a.pxSrv)
 	if a.cfg.Transparent {
@@ -303,6 +338,11 @@ func (a *App) Shutdown(timeout time.Duration) {
 	defer cancel()
 	if err := a.apiSrv.Shutdown(ctx); err != nil {
 		a.log.Error("api shutdown", "err", err)
+	}
+	if a.lanSrv != nil {
+		if err := a.lanSrv.Shutdown(ctx); err != nil {
+			a.log.Error("api-lan shutdown", "err", err)
+		}
 	}
 	if err := a.pxSrv.Shutdown(ctx); err != nil {
 		a.log.Error("proxy shutdown", "err", err)

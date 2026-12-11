@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/GitterBois/runhooks/internal/apikey"
 	"github.com/GitterBois/runhooks/internal/bookmark"
 	"github.com/GitterBois/runhooks/internal/breakpoint"
 	"github.com/GitterBois/runhooks/internal/capture"
@@ -36,4 +37,5 @@ type Deps struct {
 	Subs           *subscription.Manager
 	Metrics        *Metrics
 	Capture        *capture.Policy
+	Keys           *apikey.Store
 }

@@ -1,5 +1,37 @@
 # NetLoom MCP 与条件抓包
 
+## API 密钥（v1.1.49.9）
+
+引擎支持 API Key 鉴权，供 AI 客户端从局域网直接调 MCP / REST：
+
+- **生成入口**：插件页 → 运维工具箱 → 「API 密钥」tab（生成/列表/吊销；明文只在生成时显示一次，引擎侧只落 sha256）。REST：`POST /api/auth/keys {"name":...}` → `{key, token}`，`GET /api/auth/keys`，`DELETE /api/auth/keys/<id>`。
+- **LAN 控制 API**：service.sh 启动时自动加 `-api-lan-addr <lan1>:18061`（绑 lan1 真实 IP，禁 0.0.0.0）。该监听**严格门禁**：`X-Plugin-Proxy: 1`（固件会话）与本机来源放行；`/api/health` 豁免；其余请求必须带 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`，无 key 一律 401（不 fail-open，一个 key 都没有时也先去 UI 生成）。
+- **密钥管理端点** `/api/auth/keys*` 拒绝纯 API-Key 调用（403，防自我提权）——管理只留给固件会话/本机。
+- **MCP**：`http://<lan1-IP>:18061/mcp` 带上述头即可；**REST 同理**（规则/订阅/脚本/条件抓包全部可由 AI 远程维护）。MCP 维护工具：`upsert_rule` / `delete_rule` / `set_rule_enabled`、`list_script_templates` / `apply_script_template` / `add_script` / `get_script` / `list_scripts` / `remove_script`（共 25 工具）。
+
+Hermes 配置示例：
+
+```yaml
+mcp_servers:
+  netloom:
+    url: "http://192.168.9.1:18061/mcp"
+    headers:
+      Host: "localhost"
+      Authorization: "Bearer nlk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    timeout: 180
+    connect_timeout: 30
+```
+
+curl 验证：
+
+```bash
+curl -s http://192.168.9.1:18061/mcp \
+  -H "X-API-Key: nlk_..." \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}'
+```
+
 ## 接入（2026-12-11 真机实测口径）
 
 ### 经 iKuai 插件代理（推荐，实测可用）

@@ -41,6 +41,7 @@ type Config struct {
 	TransparentAddr string // iKuai 插件版: 透明监听地址(默认同 ProxyAddr; 双监听时必须分开)
 	ScopeFile       string // iKuai 插件版: 域名拦截范围配置(domain_mode/domains), SIGHUP 热重载
 	DevicesFile     string // iKuai 插件版: 设备身份表 [{ip,mac,name}], 用于条件抓包归属
+	APILanAddr      string // iKuai 插件版: LAN 控制 API 监听(lan1:18061), 严格 API Key 门禁(lanKeyAuth)
 }
 
 // Defaults returns loopback-safe defaults (data dir under $HOME/.proxying).
@@ -90,6 +91,7 @@ func Parse(fs *flag.FlagSet, args []string) (Config, error) {
 	fs.StringVar(&cfg.TransparentAddr, "transparent-addr", "", "transparent listener addr (default: same as -proxy-addr; set separately to run both)")
 	fs.StringVar(&cfg.ScopeFile, "scope-file", "", "domain intercept scope config (JSON: domain_mode all_except|only, domains []); SIGHUP reloads")
 	fs.StringVar(&cfg.DevicesFile, "devices-file", "", "device identity JSON [{ip,mac,name}] for conditional capture attribution")
+	fs.StringVar(&cfg.APILanAddr, "api-lan-addr", "", "extra LAN control API listener (e.g. 192.168.9.1:18061); strictly gated by API key (Authorization: Bearer / X-API-Key)")
 
 	if err := fs.Parse(args); err != nil {
 		return Config{}, fmt.Errorf("parse flags: %w", err)

@@ -924,6 +924,91 @@ func (g *Gallery) Apply(id, fileName string) (string, error) {
 // ScriptsDir returns the scripts directory.
 func (g *Gallery) ScriptsDir() string { return g.dir }
 
+// Add writes raw source as name.js under the scripts dir (v1.1.49.9 MCP
+// add_script; caller triggers engine reload via OnScriptChange).
+func (g *Gallery) Add(name, source string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", fmt.Errorf("file name required")
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".js") {
+		name += ".js"
+	}
+	name = filepath.Base(name)
+	if name == "." || name == ".." || name == ".js" ||
+		strings.Contains(name, string(filepath.Separator)) {
+		return "", fmt.Errorf("invalid file name")
+	}
+	if len(source) > 1<<20 {
+		return "", fmt.Errorf("script too large (max 1MiB)")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err := os.MkdirAll(g.dir, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(g.dir, name)
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// Read returns the source of an installed script.
+func (g *Gallery) Read(name string) (string, error) {
+	name = g.normalizeScriptName(name)
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	b, err := os.ReadFile(filepath.Join(g.dir, name))
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// Remove deletes an installed script.
+func (g *Gallery) Remove(name string) error {
+	name = g.normalizeScriptName(name)
+	if name == "" {
+		return fmt.Errorf("invalid file name")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return os.Remove(filepath.Join(g.dir, name))
+}
+
+// ListInstalled returns *.js basenames in the scripts dir.
+func (g *Gallery) ListInstalled() []string {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	ents, err := os.ReadDir(g.dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".js") {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// normalizeScriptName sanitizes a script file name: base name, .js suffix,
+// no path traversal.
+func (g *Gallery) normalizeScriptName(name string) string {
+	name = strings.TrimSpace(name)
+	if !strings.HasSuffix(strings.ToLower(name), ".js") {
+		name += ".js"
+	}
+	name = filepath.Base(name)
+	if name == "." || name == ".." || name == ".js" ||
+		strings.Contains(name, string(filepath.Separator)) {
+		return ""
+	}
+	return name
+}
+
 // ListInstalled returns *.js basenames in the scripts dir.
 func (r *Runner) ListInstalled() []string {
 	r.mu.RLock()

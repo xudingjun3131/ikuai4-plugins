@@ -44,6 +44,12 @@ func NewMux(d Deps) *http.ServeMux {
 	mux.HandleFunc("/api/rest/collections/", restCollectionsHandler(d.REST))
 	mux.HandleFunc("/api/subscriptions", subscriptionsCollection(d.Subs))
 	mux.HandleFunc("/api/subscriptions/", subscriptionsItem(d.Subs))
+	// [apikey] v1.1.49.9: key management (UI session / local only — the
+	// handlers refuse API-key-authed callers, see authkeys.go).
+	if d.Keys != nil {
+		mux.HandleFunc("/api/auth/keys", authKeysCollection(d.Keys))
+		mux.HandleFunc("/api/auth/keys/", authKeysItemHandler(d.Keys))
+	}
 	registerPhaseB(mux, d)
 	mux.Handle("/", spaHandler())
 	return mux
@@ -58,23 +64,52 @@ func NewMux(d Deps) *http.ServeMux {
 // + 前缀路径(旧固件直连); 根路径仅直连时 302 跳前缀。
 func NewServer(addr string, d Deps) *http.Server {
 	mux := NewMux(d)
-	var h http.Handler = mux
+	return &http.Server{
+		Addr:              addr,
+		Handler:           withRootPrefix(mux),
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       90 * time.Second,
+	}
+}
+
+// NewLanServer returns an http.Server for the LAN control-plane listener
+// (-api-lan-addr). Every request is gated by lanKeyAuth: firmware proxy
+// header, /api/health, or a valid API key — no fail-open (zero keys still
+// requires creating one through the UI first).
+func NewLanServer(addr string, d Deps) *http.Server {
+	if d.Keys == nil {
+		// No key store wired: refuse to open a LAN listener without auth.
+		mux := http.NewServeMux()
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "api key store unavailable", http.StatusServiceUnavailable)
+		})
+		return &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second}
+	}
+	mux := NewMux(d)
+	var h http.Handler = lanKeyAuth(d.Keys, mux)
+	return &http.Server{
+		Addr:              addr,
+		Handler:           withRootPrefix(h),
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       90 * time.Second,
+	}
+}
+
+// withRootPrefix applies the [plugin-proxy] dual mount: bare paths (proxy
+// strips the prefix / service.sh local calls) plus the /plugin_proxy/runhooks
+// prefix form (old-firmware direct connect); bare root 302s to the prefix.
+func withRootPrefix(h http.Handler) http.Handler {
 	if WebPrefix != "" && WebPrefix != "/" {
 		root := http.NewServeMux()
-		root.Handle(WebPrefix+"/", http.StripPrefix(WebPrefix, mux))
+		root.Handle(WebPrefix+"/", http.StripPrefix(WebPrefix, h))
 		root.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/" && r.Header.Get("X-Plugin-Proxy") != "1" {
 				http.Redirect(w, r, WebPrefix+"/", http.StatusFound)
 				return
 			}
-			mux.ServeHTTP(w, r)
+			h.ServeHTTP(w, r)
 		})
-		h = root
+		return root
 	}
-	return &http.Server{
-		Addr:              addr,
-		Handler:           h,
-		ReadHeaderTimeout: 15 * time.Second,
-		IdleTimeout:       90 * time.Second,
-	}
+	return h
 }
