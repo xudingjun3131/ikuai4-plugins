@@ -23,6 +23,9 @@ func registerPhaseB(mux *http.ServeMux, d Deps) {
 	if d.Scripts != nil {
 		mux.HandleFunc("/api/scripts/templates", scriptTemplatesHandler(d.Scripts, d.OnScriptChange))
 		mux.HandleFunc("/api/scripts", scriptListHandler(d.Scripts))
+		// [unified-rules v1.4] 脚本上传/删除 REST 化: 统一规则页「脚本」类型用。
+		mux.HandleFunc("/api/scripts/import", scriptUploadHandler(d.Scripts, d.OnScriptChange))
+		mux.HandleFunc("/api/scripts/", scriptDeleteHandler(d.Scripts, d.OnScriptChange))
 	}
 	if d.Sessions != nil {
 		mux.HandleFunc("/api/sessions", sessionsHandler(d.Sessions))
@@ -93,6 +96,69 @@ func scriptListHandler(g *script.Gallery) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"scripts": listJS(g.ScriptsDir())})
+	}
+}
+
+// [unified-rules v1.4] POST /api/scripts: 直接上传脚本内容 {name, content} →
+// gallery.Add + 热重载; DELETE /api/scripts/<name>: 删除脚本文件。
+// 与 MCP add_script/remove_script 同能力(REST 化), 统一规则页的「脚本」类型用。
+func scriptUploadHandler(g *script.Gallery, onApply func()) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if g == nil {
+			http.Error(w, "scripts unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method == http.MethodPost {
+			var body struct {
+				Name    string `json:"name"`
+				Content string `json:"content"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, "invalid json", http.StatusBadRequest)
+				return
+			}
+			if strings.TrimSpace(body.Content) == "" {
+				http.Error(w, "content required", http.StatusBadRequest)
+				return
+			}
+			name, err := g.Add(body.Name, body.Content)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if onApply != nil {
+				onApply()
+			}
+			writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "file": name})
+			return
+		}
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func scriptDeleteHandler(g *script.Gallery, onApply func()) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if g == nil {
+			http.Error(w, "scripts unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method != http.MethodDelete {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		name := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/scripts/"), "/")
+		if name == "" || strings.Contains(name, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		if err := g.Remove(name); err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		if onApply != nil {
+			onApply()
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

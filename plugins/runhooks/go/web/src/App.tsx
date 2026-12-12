@@ -13,12 +13,10 @@ import { InsightsPanel } from "@/components/insights"
 import { OverviewPanel } from "@/components/overview"
 import { RestPanel } from "@/components/rest-panel"
 import { RewritePanel } from "@/components/rewrite-panel"
-import { RulesPanel } from "@/components/rules-panel"
-import { ScriptsPanel } from "@/components/scripts-panel"
 import { SessionsPanel } from "@/components/sessions"
 import { SettingsPanel } from "@/components/settings-panel"
-import { SubsPanel } from "@/components/subs-panel"
 import { ApiKeysPanel } from "@/components/apikeys-panel"
+import { UnifiedRulesPanel } from "@/components/unified-rules"
 import { TrafficDetail } from "@/components/traffic-detail"
 import { TrafficList } from "@/components/traffic-list"
 import { useFlows } from "@/hooks/use-flows"
@@ -32,11 +30,11 @@ const TOOL_HASH: Record<string, { tool: ToolId; seg?: string }> = {
   rulecenter: { tool: "rulecenter", seg: "rules" },
   conditions: { tool: "conditions", seg: "decrypt" },
   rules: { tool: "rulecenter", seg: "rules" },
-  rewrite: { tool: "rulecenter", seg: "rewrite" },
+  rewrite: { tool: "rewrite" },
+  scripts: { tool: "rulecenter", seg: "scripts" },
   subs: { tool: "rulecenter", seg: "subs" },
   rest: { tool: "rest" },
   explorer: { tool: "explorer" },
-  scripts: { tool: "rulecenter", seg: "scripts" },
   service: { tool: "service" },
   help: { tool: "help" },
   devices: { tool: "devices" },
@@ -150,59 +148,18 @@ function App() {
             </div>
             <div className="nl-tool-frame">
               {tool === "rulecenter" ? (
-                <div className="nl-rc-wrap" data-testid="rulecenter">
-                  <div className="nl-deck-sub" data-testid="rulecenter-segments">
-                    <span className="nl-deck-sub-label">规则</span>
-                    {[["rules", "拦截规则"], ["rewrite", "断点改包"], ["scripts", "脚本"], ["subs", "订阅"]].map(([sid, label]) => (
-                      <button
-                        key={sid}
-                        type="button"
-                        className={`nl-deck-tool${seg === sid ? " nl-deck-tool--active" : ""}`}
-                        data-testid={`rulecenter-seg-${sid}`}
-                        onClick={() => setSeg(sid)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="nl-rc-body">
-                    {seg === "rules" ? (
-                      <div className="nl-tool-grid nl-tool-grid--rules">
-                        <div className="nl-tool-split">
-                          <TrafficList
-                            flows={ctx.flows}
-                            selectedId={ctx.selectedId}
-                            onSelect={ctx.select}
-                            loading={ctx.loading}
-                          />
-                          <TrafficDetail flow={ctx.selected} />
-                        </div>
-                        <RulesPanel />
-                      </div>
-                    ) : null}
-                    {seg === "rewrite" ? (
-                      <div className="nl-tool-grid nl-tool-grid--full">
-                        <RewritePanel flows={ctx.flows} />
-                      </div>
-                    ) : null}
-                    {seg === "scripts" ? (
-                      <div className="nl-tool-grid nl-tool-grid--full">
-                        <ScriptsPanel />
-                      </div>
-                    ) : null}
-                    {seg === "subs" ? (
-                      <div className="nl-tool-grid nl-tool-grid--full">
-                        <SubsPanel />
-                      </div>
-                    ) : null}
-                  </div>
+                <UnifiedRulesPanel initialFilter={seg} />
+              ) : null}
+              {tool === "rewrite" ? (
+                <div className="nl-tool-grid nl-tool-grid--full">
+                  <RewritePanel flows={ctx.flows} />
                 </div>
               ) : null}
               {tool === "conditions" ? (
                 <div className="nl-rc-wrap" data-testid="conditions">
                   <div className="nl-deck-sub" data-testid="conditions-segments">
                     <span className="nl-deck-sub-label">条件</span>
-                    {[["decrypt", "解密范围"], ["record", "记录范围"], ["network", "网络范围"]].map(([sid, label]) => (
+                    {[[ "decrypt", "解密范围"], ["record", "记录范围"], ["network", "网络范围"]].map(([sid, label]) => (
                       <button
                         key={sid}
                         type="button"
