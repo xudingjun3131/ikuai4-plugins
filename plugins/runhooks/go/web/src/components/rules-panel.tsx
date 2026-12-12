@@ -175,6 +175,15 @@ export function RulesPanel() {
   const [isNew, setIsNew] = useState(false)
   const [showImport, setShowImport] = useState(false)
   const [importText, setImportText] = useState("")
+  /* [quick-add v1.3.1] 快速添加: 按意图建规则, 不用先懂 12 种规则类型 */
+  const [qHost, setQHost] = useState("")
+  const [qAction, setQAction] = useState<"block" | "replace" | "setheader" | "cors" | "nocsp" | "highlight">("block")
+  const [qFrom, setQFrom] = useState("")
+  const [qTo, setQTo] = useState("")
+  const [qRegex, setQRegex] = useState(true)
+  const [qHeader, setQHeader] = useState("")
+  const [qValue, setQValue] = useState("")
+  const [qLabel, setQLabel] = useState("标记")
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -348,6 +357,84 @@ export function RulesPanel() {
     }
   }
 
+  /* [quick-add v1.3.1] 按意图生成规则并直接保存——使用者填域名+选动作+给值 */
+  async function quickAdd() {
+    const host = qHost.trim()
+    if (!host) {
+      setError("请填写域名(支持 * 通配, 如 *.example.com)")
+      return
+    }
+    const base: Rule = { id: "", enabled: true, type: "host_block", match: { host } }
+    let rule: Rule
+    switch (qAction) {
+      case "block":
+        rule = { ...base, type: "host_block" }
+        break
+      case "replace":
+        if (!qFrom.trim()) {
+          setError("请填写要查找的内容")
+          return
+        }
+        rule = {
+          id: "", enabled: true, type: "body_replace", match: { host },
+          body_replace: { phase: "response", from: qFrom, to: qTo, regex: qRegex },
+        }
+        break
+      case "setheader":
+        if (!qHeader.trim()) {
+          setError("请填写头名")
+          return
+        }
+        rule = {
+          id: "", enabled: true, type: "header", match: { host },
+          header: { phase: "response", set: { [qHeader.trim()]: qValue } },
+        }
+        break
+      case "cors":
+        rule = {
+          id: "", enabled: true, type: "header", match: { host },
+          header: { phase: "response", set: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" } },
+        }
+        break
+      case "nocsp":
+        rule = {
+          id: "", enabled: true, type: "header", match: { host },
+          header: { phase: "response", remove: ["Content-Security-Policy"] },
+        }
+        break
+      default:
+        rule = {
+          id: "", enabled: true, type: "highlight", match: { host },
+          highlight: { color: "#f59e0b", label: qLabel || "标记" },
+        }
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch(apiURL("/api/rules"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(rule),
+      })
+      if (!res.ok) {
+        setError(await res.text())
+        return
+      }
+      const created = (await res.json()) as Rule
+      setMsg(`已添加: ${summarize(created)}`)
+      setQHost("")
+      setQFrom("")
+      setQTo("")
+      setQHeader("")
+      setQValue("")
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "添加失败")
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const typeHint = useMemo(() => RULE_TYPES.find((t) => t.value === editing?.type)?.hint ?? "", [editing?.type])
 
   return (
@@ -417,6 +504,86 @@ export function RulesPanel() {
             </Button>
             <Button size="xs" variant="ghost" disabled={busy} onClick={() => setShowImport(false)}>
               取消
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {!editing ? (
+        <div className="shrink-0 rounded-lg border border-border bg-card/50 p-3" data-testid="rules-quick-add">
+          <div className="mb-2 text-xs font-semibold">快速添加</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              className="nl-set-input h-8 w-44"
+              placeholder="域名，支持 * 通配"
+              value={qHost}
+              onChange={(e) => setQHost(e.target.value)}
+              data-testid="quick-host"
+            />
+            <select
+              className="nl-set-input h-8 w-36"
+              value={qAction}
+              onChange={(e) => setQAction(e.target.value as typeof qAction)}
+              data-testid="quick-action"
+            >
+              <option value="block">拦截请求</option>
+              <option value="replace">替换响应内容</option>
+              <option value="setheader">设置响应头</option>
+              <option value="cors">加 CORS 放行</option>
+              <option value="nocsp">去 CSP</option>
+              <option value="highlight">高亮标记</option>
+            </select>
+            {qAction === "replace" ? (
+              <>
+                <input
+                  className="nl-set-input h-8 w-44"
+                  placeholder="查找内容"
+                  value={qFrom}
+                  onChange={(e) => setQFrom(e.target.value)}
+                  data-testid="quick-from"
+                />
+                <input
+                  className="nl-set-input h-8 w-40"
+                  placeholder="替换为"
+                  value={qTo}
+                  onChange={(e) => setQTo(e.target.value)}
+                  data-testid="quick-to"
+                />
+                <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <input type="checkbox" checked={qRegex} onChange={(e) => setQRegex(e.target.checked)} data-testid="quick-regex" />
+                  正则
+                </label>
+              </>
+            ) : null}
+            {qAction === "setheader" ? (
+              <>
+                <input
+                  className="nl-set-input h-8 w-32"
+                  placeholder="头名"
+                  value={qHeader}
+                  onChange={(e) => setQHeader(e.target.value)}
+                  data-testid="quick-hname"
+                />
+                <input
+                  className="nl-set-input h-8 w-44"
+                  placeholder="头值"
+                  value={qValue}
+                  onChange={(e) => setQValue(e.target.value)}
+                  data-testid="quick-hval"
+                />
+              </>
+            ) : null}
+            {qAction === "highlight" ? (
+              <input
+                className="nl-set-input h-8 w-32"
+                placeholder="标签文字"
+                value={qLabel}
+                onChange={(e) => setQLabel(e.target.value)}
+                data-testid="quick-label"
+              />
+            ) : null}
+            <Button size="sm" disabled={busy} onClick={() => void quickAdd()} data-testid="quick-add">
+              <Plus className="mr-1 h-3 w-3" /> 添加
             </Button>
           </div>
         </div>

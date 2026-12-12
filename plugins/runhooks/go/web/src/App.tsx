@@ -150,22 +150,22 @@ function App() {
             </div>
             <div className="nl-tool-frame">
               {tool === "rulecenter" ? (
-                <>
+                <div className="nl-rc-wrap" data-testid="rulecenter">
                   <div className="nl-deck-sub" data-testid="rulecenter-segments">
                     <span className="nl-deck-sub-label">规则</span>
                     {[["rules", "拦截规则"], ["rewrite", "断点改包"], ["scripts", "脚本"], ["subs", "订阅"]].map(([sid, label]) => (
                       <button
                         key={sid}
                         type="button"
-                        className={`nl-deck-tool${seg === label ? " nl-deck-tool--active" : ""}`}
+                        className={`nl-deck-tool${seg === sid ? " nl-deck-tool--active" : ""}`}
                         data-testid={`rulecenter-seg-${sid}`}
-                        onClick={() => setSeg(label)}
+                        onClick={() => setSeg(sid)}
                       >
                         {label}
                       </button>
                     ))}
                   </div>
-                  <div className="nl-tool-frame">
+                  <div className="nl-rc-body">
                     {seg === "rules" ? (
                       <div className="nl-tool-grid nl-tool-grid--rules">
                         <div className="nl-tool-split">
@@ -196,10 +196,10 @@ function App() {
                       </div>
                     ) : null}
                   </div>
-                </>
+                </div>
               ) : null}
               {tool === "conditions" ? (
-                <>
+                <div className="nl-rc-wrap" data-testid="conditions">
                   <div className="nl-deck-sub" data-testid="conditions-segments">
                     <span className="nl-deck-sub-label">条件</span>
                     {[["decrypt", "解密范围"], ["record", "记录范围"], ["network", "网络范围"]].map(([sid, label]) => (
@@ -214,10 +214,12 @@ function App() {
                       </button>
                     ))}
                   </div>
-                  <div className="nl-tool-grid nl-tool-grid--full">
-                    <SettingsPanel section={condSeg as "decrypt" | "record" | "network"} />
+                  <div className="nl-rc-body">
+                    <div className="nl-tool-grid nl-tool-grid--full">
+                      <SettingsPanel section={condSeg as "decrypt" | "record" | "network"} />
+                    </div>
                   </div>
-                </>
+                </div>
               ) : null}
               {tool === "rest" ? (
                 <div className="nl-tool-grid nl-tool-grid--full">

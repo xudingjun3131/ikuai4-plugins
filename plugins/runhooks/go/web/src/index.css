@@ -1072,6 +1072,20 @@
   flex: 1;
   min-height: 0;
 }
+/* [IA v1.3.1] 规则中心/条件页: 一页多段布局。外层就是 nl-tool-frame(有确定高度),
+   段条 + 内容区在段容器里用 flex 列分配高度——不再嵌套 nl-tool-frame(嵌套层的
+   flex:1 失效、height:auto 让 h-full 面板塌成 0 高, 订阅/脚本段变成空白页)。 */
+.nl-rc-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.nl-rc-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
 .nl-tool-grid {
   display: grid;
   /* 显式给一行定高, 子面板的 height:100% / h-full 才有确定包含块,
