@@ -17,30 +17,32 @@ import { SessionsPanel } from "@/components/sessions"
 import { SettingsPanel } from "@/components/settings-panel"
 import { ApiKeysPanel } from "@/components/apikeys-panel"
 import { UnifiedRulesPanel } from "@/components/unified-rules"
+import { SubscriptionsPanel } from "@/components/subscriptions"
+import { GroupsPanel } from "@/components/groups"
 import { TrafficDetail } from "@/components/traffic-detail"
 import { TrafficList } from "@/components/traffic-list"
 import { useFlows } from "@/hooks/use-flows"
 import { buildStats, shortAddr } from "@/lib/stats"
 
-// [v1.1.8] 插件外壳页「断点改包」按钮通过 #tool=rewrite 深链进本页;
-// hashchange 监听让已打开的观测台无需重载即可切到该工具。
-// [IA v1.3] 旧 tool id 映射进新页: 规则/断点/脚本/订阅 → rulecenter 对应段;
-// 解密/记录/网络 → conditions 对应段。深链 #tool=xxx 保持可用。
-const TOOL_HASH: Record<string, { tool: ToolId; seg?: string }> = {
-  rulecenter: { tool: "rulecenter", seg: "rules" },
-  conditions: { tool: "conditions", seg: "decrypt" },
-  rules: { tool: "rulecenter", seg: "rules" },
+// [IA v1.6] 需求组 IA: 「规则 / 订阅 / 需求组」升为主视图; 运维工具箱只保留
+// API 密钥、服务与端口、使用说明。原「条件」三个分页(解密/记录/网络)与
+// 设备/规则/订阅三维抓包条件全部收进「需求组」这一个条件里, 旧深链落到该页。
+const TOOL_HASH: Record<string, { view?: ViewId; tool?: ToolId; seg?: string }> = {
+  rules: { view: "rules" },
+  rulecenter: { view: "rules" },
+  scripts: { view: "rules", seg: "scripts" },
+  subs: { view: "subs" },
+  groups: { view: "groups" },
+  conditions: { view: "groups" },
+  decrypt: { view: "groups" },
+  record: { view: "groups" },
+  network: { view: "groups" },
   rewrite: { tool: "rewrite" },
-  scripts: { tool: "rulecenter", seg: "scripts" },
-  subs: { tool: "rulecenter", seg: "subs" },
   rest: { tool: "rest" },
   explorer: { tool: "explorer" },
   service: { tool: "service" },
   help: { tool: "help" },
   devices: { tool: "devices" },
-  network: { tool: "conditions", seg: "network" },
-  decrypt: { tool: "conditions", seg: "decrypt" },
-  record: { tool: "conditions", seg: "record" },
   apikey: { tool: "apikey" },
 }
 
@@ -50,15 +52,14 @@ function toolFromHash(): { tool: ToolId; seg?: string; view: ViewId } | null {
   if (!m) return null
   const mapped = TOOL_HASH[m[1]]
   if (!mapped) return null
-  return { tool: mapped.tool, seg: mapped.seg, view: "toolbox" }
+  return { tool: mapped.tool ?? "apikey", seg: mapped.seg, view: mapped.view ?? "toolbox" }
 }
 
 function App() {
   const initial = toolFromHash()
   const [view, setView] = useState<ViewId>(initial?.view ?? "overview")
-  const [tool, setTool] = useState<ToolId>(initial?.tool ?? "rulecenter")
+  const [tool, setTool] = useState<ToolId>(initial?.tool ?? "apikey")
   const [seg, setSeg] = useState<string>(initial?.seg ?? "rules")
-  const [condSeg, setCondSeg] = useState<string>(initial?.tool === "conditions" && initial.seg ? initial.seg : "decrypt")
   const [focusDevice, setFocusDevice] = useState<string | null>(null)
   const ctx = useFlows()
 
@@ -68,7 +69,6 @@ function App() {
       if (next) {
         setTool(next.tool)
         if (next.seg) setSeg(next.seg)
-        if (next.tool === "conditions" && next.seg) setCondSeg(next.seg)
         setView(next.view)
       }
     }
@@ -141,41 +141,31 @@ function App() {
 
         {view === "insights" ? <InsightsPanel stats={stats} /> : null}
 
+        {view === "rules" ? (
+          <div className="nl-rc-wrap" data-testid="view-rules">
+            <div className="nl-deck-sub">
+              <span className="nl-deck-sub-label">规则</span>
+              <span className="nl-deck-sub-hint">拦截规则与脚本；订阅已独立成页，需求组可挑选这里的规则</span>
+            </div>
+            <div className="nl-rc-body">
+              <UnifiedRulesPanel initialFilter={seg === "scripts" ? "scripts" : "rules"} />
+            </div>
+          </div>
+        ) : null}
+
+        {view === "subs" ? <SubscriptionsPanel /> : null}
+
+        {view === "groups" ? <GroupsPanel /> : null}
+
         {view === "toolbox" ? (
           <>
             <div className="nl-tool-note">
-              [IA v1.3] 「规则」= 拦截规则 + 断点改包 + 脚本 + 订阅（一页四段，支持 JSON/YAML 粘贴导入与模板）；「条件」= 解密范围 + 记录范围 + 网络范围（统一条件设置）。观测台主视角仍是「全网设备 · 时间轴 · 域名画像」。
+              [IA v1.6] 运维工具箱只保留 API 密钥、服务与端口、使用说明；抓包条件已合并进「需求组」，在那里一个组里同时选规则、脚本、设备与域名范围。
             </div>
             <div className="nl-tool-frame">
-              {tool === "rulecenter" ? (
-                <UnifiedRulesPanel initialFilter={seg} />
-              ) : null}
               {tool === "rewrite" ? (
                 <div className="nl-tool-grid nl-tool-grid--full">
                   <RewritePanel flows={ctx.flows} />
-                </div>
-              ) : null}
-              {tool === "conditions" ? (
-                <div className="nl-rc-wrap" data-testid="conditions">
-                  <div className="nl-deck-sub" data-testid="conditions-segments">
-                    <span className="nl-deck-sub-label">条件</span>
-                    {[[ "decrypt", "解密范围"], ["record", "记录范围"], ["network", "网络范围"]].map(([sid, label]) => (
-                      <button
-                        key={sid}
-                        type="button"
-                        className={`nl-deck-tool${condSeg === sid ? " nl-deck-tool--active" : ""}`}
-                        data-testid={`conditions-seg-${sid}`}
-                        onClick={() => setCondSeg(sid)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="nl-rc-body">
-                    <div className="nl-tool-grid nl-tool-grid--full">
-                      <SettingsPanel section={condSeg as "decrypt" | "record" | "network"} />
-                    </div>
-                  </div>
                 </div>
               ) : null}
               {tool === "rest" ? (

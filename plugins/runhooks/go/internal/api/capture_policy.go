@@ -18,7 +18,7 @@ func capturePolicyHandler(p *capture.Policy) http.HandlerFunc {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"config": p.Get(), "known_devices": p.KnownDevices(),
 				"filtering": "record-only; forwarding is not blocked",
-				"semantics": "device AND rule AND subscription; values within one dimension are ORed; empty=any",
+				"semantics": "device AND rule AND subscription AND domain; values within one dimension are ORed; empty=any; domain_mode=only limits recorded hosts",
 			})
 		case http.MethodPut:
 			var cfg capture.Config

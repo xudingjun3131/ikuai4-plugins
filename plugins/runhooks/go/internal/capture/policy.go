@@ -20,11 +20,15 @@ type Device = store.DeviceAttribution
 
 // Config selects flows to retain. Dimensions are ANDed; values within one
 // dimension are ORed. Empty dimensions and Enabled=false do not filter.
+// [groups v1.6] DomainMode/Domains 是需求组带进来的域名维度: "all"(默认) 不按域名
+// 过滤, "only" 时只保留命中 Domains 的会话。
 type Config struct {
 	Enabled         bool     `json:"enabled"`
 	Devices         []Device `json:"devices"`
 	RuleIDs         []string `json:"rule_ids"`
 	SubscriptionIDs []string `json:"subscription_ids"`
+	DomainMode      string   `json:"domain_mode,omitempty"`
+	Domains         []string `json:"domains,omitempty"`
 }
 
 type RuleMatcher interface {
@@ -63,7 +67,10 @@ func NewPolicy(dataDir, devicesPath string, rules RuleMatcher) (*Policy, error) 
 }
 
 func emptyConfig() Config {
-	return Config{Devices: []Device{}, RuleIDs: []string{}, SubscriptionIDs: []string{}}
+	return Config{
+		Devices: []Device{}, RuleIDs: []string{}, SubscriptionIDs: []string{},
+		DomainMode: "all", Domains: []string{},
+	}
 }
 
 func (p *Policy) load() error {
@@ -113,6 +120,27 @@ func normalizeConfig(in Config) (Config, error) {
 		}
 		out.Devices = append(out.Devices, d)
 	}
+	if len(in.Domains) > 4096 {
+		return out, fmt.Errorf("too many domain selectors")
+	}
+	switch strings.ToLower(strings.TrimSpace(in.DomainMode)) {
+	case "", "all":
+		out.DomainMode = "all"
+	case "only":
+		out.DomainMode = "only"
+	default:
+		return out, fmt.Errorf("invalid domain_mode %q", in.DomainMode)
+	}
+	out.Domains = make([]string, 0, len(in.Domains))
+	seenDomain := map[string]bool{}
+	for _, d := range in.Domains {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" || len(d) > 256 || seenDomain[d] {
+			continue
+		}
+		seenDomain[d] = true
+		out.Domains = append(out.Domains, d)
+	}
 	var err error
 	if out.RuleIDs, err = normalizeIDs(in.RuleIDs); err != nil {
 		return out, err
@@ -153,6 +181,7 @@ func cloneConfig(in Config) Config {
 	out.Devices = append([]Device(nil), in.Devices...)
 	out.RuleIDs = append([]string(nil), in.RuleIDs...)
 	out.SubscriptionIDs = append([]string(nil), in.SubscriptionIDs...)
+	out.Domains = append([]string(nil), in.Domains...)
 	if out.Devices == nil {
 		out.Devices = []Device{}
 	}
@@ -161,6 +190,12 @@ func cloneConfig(in Config) Config {
 	}
 	if out.SubscriptionIDs == nil {
 		out.SubscriptionIDs = []string{}
+	}
+	if out.Domains == nil {
+		out.Domains = []string{}
+	}
+	if out.DomainMode == "" {
+		out.DomainMode = "all"
 	}
 	return out
 }
@@ -354,6 +389,27 @@ func intersects(a, b []string) bool {
 	return false
 }
 
+// [groups v1.6] 域名维度匹配: 支持精确、*.example.com、.example.com 后缀三种写法。
+// 大小写不敏感; 空模式列表视为不过滤。
+func domainsContain(patterns []string, host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return false
+	}
+	for _, raw := range patterns {
+		p := strings.ToLower(strings.TrimSpace(raw))
+		p = strings.TrimPrefix(p, "*")
+		p = strings.TrimPrefix(p, ".")
+		if p == "" {
+			continue
+		}
+		if host == p || strings.HasSuffix(host, "."+p) {
+			return true
+		}
+	}
+	return false
+}
+
 func subscriptionFromRule(id string) string {
 	if !strings.HasPrefix(id, "sub-") {
 		return ""
@@ -414,6 +470,9 @@ func (p *Policy) Attribut(f *store.Flow) bool {
 		return false
 	}
 	if len(cfg.SubscriptionIDs) > 0 && !intersects(cfg.SubscriptionIDs, f.Attribution.SubscriptionIDs) {
+		return false
+	}
+	if cfg.DomainMode == "only" && len(cfg.Domains) > 0 && !domainsContain(cfg.Domains, host) {
 		return false
 	}
 	return true

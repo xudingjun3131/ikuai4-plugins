@@ -371,6 +371,12 @@
   color: #66796f;
   margin-right: 6px;
 }
+/* [IA v1.6] 需求组/规则/订阅主视图的说明文字, 不挤占 tab 空间。 */
+.nl-deck-sub-hint {
+  font-size: 11px;
+  color: #8a9c92;
+  margin-left: 4px;
+}
 .nl-deck-tool {
   padding: 5px 13px;
   font-size: 12px;

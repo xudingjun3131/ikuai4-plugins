@@ -7,7 +7,7 @@ import {
 import { caPemURL, exportHarURL } from "@/lib/api"
 import { DEFAULT_STATE, parentCall, type ParentState } from "@/lib/parent-bridge"
 
-export type ViewId = "overview" | "devices" | "sessions" | "insights" | "toolbox"
+export type ViewId = "overview" | "devices" | "sessions" | "insights" | "rules" | "subs" | "groups" | "toolbox"
 export type ToolId =
   | "rules" | "subs" | "rest" | "explorer" | "scripts" | "rewrite"
   | "service" | "help" | "devices" | "network" | "decrypt" | "record"
@@ -19,20 +19,14 @@ const VIEWS: { id: ViewId; label: string; hint: string }[] = [
   { id: "devices", label: "设备星图", hint: "按局域网设备聚合的流量画像" },
   { id: "sessions", label: "会话瀑布", hint: "按时间轴回溯的会话切片" },
   { id: "insights", label: "域名洞察", hint: "域名热度、状态构成与慢端点" },
+  { id: "rules", label: "规则", hint: "拦截规则与脚本，需求组从这里挑规则" },
+  { id: "subs", label: "订阅", hint: "订阅解析出的条目卡片，可被需求组选择" },
+  { id: "groups", label: "需求组", hint: "规则+脚本+设备+域名一个条件，勾选多组共同分析" },
 ]
 
-// [v1.1.31] 设置不再作为独立聚合页: 拆成横向 tab 直接挂在工具箱下;
-// 「订阅」只保留原有的 subs(SubsPanel), 设置里同名分区已去重删除。
-// [v1.1.33] 订阅固定紧跟脚本, 服务与端口后紧跟使用说明; id 全表唯一。
-// [IA v1.3] 工具箱收敛: 规则/断点改包/脚本/订阅 → 「规则」单页(rulecenter, 段内
-// 切换); 解密/记录/网络三范围 → 「条件」单页(conditions)。旧 tool id 经
-// TOOL_HASH 映射进新页并落到对应段, #tool= 深链不破坏。
+// [IA v1.6] 运维工具箱收敛到 3 个: API 密钥 / 服务与端口 / 使用说明。
+// 原「条件」分页与三维抓包条件已并入「需求组」主视图; 旧 tool id 仅保留深链兼容。
 const TOOLS: { id: ToolId; label: string }[] = [
-  { id: "explorer", label: "浏览" },
-  { id: "rulecenter", label: "规则" },
-  { id: "rest", label: "编写" },
-  { id: "conditions", label: "条件" },
-  { id: "devices", label: "观测设备" },
   { id: "apikey", label: "API 密钥" },
   { id: "service", label: "服务与端口" },
   { id: "help", label: "使用说明" },

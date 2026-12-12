@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.5.1.0",
+  "version": "1.6.0.0",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "透明路径域名感知修复: ①从 ClientHello 解析 SNI 并用于连接层域名范围判定(旧代码把目标 IP 当域名传, 域名订阅永不命中); ②规则匹配改用 Host 头真实域名(旧代码用 req.URL.Hostname=IP, 带 host 的规则永不命中); ③无 SNI 的裸 IP 直连, 叶证书 SAN 追加该 IP 上观察到的真实域名(IP SAN + 域名 SAN 并存), 修复按域名做 hostname 校验的客户端本地校验失败; ④按域名学习 IP→域名提示。对齐 iOS Storm Sniffer 的按域名拦截语义。",
+  "releasenotes": "需求组 IA 重构。一 订阅独立成页：每条订阅展开后把解析出的规则、改写、解密主机名渲染成一张张卡片，生成引擎规则的卡片给出可被需求组选择的规则 ID，解析跳过与拉取失败以醒目卡片展示。二 新增需求组：规则、脚本、抓取设备、域名范围（全部或仅指定）收进同一个条件，勾选多个组即取并集共同决定代理分析范围；原运维工具箱解密范围、记录范围、网络范围三个分页与三维抓包条件合并进需求组，运维工具箱只保留 API 密钥、服务与端口、使用说明。三 每个需求组显著显示配置不完整、引用规则或脚本失效、脚本运行报错、订阅解析与脚本抓取失败，并标注去哪一页修正。后端新增需求组存储与 GET POST PUT DELETE /api/groups 系列端点、订阅条目端点 GET /api/subscriptions/某ID/items，抓包条件新增域名维度。",
   "arch": [
     "x86_64"
   ],

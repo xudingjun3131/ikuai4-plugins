@@ -2,11 +2,35 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
+	"github.com/GitterBois/runhooks/internal/rules"
 	"github.com/GitterBois/runhooks/internal/subscription"
 )
+
+// ruleLister 由 rules.Chain 实现; 订阅条目卡片要列出它实际生成的引擎规则。
+type ruleLister interface {
+	List() []rules.Rule
+}
+
+func summarizeEngineRule(r rules.Rule) string {
+	parts := []string{string(r.Type)}
+	if r.Match.Host != "" {
+		parts = append(parts, "host="+r.Match.Host)
+	}
+	if r.Match.Path != "" {
+		parts = append(parts, "path="+r.Match.Path)
+	}
+	if r.BodyReplace != nil {
+		parts = append(parts, fmt.Sprintf("replace %q→%q", r.BodyReplace.From, r.BodyReplace.To))
+	}
+	if r.Header != nil && len(r.Header.Set) > 0 {
+		parts = append(parts, "set headers")
+	}
+	return strings.Join(parts, " · ")
+}
 
 // subscriptionsCollection: GET 列表 / POST 新增(立刻拉取解析生效)。
 func subscriptionsCollection(m *subscription.Manager) http.HandlerFunc {
@@ -74,8 +98,9 @@ func subscriptionsCollection(m *subscription.Manager) http.HandlerFunc {
 	}
 }
 
-// subscriptionsItem: PUT 改开关/备注/间隔, DELETE 删除, GET 解析明细, POST /update 立即更新。
-func subscriptionsItem(m *subscription.Manager) http.HandlerFunc {
+// subscriptionsItem: PUT 改开关/备注/间隔, DELETE 删除, GET 解析明细/条目卡片,
+// POST /update 立即更新。
+func subscriptionsItem(m *subscription.Manager, chain ruleLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if m == nil {
 			http.Error(w, "subscription unavailable", http.StatusServiceUnavailable)
@@ -152,6 +177,88 @@ func subscriptionsItem(m *subscription.Manager) http.HandlerFunc {
 				return
 			}
 			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodGet && action == "items":
+			// [groups v1.6] 订阅解析结果卡片化: 每张卡是一可被需求组选择的规则,
+			// 外加解析警告/脚本抓取失败等「为什么没生效」的显眼卡片。
+			sub, ok := m.Get(id)
+			if !ok {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			parsed, err := m.ParsedOf(id)
+			if err != nil {
+				parsed = &subscription.Parsed{}
+			}
+			items := make([]map[string]any, 0, 16)
+			prefix := rules.SubRulePrefix + id + "-"
+			if chain != nil {
+				for _, rl := range chain.List() {
+					if !strings.HasPrefix(rl.ID, prefix) {
+						continue
+					}
+					items = append(items, map[string]any{
+						"id": rl.ID, "kind": "rule", "type": string(rl.Type),
+						"title": rl.ID, "summary": summarizeEngineRule(rl),
+						"enabled": rl.Enabled, "selectable": true,
+					})
+				}
+			}
+			if sub.LastError != "" {
+				items = append(items, map[string]any{
+					"id": "fatal:" + id, "kind": "error", "title": "订阅拉取/解析失败",
+					"summary": sub.LastError, "selectable": false,
+				})
+			}
+			// 原文解析出的条目全部卡片化: 已生成引擎规则的给可选 ID, 只贡献
+			// 解密范围的也单独成卡, 让用户看清这条订阅到底解析出了什么。
+			for _, pr := range parsed.Rules {
+				items = append(items, map[string]any{
+					"id": fmt.Sprintf("parsed:%s:rule:%d", id, pr.Line), "kind": "rule",
+					"type": pr.Type, "title": pr.Raw,
+					"summary": fmt.Sprintf("%s %s → 解密范围/引擎规则（L%d）", pr.Type, pr.Value, pr.Line),
+					"selectable": false,
+				})
+			}
+			for _, rw := range parsed.Rewrites {
+				items = append(items, map[string]any{
+					"id": fmt.Sprintf("parsed:%s:rewrite:%d", id, rw.Line), "kind": "rule",
+					"type": rw.Kind, "title": rw.Raw,
+					"summary": fmt.Sprintf("改写 %s → 引擎改写规则（L%d）", rw.Kind, rw.Line),
+					"selectable": false,
+				})
+			}
+			for i, h := range parsed.MitmHosts {
+				items = append(items, map[string]any{
+					"id": fmt.Sprintf("parsed:%s:host:%d", id, i), "kind": "rule",
+					"type": "MITM", "title": h,
+					"summary": "解密主机名 → 解密范围", "selectable": false,
+				})
+			}
+			for i, msg := range parsed.Warnings {
+				items = append(items, map[string]any{
+					"id": fmt.Sprintf("warn:%s:%d", id, i), "kind": "warning",
+					"title": "解析跳过 / 适配降级", "summary": msg, "selectable": false,
+				})
+			}
+			for _, sc := range parsed.Scripts {
+				if sc.FetchErr == "" {
+					continue
+				}
+				items = append(items, map[string]any{
+					"id": fmt.Sprintf("script:%s:%d", id, sc.Line), "kind": "error",
+					"title": "脚本抓取失败", "summary": sc.Name + ": " + sc.FetchErr,
+					"selectable": false,
+				})
+			}
+			if parsed.Warnings == nil {
+				parsed.Warnings = []string{}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"items": items, "warnings": parsed.Warnings,
+				"skipped": parsed.Skipped, "last_error": sub.LastError,
+				"rule_count": sub.RuleCount, "rewrite_count": sub.RewriteCount,
+				"script_count": sub.ScriptCount,
+			})
 		case r.Method == http.MethodGet && action == "raw":
 			raw, err := m.RawOf(id)
 			if err != nil {

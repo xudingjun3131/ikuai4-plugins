@@ -45,7 +45,10 @@ func NewMux(d Deps) *http.ServeMux {
 	mux.HandleFunc("/api/rest/collections", restCollectionsHandler(d.REST))
 	mux.HandleFunc("/api/rest/collections/", restCollectionsHandler(d.REST))
 	mux.HandleFunc("/api/subscriptions", subscriptionsCollection(d.Subs))
-	mux.HandleFunc("/api/subscriptions/", subscriptionsItem(d.Subs))
+	mux.HandleFunc("/api/subscriptions/", subscriptionsItem(d.Subs, d.Rules))
+	// [groups v1.6] 需求组: 规则/脚本/设备/域名收进一个组, 多组勾选共用抓包条件。
+	mux.HandleFunc("/api/groups", groupsCollection(d.Groups, d.Capture))
+	mux.HandleFunc("/api/groups/", groupsItem(d.Groups))
 	// [apikey] v1.1.49.9: key management (UI session / local only — the
 	// handlers refuse API-key-authed callers, see authkeys.go).
 	if d.Keys != nil {

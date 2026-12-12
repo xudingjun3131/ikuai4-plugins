@@ -18,6 +18,7 @@ import (
 	"github.com/GitterBois/runhooks/internal/ca"
 	"github.com/GitterBois/runhooks/internal/capture"
 	"github.com/GitterBois/runhooks/internal/config"
+	"github.com/GitterBois/runhooks/internal/groups"
 	"github.com/GitterBois/runhooks/internal/mcp"
 	"github.com/GitterBois/runhooks/internal/netcond"
 	"github.com/GitterBois/runhooks/internal/proxy"
@@ -187,6 +188,15 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	subs.OnScopeChanged()
 	reloadScripts()
 
+	// [groups v1.6] 需求组: 启动时把已勾选的组重新合并成抓包条件下发,
+	// 避免引擎重启后条件停留在内存旧值。
+	groupsStore, err := groups.NewStore(cfg.DataDir, &groupsSources{
+		chain: chain, gallery: gallery, runner: scr, subs: subs, capture: capturePolicy,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: groups: %w", err)
+	}
+
 	a := &App{
 		cfg:       cfg,
 		log:       log,
@@ -248,6 +258,7 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		Metrics:        met,
 		Capture:        capturePolicy,
 		Keys:           keysStore,
+		Groups:         groupsStore,
 	}
 	a.apiSrv = api.NewServer(cfg.APIAddr, apiDeps)
 	if cfg.APILanAddr != "" {

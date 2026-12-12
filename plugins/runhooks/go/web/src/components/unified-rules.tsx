@@ -5,10 +5,9 @@ import { ClipboardPaste, Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-// [unified-rules v1.4] 「规则」一页: 引擎规则(拦截/替换/改头/本地应答/高亮…)、
-// 脚本、订阅、预制规则是同一个列表里的条目——每行类型徽章 + 启停 + 删除;
-// 顶部「新增」下拉(意图式: 快速表单 / URL订阅 / 脚本) + 「导入」(JSON/YAML/
-// 外部导出包自动识别)。不再有四个拼接面板。
+// [unified-rules v1.6] 「规则」一页: 引擎规则(拦截/替换/改头/本地应答/高亮…)与
+// 脚本同一个列表。订阅已独立成「订阅」页, 需求组从本页挑选规则。
+// 顶部「新增」下拉(意图式: 快速表单 / 脚本) + 「导入」(JSON/YAML/外部导出包)。
 
 type Match = { host?: string; path?: string; methods?: string[] }
 type Rule = {
@@ -26,18 +25,8 @@ type Rule = {
   reverse_proxy?: { listen: string; target: string }
   highlight?: { color: string; label?: string }
 }
-type Sub = {
-  id: string
-  name: string
-  url: string
-  format: string
-  enabled: boolean
-  rule_count?: number
-  rewrite_count?: number
-  last_error?: string
-}
 type URow = {
-  kind: "rule" | "script" | "sub"
+  kind: "rule" | "script"
   key: string
   badge: string
   title: string
@@ -45,7 +34,6 @@ type URow = {
   enabled?: boolean
   deleteTarget: string
   rule?: Rule
-  sub?: Sub
 }
 
 const TYPE_LABEL: Record<string, string> = {
@@ -86,11 +74,10 @@ const QUICK_ACTIONS = [
 export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string }) {
   const [rules, setRules] = useState<Rule[]>([])
   const [scripts, setScripts] = useState<string[]>([])
-  const [subs, setSubs] = useState<Sub[]>([])
-  const [filter, setFilter] = useState<"all" | "rule" | "script" | "sub">(
-    initialFilter === "scripts" ? "script" : initialFilter === "subs" ? "sub" : "all",
+  const [filter, setFilter] = useState<"all" | "rule" | "script">(
+    initialFilter === "scripts" ? "script" : "all",
   )
-  const [addKind, setAddKind] = useState<"none" | "quick" | "sub" | "script">("none")
+  const [addKind, setAddKind] = useState<"none" | "quick" | "script">("none")
   const [showImport, setShowImport] = useState(false)
   const [importText, setImportText] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -105,28 +92,23 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
   const [qHeader, setQHeader] = useState("")
   const [qValue, setQValue] = useState("")
   /* 订阅/脚本添加字段 */
-  const [subName, setSubName] = useState("")
-  const [subUrl, setSubUrl] = useState("")
   const [scName, setScName] = useState("")
   const [scContent, setScContent] = useState("")
 
   const load = useCallback(async () => {
     try {
-      const [rr, ss, sb] = await Promise.all([
+      const [rr, ss] = await Promise.all([
         fetch(apiURL("/api/rules")),
         fetch(apiURL("/api/scripts")),
-        fetch(apiURL("/api/subscriptions")),
       ])
-      if (!rr.ok || !ss.ok || !sb.ok) {
-        setError(`加载失败 (${rr.status}/${ss.status}/${sb.status})`)
+      if (!rr.ok || !ss.ok) {
+        setError(`加载失败 (${rr.status}/${ss.status})`)
         return
       }
       const rj = (await rr.json()) as { rules?: Rule[] }
       const sj = (await ss.json()) as { scripts?: string[] }
-      const sbj = (await sb.json()) as { subs?: Sub[] }
       setRules(rj.rules ?? [])
       setScripts(sj.scripts ?? [])
-      setSubs(sbj.subs ?? [])
       setError(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载失败")
@@ -144,27 +126,6 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...r, enabled: !r.enabled }),
-      })
-      if (!res.ok) {
-        setError(await res.text())
-        return
-      }
-      setError(null)
-      await load()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "操作失败")
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function toggleSub(s: Sub) {
-    setBusy(true)
-    try {
-      const res = await fetch(apiURL(`/api/subscriptions/${s.id}`), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...s, enabled: !s.enabled }),
       })
       if (!res.ok) {
         setError(await res.text())
@@ -247,26 +208,6 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
     await load()
   }
 
-  async function addSub() {
-    if (!subUrl.trim()) {
-      setError("请填写订阅地址")
-      return
-    }
-    const res = await fetch(apiURL("/api/subscriptions"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: subUrl.trim(), name: subName.trim(), format: "auto", interval_min: 0 }),
-    })
-    if (!res.ok) {
-      setError(await res.text())
-      return
-    }
-    setMsg("已添加订阅(自动拉取并生成规则/脚本)")
-    setSubName("")
-    setSubUrl("")
-    await load()
-  }
-
   async function addScript() {
     if (!scName.trim() || !scContent.trim()) {
       setError("请填写脚本名和内容")
@@ -311,8 +252,6 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
   async function onToggle(row: URow) {
     if (row.rule) {
       await toggleRule(row.rule)
-    } else if (row.sub) {
-      await toggleSub(row.sub)
     }
   }
 
@@ -335,19 +274,9 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
       summary: "JS 钩子脚本(对所有流量执行, 在脚本内自行按域名判断)",
       deleteTarget: `/api/scripts/${n}`,
     })),
-    ...subs.map((s) => ({
-      kind: "sub" as const,
-      key: `sub:${s.id}`,
-      badge: "订阅",
-      title: s.name,
-      summary: `${s.url} · 规则${s.rule_count ?? 0}/改写${s.rewrite_count ?? 0}${s.last_error ? ` · ${s.last_error}` : ""}`,
-      enabled: s.enabled,
-      deleteTarget: `/api/subscriptions/${s.id}`,
-      sub: s,
-    })),
   ]
   const visible = rows.filter(
-    (r) => filter === "all" || (filter === "rule" && r.kind === "rule") || (filter === "script" && r.kind === "script") || (filter === "sub" && r.kind === "sub"),
+    (r) => filter === "all" || (filter === "rule" && r.kind === "rule") || (filter === "script" && r.kind === "script"),
   )
 
   return (
@@ -361,14 +290,13 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
         >
           <option value="none">新增…</option>
           <option value="quick">新增规则</option>
-          <option value="sub">新增订阅(URL)</option>
           <option value="script">新增脚本</option>
         </select>
         <Button size="xs" variant="ghost" onClick={() => setShowImport((v) => !v)} data-testid="ur-import-toggle">
           <ClipboardPaste className="h-3 w-3" /> 导入 JSON/YAML
         </Button>
         <div className="ml-auto flex items-center gap-1" data-testid="ur-filters">
-          {(["all", "rule", "script", "sub"] as const).map((k) => (
+          {(["all", "rule", "script"] as const).map((k) => (
             <button
               key={k}
               type="button"
@@ -376,7 +304,7 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
               onClick={() => setFilter(k)}
               data-testid={`ur-filter-${k}`}
             >
-              {k === "all" ? "全部" : k === "rule" ? "规则" : k === "script" ? "脚本" : "订阅"}
+              {k === "all" ? "全部" : k === "rule" ? "规则" : "脚本"}
             </button>
           ))}
         </div>
@@ -410,15 +338,6 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
           </Button>
         </div>
       ) : null}
-      {addKind === "sub" ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2" data-testid="ur-sub-form">
-          <input className="nl-set-input h-8 w-36" placeholder="订阅备注名" value={subName} onChange={(e) => setSubName(e.target.value)} data-testid="ur-sub-name" />
-          <input className="nl-set-input h-8 w-72" placeholder="订阅地址 http(s)://…（QuanX/Loon/Surge/规则列表自动识别）" value={subUrl} onChange={(e) => setSubUrl(e.target.value)} data-testid="ur-sub-url" />
-          <Button size="sm" disabled={busy} onClick={() => void addSub()} data-testid="ur-sub-add">
-            <Plus className="mr-1 h-3 w-3" /> 添加订阅
-          </Button>
-        </div>
-      ) : null}
       {addKind === "script" ? (
         <div className="border-b border-border/70 px-4 py-2" data-testid="ur-script-form">
           <div className="flex flex-wrap items-center gap-2">
@@ -440,7 +359,7 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
       {showImport ? (
         <div className="border-b border-border/70 bg-card/40 px-4 py-2" data-testid="ur-import-box">
           <p className="mb-2 text-[11px] text-muted-foreground">
-            粘贴 JSON / YAML(单条/数组/rules 包装)或外部工具导出包, 自动识别导入; URL 订阅用上方「新增订阅」。
+            粘贴 JSON / YAML(单条/数组/rules 包装)或外部工具导出包, 自动识别导入; URL 订阅请去「订阅」页添加。
           </p>
           <textarea
             className="h-32 w-full resize-y rounded border border-border bg-card/60 p-2 font-mono text-[11px] text-foreground"
@@ -463,7 +382,7 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4" data-testid="unified-list">
         {visible.length === 0 ? (
           <p className="rounded-lg border border-border bg-card/60 p-3 text-xs text-muted-foreground">
-            还没有任何条目。点上方「新增」下拉或「导入 JSON/YAML」, 支持规则、脚本、URL 订阅。
+            还没有任何条目。点上方「新增」下拉或「导入 JSON/YAML」, 支持规则与脚本。
           </p>
         ) : null}
         {visible.map((row) => (
