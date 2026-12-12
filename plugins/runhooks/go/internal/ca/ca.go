@@ -76,12 +76,22 @@ func (a *Authority) RootCertPath() string {
 }
 
 // Certificate returns a tls.Certificate for host (DNS or IP), cached in memory.
+// It is equivalent to CertificateWithDNS(host, nil).
 //
 // [leaf-expiry] leaf 证书只有 leafValidFor(24h), 但引擎常连续运行数天。旧实现缓存
 // 命中即返回, 从不检查 NotAfter → 超过 24h 后所有 MITM 证书过期: 浏览器报
 // ERR_CERT_DATE_INVALID, HSTS 站点(github/google 等)不允许「继续前往」直接打不开,
 // 非 HSTS 站点可手动绕过故看似正常。必须按需重签。
 func (a *Authority) Certificate(host string) (*tls.Certificate, error) {
+	return a.CertificateWithDNS(host, nil)
+}
+
+// CertificateWithDNS 为 host 签发叶证书，并把 extraDNS 追加进 SAN。
+// [transparent-domain] 透明路径下客户端用 HTTPDNS 直连裸 IP 且不带 SNI，
+// 此时证书只含 IP SAN；任何按真实域名做 hostname 校验的客户端(如支付宝原生
+// 验证层)会判失败，而 WebView 通常容忍 → 页面能显示但验证弹「识别失败」。
+// 引擎把该 IP 上观察过的真实域名(Host 头)记下来，后续握手一并写进 SAN。
+func (a *Authority) CertificateWithDNS(host string, extraDNS []string) (*tls.Certificate, error) {
 	if a == nil {
 		return nil, errors.New("ca: nil authority")
 	}
@@ -89,9 +99,14 @@ func (a *Authority) Certificate(host string) (*tls.Certificate, error) {
 	if host == "" {
 		return nil, errors.New("ca: empty host")
 	}
+	extra := normalizeDNSList(host, extraDNS)
+	key := host
+	if len(extra) > 0 {
+		key = host + "\x00" + strings.Join(extra, ",")
+	}
 
 	a.mu.RLock()
-	if cert, ok := a.leaves[host]; ok && !leafNeedsRefresh(cert, time.Now()) {
+	if cert, ok := a.leaves[key]; ok && !leafNeedsRefresh(cert, time.Now()) {
 		a.mu.RUnlock()
 		return cert, nil
 	}
@@ -100,16 +115,35 @@ func (a *Authority) Certificate(host string) (*tls.Certificate, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	// double-check: 可能另一个 goroutine 刚重签过。
-	if cert, ok := a.leaves[host]; ok && !leafNeedsRefresh(cert, time.Now()) {
+	if cert, ok := a.leaves[key]; ok && !leafNeedsRefresh(cert, time.Now()) {
 		return cert, nil
 	}
 
-	cert, err := a.mintLeaf(host)
+	cert, err := a.mintLeafWithDNS(host, extra)
 	if err != nil {
 		return nil, err
 	}
-	a.leaves[host] = cert
+	a.leaves[key] = cert
 	return cert, nil
+}
+
+// normalizeDNSList 去重、小写、丢弃空串与 IP、丢弃与 host 相同的项。
+func normalizeDNSList(host string, in []string) []string {
+	seen := map[string]bool{strings.ToLower(host): true}
+	out := make([]string, 0, len(in))
+	for _, d := range in {
+		d = normalizeHost(d)
+		if d == "" || net.ParseIP(d) != nil {
+			continue
+		}
+		l := strings.ToLower(d)
+		if seen[l] {
+			continue
+		}
+		seen[l] = true
+		out = append(out, d)
+	}
+	return out
 }
 
 // leafNeedsRefresh 报告缓存证书是否需要重签(已过期 / 剩余不足刷新阈值 / 无 Leaf)。

@@ -164,7 +164,7 @@ func mintRoot() (*x509.Certificate, crypto.Signer, []byte, []byte, error) {
 	return cert, key, certPEM, keyPEM, nil
 }
 
-func (a *Authority) mintLeaf(host string) (*tls.Certificate, error) {
+func (a *Authority) mintLeafWithDNS(host string, extraDNS []string) (*tls.Certificate, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("ca: generate leaf key: %w", err)
@@ -188,8 +188,11 @@ func (a *Authority) mintLeaf(host string) (*tls.Certificate, error) {
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		tmpl.IPAddresses = []net.IP{ip}
+		// [transparent-domain] 裸 IP 目标也要覆盖该 IP 上出现过的真实域名,
+		// 否则按域名做 hostname 校验的客户端会拒绝这张证书。
+		tmpl.DNSNames = append([]string(nil), extraDNS...)
 	} else {
-		tmpl.DNSNames = []string{host}
+		tmpl.DNSNames = append([]string{host}, extraDNS...)
 	}
 
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, a.rootCert, &key.PublicKey, a.rootKey)

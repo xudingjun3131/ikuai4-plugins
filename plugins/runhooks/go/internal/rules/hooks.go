@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,18 +14,31 @@ import (
 	"github.com/GitterBois/runhooks/internal/proxy"
 )
 
+// [transparent-domain] 透明路径下 req.URL.Host 被强制写成原始目标 IP(转发要用),
+// 真实域名只在 Host 头 / SNI 里。优先用 Host 头匹配, 否则 666 这类带
+// host: my.chsi.com.cn 的规则在透明模式永不命中, 只能被迫放开成 match:{}。
+func matchHostOf(req *http.Request) string {
+	if req == nil {
+		return ""
+	}
+	if h := stripPort(req.Host); h != "" && net.ParseIP(h) == nil {
+		return strings.ToLower(h)
+	}
+	if req.URL != nil && req.URL.Hostname() != "" {
+		return strings.ToLower(req.URL.Hostname())
+	}
+	return strings.ToLower(stripPort(req.Host))
+}
+
 // OnRequest implements proxy.ProxyHooks.
 func (c *Chain) OnRequest(req *http.Request) (*http.Request, *http.Response, proxy.RequestAction) {
 	if req == nil {
 		return req, nil, proxy.RequestContinue
 	}
-	host, path := "", ""
+	host := matchHostOf(req)
+	path := ""
 	if req.URL != nil {
-		host = req.URL.Hostname()
 		path = req.URL.Path
-	}
-	if host == "" {
-		host = stripPort(req.Host)
 	}
 	method := req.Method
 
@@ -175,13 +189,10 @@ func (c *Chain) OnResponse(resp *http.Response) (*http.Response, proxy.ResponseA
 		return resp, proxy.ResponseContinue
 	}
 	req := resp.Request
-	host, path := "", ""
+	host := matchHostOf(req)
+	path := ""
 	if req.URL != nil {
-		host = req.URL.Hostname()
 		path = req.URL.Path
-	}
-	if host == "" {
-		host = stripPort(req.Host)
 	}
 	method := req.Method
 

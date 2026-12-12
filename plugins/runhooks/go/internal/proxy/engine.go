@@ -46,6 +46,11 @@ type Engine struct {
 	log        *slog.Logger
 	scope      *ScopeStore    // 域名拦截范围(nil=解密所有)
 	attributor FlowAttributor // 设备/规则/订阅归属与条件抓包(nil=全记录)
+	// [transparent-domain] 目标IP → 该IP上观察过的真实域名(Host头/SNI)。
+	// 透明路径下客户端用 HTTPDNS 直连裸IP且常不带SNI, 证书只含IP SAN;
+	// 记下域名后, 后续到同一IP的 TLS 握手把域名一并写进 SAN。
+	certMu    sync.RWMutex
+	certHints map[string]string
 }
 
 // logf 透明模式等新增路径的诊断日志(不传 logger 时静默)。
@@ -92,6 +97,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		attributor: cfg.Attributor,
 		log:        slog.Default(),
 		px:         goproxy.NewProxyHttpServer(),
+		certHints:  make(map[string]string),
 	}
 	e.px.Verbose = false
 	e.px.AllowHTTP2 = true
@@ -214,7 +220,21 @@ func (e *Engine) slots() HookSlots {
 }
 
 func (e *Engine) tlsConfigForHost(host string, _ *goproxy.ProxyCtx) (*tls.Config, error) {
-	cert, err := e.auth.Certificate(host)
+	return e.tlsConfigForHostWithHints(host, "")
+}
+
+// tlsConfigForHostWithHints 与 tlsConfigForHost 相同，但当 dstIP 上有已观察到
+// 的真实域名时，把该域名一并写进叶证书 SAN（[transparent-domain]）。
+func (e *Engine) tlsConfigForHostWithHints(host, dstIP string) (*tls.Config, error) {
+	var extra []string
+	if dstIP != "" {
+		e.certMu.RLock()
+		if d := e.certHints[dstIP]; d != "" {
+			extra = []string{d}
+		}
+		e.certMu.RUnlock()
+	}
+	cert, err := e.auth.CertificateWithDNS(host, extra)
 	if err != nil {
 		return nil, fmt.Errorf("proxy: leaf cert for %q: %w", host, err)
 	}
@@ -224,6 +244,22 @@ func (e *Engine) tlsConfigForHost(host string, _ *goproxy.ProxyCtx) (*tls.Config
 		MinVersion:   tls.VersionTLS12,
 		NextProtos:   []string{"http/1.1"},
 	}, nil
+}
+
+// noteCertDomain 记录「目标 IP 上出现的真实域名」，供后续 TLS 握手写进 SAN。
+func (e *Engine) noteCertDomain(dstIP, domain string) {
+	if dstIP == "" || domain == "" || net.ParseIP(domain) != nil {
+		return
+	}
+	e.certMu.Lock()
+	if e.certHints == nil {
+		e.certHints = make(map[string]string)
+	}
+	if _, ok := e.certHints[dstIP]; !ok {
+		e.certHints[dstIP] = domain
+		e.logf("transparent: cert domain hint %s -> %s", dstIP, domain)
+	}
+	e.certMu.Unlock()
 }
 
 type flowCtx struct {

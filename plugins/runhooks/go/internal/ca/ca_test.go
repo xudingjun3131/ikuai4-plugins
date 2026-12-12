@@ -121,7 +121,29 @@ func Test_Certificate_IP_host(t *testing.T) {
 		t.Fatalf("want IP SANs, leaf=%v", cert.Leaf)
 	}
 	if cert.Leaf.IPAddresses[0].String() != "127.0.0.1" {
-		t.Errorf("IP = %v", cert.Leaf.IPAddresses)
+		t.Errorf("IP = %v, want 127.0.0.1", cert.Leaf.IPAddresses[0])
+	}
+}
+
+// [transparent-domain] 裸 IP 目标 + 观察到的真实域名: 证书必须同时含 IP SAN
+// 与域名 SAN, 否则按域名做 hostname 校验的客户端会拒绝。
+func Test_CertificateWithDNS_IP_host_adds_domain_SAN(t *testing.T) {
+	a, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	cert, err := a.CertificateWithDNS("36.110.136.78", []string{"my.chsi.com.cn", "my.chsi.com.cn", "", "10.0.0.1"})
+	if err != nil {
+		t.Fatalf("CertificateWithDNS: %v", err)
+	}
+	if cert.Leaf == nil {
+		t.Fatal("Leaf is nil")
+	}
+	if len(cert.Leaf.IPAddresses) != 1 || cert.Leaf.IPAddresses[0].String() != "36.110.136.78" {
+		t.Errorf("IPAddresses = %v, want [36.110.136.78]", cert.Leaf.IPAddresses)
+	}
+	if len(cert.Leaf.DNSNames) != 1 || cert.Leaf.DNSNames[0] != "my.chsi.com.cn" {
+		t.Errorf("DNSNames = %v, want [my.chsi.com.cn]", cert.Leaf.DNSNames)
 	}
 }
 

@@ -84,23 +84,31 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 	if err != nil {
 		return // 客户端秒连秒断, 正常噪声
 	}
-	// 连接层范围: 命中绕过规则的只做原始 TCP 隧道, 不 MITM 不解密不记录
-	// (域名/目标IP/GEOIP 三维, 目标IP 即 origHost)
-	if e.scope != nil && e.scope.BypassConn(origHost, origHost) {
-		e.logf("scope: bypass(transparent) %s", origAddr)
-		e.tunnelRaw(clientConn, br, origAddr)
-		return
-	}
-
-	// JA3: TLS 流量从 ClientHello 算指纹(显式代理路径算不了)
+	// [transparent-domain] 透明路径连接层判定发生在 TLS 握手之前, 拿不到
+	// tls.ClientHelloInfo。直接从 ClientHello 里解析 SNI + JA3。
 	var ja3 string
+	var helloSNI string
 	if first[0] == 0x16 {
 		if hello, herr := br.Peek(5); herr == nil {
 			recLen := int(binary.BigEndian.Uint16(hello[3:5]))
 			if full, perr := br.Peek(5 + recLen); perr == nil {
 				ja3 = ja3Fingerprint(full[5:])
+				helloSNI = clientHelloSNI(full[5:])
 			}
 		}
+	}
+	// 域名维度订阅/绕过规则必须用真实域名: 旧代码把目标 IP 当域名传, 永不命中。
+	// 优先 SNI, 无 SNI 时用该 IP 上历史请求学到的 Host 头域名。
+	domainHint := helloSNI
+	if domainHint == "" {
+		e.certMu.RLock()
+		domainHint = e.certHints[origHost]
+		e.certMu.RUnlock()
+	}
+	if e.scope != nil && e.scope.BypassConn(domainHint, origHost) {
+		e.logf("scope: bypass(transparent) %s", origAddr)
+		e.tunnelRaw(clientConn, br, origAddr)
+		return
 	}
 
 	scheme := "http"
@@ -108,7 +116,7 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 	var clientWriter io.Writer = clientConn // HTTPS 时必须是 tlsConn(加密后发出), 不能写裸 conn
 	// TLS ClientHello 的 SNI 是透明路径下唯一能拿到真实域名的位置:
 	// 下面 req.URL.Host 必须保持原始目标 IP 才能正确转发, 域名只能另存。
-	var sni string
+	sni := helloSNI
 	if first[0] == 0x16 {
 		scheme = "https"
 		// 关键: Peek 已把 ClientHello 读进 br, tls.Server 必须经 bufConn 走同一缓冲,
@@ -118,12 +126,14 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 			NextProtos: []string{"http/1.1"},
 			// 按 SNI 动态签发证书（无 SNI 时退化为原始目标 IP）
 			GetConfigForClient: func(hi *tls.ClientHelloInfo) (*tls.Config, error) {
-				sni = hi.ServerName
-				host := hi.ServerName
+				if hi.ServerName != "" {
+					sni = hi.ServerName
+				}
+				host := sni
 				if host == "" {
 					host = origHost
 				}
-				cfg, err := e.tlsConfigForHost(host, nil)
+				cfg, err := e.tlsConfigForHostWithHints(host, origHost)
 				if err != nil {
 					return nil, err
 				}
@@ -150,6 +160,10 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 		req.URL.Host = origAddr
 		req.RequestURI = "" // 绝对 URL 模式要求
 		req.RemoteAddr = clientConn.RemoteAddr().String()
+		// [transparent-domain] 记下这个裸 IP 上真实访问域名, 后续握手把它写进证书 SAN。
+		if d := domainOf(req, sni); d != "" {
+			e.noteCertDomain(origHost, d)
+		}
 		rctx := context.WithValue(req.Context(), ctxKeyJA3, ja3)
 		rctx = context.WithValue(rctx, ctxKeyDstIP, origHost)
 		rctx = context.WithValue(rctx, ctxKeySNI, sni)
