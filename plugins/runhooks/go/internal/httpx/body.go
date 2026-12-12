@@ -180,11 +180,14 @@ func replaceText(plain []byte, from, to string, isRegex bool) []byte {
 	return bytes.ReplaceAll(plain, []byte(from), []byte(to))
 }
 
-// CompilePseudoRE compiles a pasted/PCRE-ish pattern under RE2, translating
-// common PCRE escapes Go regexp rejects: literal `\uXXXX` becomes `\\uXXXX`
-// (match a literal backslash-u in the body), `\/` becomes `/`. Everything
-// else passes through; RE2-incompatible constructs still error out.
+// CompilePseudoRE compiles a pasted/PCRE-ish pattern under RE2. **先按原文
+// 编译**(已正确转义的模式, 如导出包里的 \\u 双反斜杠形式, 原样即合法); 仅当
+// 编译失败才做 PCRE 兼容翻译重试: 单反斜杠 `\u` → `\\u`(匹配 JSON 转义
+// unicode 文本), `\/` → `/`。两步都不行就把错误还给导入器。
 func CompilePseudoRE(pattern string) (*regexp.Regexp, error) {
+	if re, err := regexp.Compile(pattern); err == nil {
+		return re, nil
+	}
 	fixed := strings.ReplaceAll(pattern, `\u`, `\\u`)
 	fixed = strings.ReplaceAll(fixed, `\/`, `/`)
 	return regexp.Compile(fixed)

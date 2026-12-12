@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -33,7 +34,7 @@ const appExportSample = `{
          "matchKey":"\"yxmc\":\"[^\"]*\"","modifyValue":"\"yxmc\":\"上海大学\"",
          "regularAction":"modifyBody","headerAction":"add","mockType":"local","redirectCode":"code302"},
         {"type":"response","mode":"regular","regularExpression":1,
-         "matchKey":"\"byrq\":\"(?:\\u[0-9a-fA-F]{4}\\u[0-9a-fA-F]{4}){11}\"",
+         "matchKey":"\"byrq\":\"(?:\\\\\\\\u[0-9a-fA-F]{4}\\\\\\\\u[0-9a-fA-F]{4}){11}\"",
          "modifyValue":"\"byrq\":\"2030年06月30日\"","regularAction":"modifyBody"}
       ],
       "pathMode": 1,
@@ -68,8 +69,8 @@ func TestImportAppExportSample(t *testing.T) {
 	if r0.BodyReplace.From != `"yxmc":"[^"]*"` || r0.BodyReplace.To != `"yxmc":"上海大学"` {
 		t.Fatalf("from/to = %q / %q", r0.BodyReplace.From, r0.BodyReplace.To)
 	}
-	// 第二条: \u 转义正则原样保留且 regex=true。
-	if out[1].BodyReplace.From != `"byrq":"(?:\u[0-9a-fA-F]{4}\u[0-9a-fA-F]{4}){11}"` {
+	// 第二条: \\u 双反斜杠形式原样保留(admin 原文如此), regex=true。
+	if out[1].BodyReplace.From != `"byrq":"(?:\\\\u[0-9a-fA-F]{4}\\\\u[0-9a-fA-F]{4}){11}"` {
 		t.Fatalf("raw matchKey lost: %q", out[1].BodyReplace.From)
 	}
 	if !out[1].BodyReplace.Regex {
@@ -170,6 +171,23 @@ func TestCompilePseudoRETranslateUnicodeEscapes(t *testing.T) {
 	body := `"byrq":"` + strings.Repeat(`\u4e2d`, 22) + `"`
 	if !re.MatchString(body) {
 		t.Fatalf("pattern should match escaped unicode body: %s", body)
+	}
+}
+
+// [v1.4.1] admin 原文是双反斜杠形式 \\u(解码后已是合法 RE2), 原样编译必须通过,
+// 不能被 \u→\\u 翻译再损坏。
+func TestCompilePseudoREDoubleEscapedAsIs(t *testing.T) {
+	pattern := `"byrq":"(?:\\u[0-9a-fA-F]{4}\\u[0-9a-fA-F]{4}){11}"` // 实际含 \\u(双反斜杠)
+	if _, err := regexp.Compile(pattern); err != nil {
+		t.Fatalf("precondition: double-escaped should already be valid RE2: %v", err)
+	}
+	re, err := httpx.CompilePseudoRE(pattern)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	body := `"byrq":"` + strings.Repeat(`\u4e2d`, 22) + `"`
+	if !re.MatchString(body) {
+		t.Fatalf("double-escaped pattern should match escaped unicode body: %s", body)
 	}
 }
 
