@@ -19,7 +19,7 @@ const VIEWS: { id: ViewId; label: string; hint: string }[] = [
   { id: "devices", label: "设备星图", hint: "按局域网设备聚合的流量画像" },
   { id: "sessions", label: "会话瀑布", hint: "按时间轴回溯的会话切片" },
   { id: "insights", label: "域名洞察", hint: "域名热度、状态构成与慢端点" },
-  { id: "rules", label: "规则", hint: "拦截规则与脚本，需求组从这里挑规则" },
+  { id: "rules", label: "规则库", hint: "规则与脚本卡片：描述、详情、编辑、选入需求组" },
   { id: "subs", label: "订阅", hint: "订阅解析出的条目卡片，可被需求组选择" },
   { id: "groups", label: "需求组", hint: "规则+脚本+设备+域名一个条件，勾选多组共同分析" },
 ]

@@ -1,10 +1,11 @@
 import { apiURL } from "@/lib/api"
-import { useCallback, useEffect, useMemo, useState } from "react"
-import { AlertTriangle, Check, Pencil, Plus, Trash2, X } from "lucide-react"
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react"
+import { AlertTriangle, Check, Eye, Pencil, Plus, Save, Trash2, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 
-// [IA v1.6] 「需求组」: 一个组 = 规则 + 脚本 + 设备 + 域名范围, 全是一个条件。
+// [IA v1.7] 需求组: 一个组 = 从规则库选的公共规则(只读, 去规则库改) +
+// 本组自定义规则/脚本(可在组内新增与修改) + 设备(IP 可勾选也可手填) + 域名范围。
 // 勾选多个组即共同决定抓包分析范围; 组内解析/运行报错在卡片上红字直显。
 
 type Issue = { source: string; ref: string; message: string }
@@ -24,8 +25,9 @@ type Rule = {
   id: string
   enabled: boolean
   type: string
+  description?: string
   match?: { host?: string; path?: string }
-  body_replace?: { from: string; to: string }
+  body_replace?: { phase?: string; from: string; to: string }
 }
 type Effective = {
   enabled: boolean
@@ -35,7 +37,6 @@ type Effective = {
   domain_mode: string
   domains: string[]
 }
-
 type Draft = {
   name: string
   rule_ids: string[]
@@ -44,6 +45,10 @@ type Draft = {
   domain_mode: "all" | "only"
   domains: string
 }
+type CustomEdit =
+  | { kind: "rule"; id?: string; json: string }
+  | { kind: "script"; name: string; content: string }
+  | null
 
 const EMPTY_DRAFT: Draft = { name: "", rule_ids: [], scripts: [], devices: [], domain_mode: "all", domains: "" }
 
@@ -51,29 +56,24 @@ const SOURCE_LABEL: Record<string, string> = {
   config: "配置", rule: "规则", script: "脚本", runtime: "运行", subscription: "订阅",
 }
 const SOURCE_FIX: Record<string, string> = {
-  config: "在本组补齐条件", rule: "去「规则」页检查或重新选择",
-  script: "去「规则」页检查脚本", runtime: "看脚本报错内容修正 JS 后重跑",
+  config: "在本组补齐条件", rule: "去「规则库」检查或重新选择",
+  script: "去「规则库」检查脚本", runtime: "看脚本报错内容修正 JS 后重跑",
   subscription: "去「订阅」页重新解析 / 改订阅地址",
 }
 
 function ruleSummary(r: Rule): string {
-  const parts: string[] = [r.type]
-  if (r.match?.host) parts.push(r.match.host)
-  if (r.match?.path) parts.push(r.match.path)
-  if (r.body_replace) parts.push(`${r.body_replace.from} → ${r.body_replace.to}`)
-  return parts.join(" · ")
+  if (r.description?.trim()) return r.description.trim()
+  const where = [r.match?.host, r.match?.path].filter(Boolean).join(" · ") || "全部流量"
+  if (r.type === "body_replace") return `${where}：${r.body_replace?.from ?? ""} → ${r.body_replace?.to ?? ""}`
+  return `${r.type} · ${where}`
 }
 
-function isSubRule(id: string): boolean {
-  return id.startsWith("sub-")
-}
-
+function deviceKey(d: Device): string { return `${d.ip}|${d.mac}|${d.name}` }
 function toggleIn(list: string[], v: string): string[] {
   return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]
 }
-
-function deviceKey(d: Device): string {
-  return `${d.ip}|${d.mac}|${d.name}`
+function customPrefix(groupId: string): string {
+  return `grp-${groupId.replace(/^grp-/, "")}-`
 }
 
 export function GroupsPanel() {
@@ -82,9 +82,11 @@ export function GroupsPanel() {
   const [knownDevices, setKnownDevices] = useState<Device[]>([])
   const [rules, setRules] = useState<Rule[]>([])
   const [scripts, setScripts] = useState<string[]>([])
-  const [editing, setEditing] = useState<string | null>(null) // null | "new" | group id
+  const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
   const [ruleSearch, setRuleSearch] = useState("")
+  const [deviceInput, setDeviceInput] = useState("")
+  const [customEdit, setCustomEdit] = useState<CustomEdit>(null)
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -92,43 +94,41 @@ export function GroupsPanel() {
   const load = useCallback(async () => {
     try {
       const res = await fetch(apiURL("/api/groups"))
-      if (!res.ok) {
-        setError(await res.text())
-        return
-      }
+      if (!res.ok) { setError(await res.text()); return }
       const j = (await res.json()) as { groups?: Group[]; effective?: Effective; known_devices?: Device[] }
       setGroups(j.groups ?? [])
       setEffective(j.effective ?? null)
       setKnownDevices(j.known_devices ?? [])
       setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "加载需求组失败")
-    }
+    } catch (e) { setError(e instanceof Error ? e.message : "加载需求组失败") }
   }, [])
 
   const loadRefs = useCallback(async () => {
     try {
-      const [rr, ss] = await Promise.all([
-        fetch(apiURL("/api/rules")),
-        fetch(apiURL("/api/scripts")),
-      ])
+      const [rr, ss] = await Promise.all([fetch(apiURL("/api/rules")), fetch(apiURL("/api/scripts"))])
       if (rr.ok) setRules(((await rr.json()) as { rules?: Rule[] }).rules ?? [])
       if (ss.ok) setScripts(((await ss.json()) as { scripts?: string[] }).scripts ?? [])
-    } catch {
-      /* 规则/脚本拉取失败不算致命, 组仍能勾选/保存已有 ID */
-    }
+    } catch { /* 非致命 */ }
   }, [])
 
-  useEffect(() => {
-    void load()
-    void loadRefs()
-  }, [load, loadRefs])
+  useEffect(() => { void load(); void loadRefs() }, [load, loadRefs])
 
-  function startNew() {
-    setDraft({ ...EMPTY_DRAFT })
-    setEditing("new")
-    setError(null)
-    setMsg(null)
+  // 新建即落一条未勾选的空组, 这样组内自定义规则/脚本立刻有归属 ID 可用。
+  async function startNew() {
+    setBusy(true)
+    try {
+      const res = await fetch(apiURL("/api/groups"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "新需求组", enabled: false, rule_ids: [], scripts: [], devices: [], domain_mode: "all", domains: [] }),
+      })
+      if (!res.ok) { setError(await res.text()); return }
+      const g = (await res.json()) as Group
+      setDraft({ ...EMPTY_DRAFT, name: "新需求组" })
+      setEditing(g.id)
+      setError(null); setMsg(null)
+      await load()
+    } catch (e) { setError(e instanceof Error ? e.message : "创建失败") }
+    finally { setBusy(false) }
   }
 
   function startEdit(g: Group) {
@@ -141,83 +141,153 @@ export function GroupsPanel() {
       domains: (g.domains ?? []).join("\n"),
     })
     setEditing(g.id)
-    setError(null)
-    setMsg(null)
+    setError(null); setMsg(null)
+  }
+
+  async function cancelEdit() {
+    if (editing) {
+      const g = groups.find((x) => x.id === editing)
+      // 未改动的空组直接回收, 不留下垃圾
+      if (g && g.name === "新需求组" && !(g.rule_ids?.length) && !(g.scripts?.length)) {
+        await fetch(apiURL(`/api/groups/${editing}`), { method: "DELETE" })
+        await load()
+      }
+    }
+    setEditing(null)
+    setCustomEdit(null)
   }
 
   async function save() {
-    if (!draft.name.trim()) {
-      setError("请填写需求组名称")
-      return
-    }
+    if (!editing || !draft.name.trim()) { setError("请填写需求组名称"); return }
     const body: Group = {
-      id: editing === "new" ? "" : (editing ?? ""),
-      name: draft.name.trim(),
-      enabled: true,
-      rule_ids: draft.rule_ids,
-      scripts: draft.scripts,
-      devices: draft.devices,
+      id: editing, name: draft.name.trim(), enabled: true,
+      rule_ids: draft.rule_ids, scripts: draft.scripts, devices: draft.devices,
       domain_mode: draft.domain_mode,
       domains: draft.domains.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean),
     }
-    setBusy(true)
-    setError(null)
+    setBusy(true); setError(null)
     try {
-      const isNew = editing === "new"
-      const res = await fetch(apiURL(isNew ? "/api/groups" : `/api/groups/${editing}`), {
-        method: isNew ? "POST" : "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+      const res = await fetch(apiURL(`/api/groups/${editing}`), {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       })
-      if (!res.ok) {
-        setError(await res.text())
-        return
-      }
-      setMsg(isNew ? "需求组已创建并默认勾选" : "需求组已保存")
-      setEditing(null)
+      if (!res.ok) { setError(await res.text()); return }
+      setMsg("需求组已保存并勾选")
+      setEditing(null); setCustomEdit(null)
       await load()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "保存失败")
-    } finally {
-      setBusy(false)
-    }
+    } catch (e) { setError(e instanceof Error ? e.message : "保存失败") }
+    finally { setBusy(false) }
   }
 
   async function toggle(g: Group) {
     setBusy(true)
     try {
       const res = await fetch(apiURL(`/api/groups/${g.id}`), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...g, enabled: !g.enabled }),
       })
-      if (!res.ok) {
-        setError(await res.text())
-        return
-      }
+      if (!res.ok) { setError(await res.text()); return }
       await load()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "操作失败")
-    } finally {
-      setBusy(false)
-    }
+    } catch (e) { setError(e instanceof Error ? e.message : "操作失败") }
+    finally { setBusy(false) }
   }
 
   async function remove(g: Group) {
     setBusy(true)
     try {
       const res = await fetch(apiURL(`/api/groups/${g.id}`), { method: "DELETE" })
-      if (!res.ok) {
-        setError(await res.text())
-        return
-      }
+      if (!res.ok) { setError(await res.text()); return }
       if (editing === g.id) setEditing(null)
       await load()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "删除失败")
-    } finally {
-      setBusy(false)
+    } catch (e) { setError(e instanceof Error ? e.message : "删除失败") }
+    finally { setBusy(false) }
+  }
+
+  // ---- 组内自定义规则 / 脚本 ----
+  function openCustomRule(r?: Rule) {
+    const id = editing ? `${customPrefix(editing)}r${Date.now().toString(36)}` : ""
+    setCustomEdit({
+      kind: "rule", id: r?.id,
+      json: r ? JSON.stringify(r, null, 2) : JSON.stringify({
+        id, enabled: true, type: "body_replace", description: "",
+        match: {}, body_replace: { phase: "response", from: "", to: "", regex: true },
+      }, null, 2),
+    })
+  }
+
+  function openCustomScript(name?: string) {
+    const defaultName = editing ? `${customPrefix(editing)}s${Date.now().toString(36)}.js` : ""
+    if (!name) {
+      setCustomEdit({ kind: "script", name: defaultName, content: "// 描述：本需求组专用脚本\n" })
+      return
     }
+    setCustomEdit({ kind: "script", name, content: "" })
+    void fetch(apiURL(`/api/scripts/${encodeURIComponent(name)}`))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { content?: string } | null) => {
+        if (j && typeof j.content === "string") {
+          setCustomEdit((cur) => cur && cur.kind === "script" ? { ...cur, content: j.content ?? "" } : cur)
+        }
+      })
+      .catch(() => {})
+  }
+
+  async function saveCustom() {
+    if (!customEdit || !editing) return
+    setBusy(true); setError(null)
+    try {
+      let nextRuleIds = draft.rule_ids
+      let nextScripts = draft.scripts
+      if (customEdit.kind === "rule") {
+        let obj: Record<string, unknown>
+        try { obj = JSON.parse(customEdit.json) as Record<string, unknown> }
+        catch (e) { setError(`JSON 解析失败: ${e instanceof Error ? e.message : "格式错误"}`); return }
+        const isNew = !customEdit.id
+        const id = String(obj.id || customEdit.id || "")
+        if (!id || !obj.type) { setError("自定义规则必须带 id 与 type"); return }
+        const res = await fetch(apiURL(isNew ? "/api/rules" : `/api/rules/${encodeURIComponent(id)}`), {
+          method: isNew ? "POST" : "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(obj),
+        })
+        if (!res.ok) { setError(await res.text()); return }
+        nextRuleIds = [...new Set([...draft.rule_ids, id])]
+        setMsg("自定义规则已保存并加入本组")
+      } else {
+        const name = customEdit.name.trim()
+        if (!name) { setError("请填脚本文件名"); return }
+        const res = await fetch(apiURL("/api/scripts/import"), {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, content: customEdit.content }),
+        })
+        if (!res.ok) { setError(await res.text()); return }
+        nextScripts = [...new Set([...draft.scripts, name])]
+        setMsg("自定义脚本已保存并加入本组")
+      }
+      setDraft((d) => ({ ...d, rule_ids: nextRuleIds, scripts: nextScripts }))
+      // 立即把新引用回写到组, 避免取消编辑后留下无归属的自定义规则/脚本。
+      const g = groups.find((x) => x.id === editing)
+      if (g) {
+        await fetch(apiURL(`/api/groups/${editing}`), {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...g, rule_ids: nextRuleIds, scripts: nextScripts }),
+        })
+      }
+      setCustomEdit(null)
+      await loadRefs(); await load()
+    } catch (e) { setError(e instanceof Error ? e.message : "保存失败") }
+    finally { setBusy(false) }
+  }
+
+  async function deleteCustom(kind: "rule" | "script", id: string) {
+    setBusy(true)
+    try {
+      const res = await fetch(apiURL(kind === "rule" ? `/api/rules/${encodeURIComponent(id)}` : `/api/scripts/${encodeURIComponent(id)}`), { method: "DELETE" })
+      if (!res.ok && res.status !== 204) { setError(await res.text()); return }
+      setDraft((d) => kind === "rule"
+        ? { ...d, rule_ids: d.rule_ids.filter((x) => x !== id) }
+        : { ...d, scripts: d.scripts.filter((x) => x !== id) })
+      await loadRefs(); await load()
+    } catch (e) { setError(e instanceof Error ? e.message : "删除失败") }
+    finally { setBusy(false) }
   }
 
   const visibleRules = useMemo(() => {
@@ -232,12 +302,8 @@ export function GroupsPanel() {
     <div className="flex h-full min-h-0 flex-col" data-testid="groups-panel">
       <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2" data-testid="groups-toolbar">
         <span className="text-xs font-semibold text-foreground">需求组</span>
-        <Button size="sm" onClick={startNew} data-testid="groups-new">
-          <Plus className="mr-1 h-3 w-3" /> 新建需求组
-        </Button>
-        <span className="ml-auto text-[11px] text-muted-foreground">
-          勾选多个组 → 条件取并集，共同决定代理分析的流量
-        </span>
+        <Button size="sm" onClick={() => void startNew()} data-testid="groups-new"><Plus className="mr-1 h-3 w-3" /> 新建需求组</Button>
+        <span className="ml-auto text-[11px] text-muted-foreground">勾选多个组 → 条件取并集，共同决定代理分析的流量</span>
       </div>
 
       <div className="border-b border-border/70 bg-card/40 px-4 py-2" data-testid="groups-effective">
@@ -246,16 +312,10 @@ export function GroupsPanel() {
           <span className="text-muted-foreground">已勾选 <b className="text-foreground">{enabledCount}</b> 个组</span>
           <span className="text-muted-foreground">规则 <b className="text-foreground">{effective?.rule_ids?.length ?? 0}</b></span>
           <span className="text-muted-foreground">设备 <b className="text-foreground">{effective?.devices?.length ?? 0}</b>（空=全部）</span>
-          <span className="text-muted-foreground">
-            域名 <b className="text-foreground">{effective?.domain_mode === "only" ? `仅 ${effective.domains?.length ?? 0} 个` : "全部"}</b>
-          </span>
+          <span className="text-muted-foreground">域名 <b className="text-foreground">{effective?.domain_mode === "only" ? `仅 ${effective.domains?.length ?? 0} 个` : "全部"}</b></span>
           {totalIssues > 0 ? (
-            <span className="flex items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-destructive" data-testid="groups-issue-total">
-              <AlertTriangle className="h-3 w-3" /> 共 {totalIssues} 处需修正
-            </span>
-          ) : (
-            <span className="flex items-center gap-1 text-emerald-500"><Check className="h-3 w-3" /> 无异常</span>
-          )}
+            <span className="flex items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-destructive" data-testid="groups-issue-total"><AlertTriangle className="h-3 w-3" /> 共 {totalIssues} 处需修正</span>
+          ) : <span className="flex items-center gap-1 text-emerald-500"><Check className="h-3 w-3" /> 无异常</span>}
         </div>
       </div>
 
@@ -264,64 +324,32 @@ export function GroupsPanel() {
 
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-2" data-testid="groups-list">
         {groups.length === 0 && editing === null ? (
-          <p className="rounded-lg border border-border bg-card/60 p-3 text-xs text-muted-foreground">
-            还没有需求组。点「新建需求组」：在一个组里同时选规则、脚本、设备与域名范围，之后勾选多个组即可一起分析流量。
-          </p>
-        ) : null}
-
-        {editing === "new" ? (
-          <div className="mb-3 rounded-lg border border-primary/60 bg-card/60 p-3" data-testid="groups-editor-new">
-            <Editor
-              draft={draft}
-              setDraft={setDraft}
-              rules={rules}
-              visibleRules={visibleRules}
-              ruleSearch={ruleSearch}
-              setRuleSearch={setRuleSearch}
-              scripts={scripts}
-              devices={knownDevices}
-              busy={busy}
-              onSave={() => void save()}
-              onCancel={() => setEditing(null)}
-            />
-          </div>
+          <p className="rounded-lg border border-border bg-card/60 p-3 text-xs text-muted-foreground">还没有需求组。点「新建需求组」：在一个组里选公共规则、加自定义规则与脚本、指定设备与域名范围，之后勾选多个组一起分析流量。</p>
         ) : null}
 
         {groups.map((g) => (
           <div key={g.id} className={`mb-3 rounded-lg border ${g.enabled ? "border-primary/50" : "border-border"} bg-card/60`} data-testid={`groups-card-${g.id}`}>
             <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-              <button
-                type="button"
+              <button type="button"
                 className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${g.enabled ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}
-                title={g.enabled ? "取消勾选" : "勾选此组参与分析"}
-                onClick={() => void toggle(g)}
-                data-testid={`groups-toggle-${g.id}`}
-              >
+                title={g.enabled ? "取消勾选" : "勾选此组参与分析"} onClick={() => void toggle(g)} data-testid={`groups-toggle-${g.id}`}>
                 {g.enabled ? <Check className="h-3 w-3" /> : null}
               </button>
               <span className="text-xs font-semibold text-foreground">{g.name || g.id}</span>
-              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">规则 {g.rule_ids?.length ?? 0}</span>
+              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">公共规则 {g.rule_ids?.filter((x) => !x.startsWith("grp-")).length ?? 0}</span>
+              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">自定义 {g.rule_ids?.filter((x) => x.startsWith("grp-")).length ?? 0}</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">脚本 {g.scripts?.length ?? 0}</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">设备 {g.devices?.length ?? 0}（空=全部）</span>
-              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
-                域名 {g.domain_mode === "only" ? `仅 ${g.domains?.length ?? 0} 个` : "全部"}
-              </span>
+              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">域名 {g.domain_mode === "only" ? `仅 ${g.domains?.length ?? 0} 个` : "全部"}</span>
               <div className="ml-auto flex items-center gap-1">
-                <Button size="xs" variant="ghost" onClick={() => startEdit(g)} data-testid={`groups-edit-${g.id}`}>
-                  <Pencil className="h-3 w-3" /> 编辑
-                </Button>
-                <Button size="icon-xs" variant="ghost" onClick={() => void remove(g)} data-testid={`groups-del-${g.id}`}>
-                  <Trash2 className="h-3 w-3" />
-                </Button>
+                <Button size="xs" variant="ghost" onClick={() => startEdit(g)} data-testid={`groups-edit-${g.id}`}><Pencil className="h-3 w-3" /> 编辑</Button>
+                <Button size="icon-xs" variant="ghost" onClick={() => void remove(g)} data-testid={`groups-del-${g.id}`}><Trash2 className="h-3 w-3" /></Button>
               </div>
             </div>
 
             {(g.errors?.length ?? 0) > 0 ? (
               <div className="mx-3 mb-2 rounded border border-destructive/60 bg-destructive/10 px-2 py-2" data-testid={`groups-errors-${g.id}`}>
-                <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-destructive">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  本组有 {g.errors?.length} 处问题，勾选后条件可能不生效 / 改写不生效
-                </div>
+                <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-destructive"><AlertTriangle className="h-3.5 w-3.5" /> 本组有 {g.errors?.length} 处问题，勾选后条件可能不生效 / 改写不生效</div>
                 <ul className="space-y-1">
                   {g.errors?.map((it, i) => (
                     <li key={`${it.source}-${it.ref}-${i}`} className="flex flex-wrap items-start gap-1.5 text-[11px] text-foreground" data-testid={`groups-issue-${g.id}-${i}`}>
@@ -333,191 +361,248 @@ export function GroupsPanel() {
                   ))}
                 </ul>
               </div>
-            ) : (
-              <div className="mx-3 mb-2 flex items-center gap-1 text-[11px] text-emerald-500" data-testid={`groups-ok-${g.id}`}>
-                <Check className="h-3 w-3" /> 组内引用与运行均正常
-              </div>
-            )}
+            ) : <div className="mx-3 mb-2 flex items-center gap-1 text-[11px] text-emerald-500" data-testid={`groups-ok-${g.id}`}><Check className="h-3 w-3" /> 组内引用与运行均正常</div>}
 
             {editing === g.id ? (
               <div className="border-t border-border/70 p-3" data-testid={`groups-editor-${g.id}`}>
                 <Editor
-                  draft={draft}
-                  setDraft={setDraft}
-                  rules={rules}
-                  visibleRules={visibleRules}
-                  ruleSearch={ruleSearch}
-                  setRuleSearch={setRuleSearch}
-                  scripts={scripts}
-                  devices={knownDevices}
-                  busy={busy}
-                  onSave={() => void save()}
-                  onCancel={() => setEditing(null)}
+                  groupId={g.id} draft={draft} setDraft={setDraft}
+                  rules={visibleRules} allRules={rules} scripts={scripts}
+                  devices={knownDevices} deviceInput={deviceInput} setDeviceInput={setDeviceInput}
+                  ruleSearch={ruleSearch} setRuleSearch={setRuleSearch}
+                  busy={busy} onSave={() => void save()} onCancel={() => void cancelEdit()}
+                  onNewRule={() => openCustomRule()} onEditRule={(r) => openCustomRule(r)}
+                  onDelRule={(id) => void deleteCustom("rule", id)}
+                  onNewScript={() => openCustomScript()} onEditScript={(n) => openCustomScript(n)}
+                  onDelScript={(n) => void deleteCustom("script", n)}
                 />
               </div>
             ) : null}
           </div>
         ))}
       </div>
+
+      {customEdit ? (
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={() => setCustomEdit(null)} data-testid="groups-custom-drawer">
+          <div className="flex h-full w-full max-w-[520px] flex-col overflow-auto border-l border-border bg-card p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-3 flex items-center gap-2">
+              <span className="text-sm font-semibold text-foreground">{customEdit.kind === "rule" ? (customEdit.id ? "编辑自定义规则" : "新增自定义规则") : (customEdit.name ? "编辑自定义脚本" : "新增自定义脚本")}</span>
+              <Button size="icon-xs" variant="ghost" className="ml-auto" onClick={() => setCustomEdit(null)}><X className="h-3.5 w-3.5" /></Button>
+            </div>
+            {customEdit.kind === "rule" ? (
+              <>
+                <p className="mb-2 text-[11px] text-muted-foreground">这条规则归本需求组所有，可在组内或「规则库」修改；完整 JSON 可改任意字段。</p>
+                <textarea className="h-80 w-full resize-y rounded border border-border bg-background/50 p-2 font-mono text-[11px] text-foreground" value={customEdit.json}
+                  onChange={(e) => setCustomEdit({ ...customEdit, json: e.target.value })} data-testid="groups-custom-rule-json" />
+              </>
+            ) : (
+              <>
+                <label className="mb-1 block text-[11px] text-muted-foreground">文件名（.js）</label>
+                <input className="nl-set-input mb-3 h-8 w-full" value={customEdit.name}
+                  onChange={(e) => setCustomEdit({ ...customEdit, name: e.target.value })} data-testid="groups-custom-script-name" />
+                <label className="mb-1 block text-[11px] text-muted-foreground">开头 // 描述：… 会显示在规则库卡片</label>
+                <textarea className="h-72 w-full resize-y rounded border border-border bg-background/50 p-2 font-mono text-[11px] text-foreground" value={customEdit.content}
+                  onChange={(e) => setCustomEdit({ ...customEdit, content: e.target.value })} data-testid="groups-custom-script-content" />
+              </>
+            )}
+            {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
+            <div className="mt-3 flex items-center gap-2">
+              <Button size="sm" disabled={busy} onClick={() => void saveCustom()} data-testid="groups-custom-save"><Save className="mr-1 h-3 w-3" /> 保存并加入本组</Button>
+              <Button size="xs" variant="ghost" onClick={() => setCustomEdit(null)}>取消</Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
 
 type EditorProps = {
+  groupId: string
   draft: Draft
-  setDraft: (d: Draft) => void
+  setDraft: Dispatch<SetStateAction<Draft>>
   rules: Rule[]
-  visibleRules: Rule[]
-  ruleSearch: string
-  setRuleSearch: (s: string) => void
+  allRules: Rule[]
   scripts: string[]
   devices: Device[]
+  deviceInput: string
+  setDeviceInput: (s: string) => void
+  ruleSearch: string
+  setRuleSearch: (s: string) => void
   busy: boolean
   onSave: () => void
   onCancel: () => void
+  onNewRule: () => void
+  onEditRule: (r: Rule) => void
+  onDelRule: (id: string) => void
+  onNewScript: () => void
+  onEditScript: (n: string) => void
+  onDelScript: (n: string) => void
 }
 
 function Editor(p: EditorProps) {
   const { draft, setDraft } = p
+  const prefix = customPrefix(p.groupId)
+  const customRuleIds = draft.rule_ids.filter((id) => id.startsWith(prefix))
+  const customScriptNames = draft.scripts.filter((n) => n.startsWith(prefix))
+  const publicSelected = draft.rule_ids.filter((id) => !id.startsWith(prefix))
+  const publicScripts = p.scripts.filter((n) => !n.startsWith(prefix))
+
+  function addDeviceByIP() {
+    const ip = p.deviceInput.trim()
+    if (!ip) return
+    if (!draft.devices.some((d) => d.ip === ip)) {
+      setDraft({ ...draft, devices: [...draft.devices, { ip, mac: "", name: "" }] })
+    }
+    p.setDeviceInput("")
+  }
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <label className="w-20 text-[11px] text-muted-foreground">组名</label>
-        <input
-          className="nl-set-input h-8 w-64"
-          placeholder="例如：学信网学籍改写"
-          value={draft.name}
-          onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-          data-testid="groups-editor-name"
-        />
+        <input className="nl-set-input h-8 w-64" placeholder="例如：学信网学籍改写" value={draft.name}
+          onChange={(e) => setDraft({ ...draft, name: e.target.value })} data-testid="groups-editor-name" />
       </div>
 
+      {/* ① 规则库公共规则：只读, 去规则库改 */}
       <div>
         <div className="mb-1 flex items-center gap-2">
-          <span className="w-20 text-[11px] text-muted-foreground">规则</span>
-          <span className="text-[10px] text-muted-foreground">已选 {draft.rule_ids.length} 条；带「订阅」标签的是订阅解析出的卡片</span>
-          <input
-            className="nl-set-input ml-auto h-7 w-44"
-            placeholder="搜索规则 ID / 内容"
-            value={p.ruleSearch}
-            onChange={(e) => p.setRuleSearch(e.target.value)}
-            data-testid="groups-editor-rule-search"
-          />
+          <span className="w-20 text-[11px] text-muted-foreground">① 公共规则</span>
+          <span className="text-[10px] text-muted-foreground">从规则库选择，已选 {publicSelected.length} 条；这些规则只能在「规则库」修改</span>
+          <input className="nl-set-input ml-auto h-7 w-44" placeholder="搜索规则 ID / 描述" value={p.ruleSearch}
+            onChange={(e) => p.setRuleSearch(e.target.value)} data-testid="groups-editor-rule-search" />
         </div>
-        <div className="max-h-36 overflow-auto rounded border border-border bg-background/40 p-1.5" data-testid="groups-editor-rules">
-          {p.visibleRules.length === 0 ? (
-            <p className="p-1 text-[11px] text-muted-foreground">没有可选规则，去「规则」页或「订阅」页添加。</p>
-          ) : (
-            p.visibleRules.map((r) => (
-              <label key={r.id} className="flex cursor-pointer items-start gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={draft.rule_ids.includes(r.id)}
-                  onChange={() => setDraft({ ...draft, rule_ids: toggleIn(draft.rule_ids, r.id) })}
-                  data-testid={`groups-rule-${r.id}`}
-                />
-                <span className="break-all font-mono text-[10px] text-foreground">{r.id}</span>
-                {isSubRule(r.id) ? <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300">订阅</span> : null}
-                <span className="truncate text-[10px] text-muted-foreground">{ruleSummary(r)}</span>
-              </label>
-            ))
-          )}
-        </div>
-        {p.rules.length > p.visibleRules.length ? (
-          <span className="text-[10px] text-muted-foreground">共 {p.rules.length} 条，搜索结果 {p.visibleRules.length} 条；已选中的规则即使不在结果里也会保留。</span>
-        ) : null}
-      </div>
-
-      <div>
-        <div className="mb-1 flex items-center gap-2">
-          <span className="w-20 text-[11px] text-muted-foreground">脚本</span>
-          <span className="text-[10px] text-muted-foreground">已选 {draft.scripts.length} 个</span>
-        </div>
-        <div className="max-h-28 overflow-auto rounded border border-border bg-background/40 p-1.5" data-testid="groups-editor-scripts">
-          {p.scripts.length === 0 ? (
-            <p className="p-1 text-[11px] text-muted-foreground">没有脚本，去「规则」页添加。</p>
-          ) : (
-            p.scripts.map((n) => (
-              <label key={n} className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
-                <input
-                  type="checkbox"
-                  checked={draft.scripts.includes(n)}
-                  onChange={() => setDraft({ ...draft, scripts: toggleIn(draft.scripts, n) })}
-                  data-testid={`groups-script-${n}`}
-                />
-                <span className="font-mono text-[10px] text-foreground">{n}</span>
-                {n.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300">订阅生成</span> : null}
-              </label>
-            ))
-          )}
+        <div className="grid max-h-40 grid-cols-1 gap-1.5 overflow-auto md:grid-cols-2" data-testid="groups-editor-rules">
+          {p.rules.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">规则库为空，去「规则库」新增。</p> : null}
+          {p.rules.filter((r) => !r.id.startsWith(prefix)).map((r) => (
+            <label key={r.id} className="flex cursor-pointer items-start gap-1.5 rounded border border-border bg-background/40 px-1.5 py-1 hover:bg-primary/5">
+              <input type="checkbox" className="mt-0.5" checked={draft.rule_ids.includes(r.id)}
+                onChange={() => setDraft({ ...draft, rule_ids: toggleIn(draft.rule_ids, r.id) })} data-testid={`groups-rule-${r.id}`} />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="break-all font-mono text-[10px] text-foreground">{r.id}</span>
+                  {r.id.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300">订阅生成 · 去订阅页改</span> : null}
+                </div>
+                <p className="truncate text-[10px] text-muted-foreground">{ruleSummary(r)}</p>
+              </div>
+            </label>
+          ))}
         </div>
       </div>
 
+      {/* ② 本组自定义规则：可新增/编辑/删除 */}
       <div>
         <div className="mb-1 flex items-center gap-2">
-          <span className="w-20 text-[11px] text-muted-foreground">抓取设备</span>
-          <span className="text-[10px] text-muted-foreground">不选 = 全部设备</span>
-          <Button size="xs" variant="ghost" onClick={() => setDraft({ ...draft, devices: [] })} data-testid="groups-devices-all">
-            清空（全部设备）
-          </Button>
+          <span className="w-20 text-[11px] text-muted-foreground">② 自定义规则</span>
+          <span className="text-[10px] text-muted-foreground">本组私有，可在这里新增与修改</span>
+          <Button size="xs" variant="outline" onClick={p.onNewRule} data-testid="groups-new-custom-rule"><Plus className="h-3 w-3" /> 新增</Button>
+        </div>
+        <div className="rounded border border-border bg-background/40 p-1.5" data-testid="groups-custom-rules">
+          {customRuleIds.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">暂无自定义规则。点「新增」写一条只属于本组的规则。</p> : null}
+          {customRuleIds.map((id) => {
+            const r = p.allRules.find((x) => x.id === id)
+            return (
+              <div key={id} className="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
+                <span className="break-all font-mono text-[10px] text-foreground">{id}</span>
+                <span className="truncate text-[10px] text-muted-foreground">{r ? ruleSummary(r) : "（规则库里已不存在）"}</span>
+                <div className="ml-auto flex items-center gap-1">
+                  {r ? <Button size="icon-xs" variant="ghost" onClick={() => p.onEditRule(r)} data-testid={`groups-edit-rule-${id}`}><Pencil className="h-3 w-3" /></Button> : null}
+                  <Button size="icon-xs" variant="ghost" onClick={() => p.onDelRule(id)} data-testid={`groups-del-rule-${id}`}><Trash2 className="h-3 w-3" /></Button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* ③ 脚本 */}
+      <div>
+        <div className="mb-1 flex items-center gap-2">
+          <span className="w-20 text-[11px] text-muted-foreground">③ 脚本</span>
+          <span className="text-[10px] text-muted-foreground">公共脚本只读，自定义脚本可新增/编辑</span>
+          <Button size="xs" variant="outline" onClick={p.onNewScript} data-testid="groups-new-custom-script"><Plus className="h-3 w-3" /> 新增自定义脚本</Button>
+        </div>
+        <div className="rounded border border-border bg-background/40 p-1.5" data-testid="groups-editor-scripts">
+          {publicScripts.map((n) => (
+            <label key={n} className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
+              <input type="checkbox" checked={draft.scripts.includes(n)}
+                onChange={() => setDraft({ ...draft, scripts: toggleIn(draft.scripts, n) })} data-testid={`groups-script-${n}`} />
+              <span className="font-mono text-[10px] text-foreground">{n}</span>
+              {n.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300">订阅生成</span> : <span className="text-[10px] text-muted-foreground">公共 · 去规则库改</span>}
+            </label>
+          ))}
+          {customScriptNames.map((n) => (
+            <div key={n} className="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
+              <span className="font-mono text-[10px] text-foreground">{n}</span>
+              <span className="rounded bg-sky-500/20 px-1 text-[10px] text-sky-700 dark:text-sky-300">本组自定义</span>
+              <div className="ml-auto flex items-center gap-1">
+                <Button size="icon-xs" variant="ghost" onClick={() => p.onEditScript(n)} data-testid={`groups-edit-script-${n}`}><Pencil className="h-3 w-3" /></Button>
+                <Button size="icon-xs" variant="ghost" onClick={() => p.onDelScript(n)} data-testid={`groups-del-script-${n}`}><Trash2 className="h-3 w-3" /></Button>
+              </div>
+            </div>
+          ))}
+          {publicScripts.length === 0 && customScriptNames.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">没有脚本，点「新增自定义脚本」或去「规则库」添加。</p> : null}
+        </div>
+      </div>
+
+      {/* ④ 设备：勾选 + 手填 IP */}
+      <div>
+        <div className="mb-1 flex items-center gap-2">
+          <span className="w-20 text-[11px] text-muted-foreground">④ 抓取设备</span>
+          <span className="text-[10px] text-muted-foreground">不选 = 全部设备；可勾选已知设备，也可直接填 IP</span>
+          <Button size="xs" variant="ghost" onClick={() => setDraft({ ...draft, devices: [] })} data-testid="groups-devices-all">清空（全部设备）</Button>
+        </div>
+        <div className="mb-1.5 flex items-center gap-2">
+          <input className="nl-set-input h-7 w-40" placeholder="输入设备 IP 后回车" value={p.deviceInput}
+            onChange={(e) => p.setDeviceInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addDeviceByIP() } }} data-testid="groups-device-ip" />
+          <Button size="xs" variant="outline" onClick={addDeviceByIP} data-testid="groups-device-add"><Plus className="h-3 w-3" /> 添加 IP</Button>
+          <span className="text-[10px] text-muted-foreground">已选 {draft.devices.length} 台</span>
         </div>
         <div className="max-h-28 overflow-auto rounded border border-border bg-background/40 p-1.5" data-testid="groups-editor-devices">
-          {p.devices.length === 0 ? (
-            <p className="p-1 text-[11px] text-muted-foreground">设备表为空，可先在插件外壳页勾选设备；不选则分析全部设备。</p>
-          ) : (
-            p.devices.map((d) => {
-              const k = deviceKey(d)
-              const on = draft.devices.some((x) => deviceKey(x) === k)
-              return (
-                <label key={k} className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
-                  <input
-                    type="checkbox"
-                    checked={on}
-                    onChange={() => setDraft({ ...draft, devices: on ? draft.devices.filter((x) => deviceKey(x) !== k) : [...draft.devices, { ...d }] })}
-                    data-testid={`groups-device-${d.ip}`}
-                  />
-                  <span className="font-mono text-[10px] text-foreground">{d.ip || d.mac || d.name}</span>
-                  <span className="text-[10px] text-muted-foreground">{d.name || d.mac}</span>
-                </label>
-              )
-            })
-          )}
+          {p.devices.map((d) => {
+            const k = deviceKey(d)
+            const on = draft.devices.some((x) => deviceKey(x) === k)
+            return (
+              <label key={k} className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
+                <input type="checkbox" checked={on}
+                  onChange={() => setDraft({ ...draft, devices: on ? draft.devices.filter((x) => deviceKey(x) !== k) : [...draft.devices, { ...d }] })}
+                  data-testid={`groups-device-${d.ip || d.mac}`} />
+                <span className="font-mono text-[10px] text-foreground">{d.ip || d.mac || d.name}</span>
+                <span className="text-[10px] text-muted-foreground">{d.name || d.mac}</span>
+              </label>
+            )
+          })}
+          {draft.devices.filter((d) => !p.devices.some((x) => deviceKey(x) === deviceKey(d))).map((d) => (
+            <div key={deviceKey(d)} className="flex items-center gap-1.5 rounded px-1 py-0.5">
+              <span className="font-mono text-[10px] text-foreground">{d.ip || d.mac}</span>
+              <span className="rounded bg-sky-500/20 px-1 text-[10px] text-sky-700 dark:text-sky-300">手填</span>
+              <Button size="icon-xs" variant="ghost" className="ml-auto" onClick={() => setDraft({ ...draft, devices: draft.devices.filter((x) => deviceKey(x) !== deviceKey(d)) })}><X className="h-3 w-3" /></Button>
+            </div>
+          ))}
+          {p.devices.length === 0 && draft.devices.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">设备表为空，可直接填 IP；不选则分析全部设备。</p> : null}
         </div>
       </div>
 
+      {/* ⑤ 域名范围 */}
       <div>
         <div className="mb-1 flex items-center gap-3">
-          <span className="w-20 text-[11px] text-muted-foreground">域名范围</span>
-          <label className="flex items-center gap-1 text-[11px] text-foreground">
-            <input type="radio" checked={draft.domain_mode === "all"} onChange={() => setDraft({ ...draft, domain_mode: "all" })} data-testid="groups-domain-all" />
-            全部域名
-          </label>
-          <label className="flex items-center gap-1 text-[11px] text-foreground">
-            <input type="radio" checked={draft.domain_mode === "only"} onChange={() => setDraft({ ...draft, domain_mode: "only" })} data-testid="groups-domain-only" />
-            仅这些域名
-          </label>
+          <span className="w-20 text-[11px] text-muted-foreground">⑤ 域名范围</span>
+          <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.domain_mode === "all"} onChange={() => setDraft({ ...draft, domain_mode: "all" })} data-testid="groups-domain-all" /> 全部域名</label>
+          <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.domain_mode === "only"} onChange={() => setDraft({ ...draft, domain_mode: "only" })} data-testid="groups-domain-only" /> 仅这些域名</label>
         </div>
         {draft.domain_mode === "only" ? (
-          <textarea
-            className="h-20 w-full resize-y rounded border border-border bg-background/40 p-2 font-mono text-[11px] text-foreground"
-            placeholder={"每行一个域名，支持 *.example.com / .example.com\n例如：\nmy.chsi.com.cn\n*.alipay.com"}
-            value={draft.domains}
-            onChange={(e) => setDraft({ ...draft, domains: e.target.value })}
-            data-testid="groups-editor-domains"
-          />
-        ) : (
-          <p className="text-[10px] text-muted-foreground">全部域名：不按域名过滤；组内规则与脚本仍只对命中的会话生效。</p>
-        )}
+          <textarea className="h-20 w-full resize-y rounded border border-border bg-background/40 p-2 font-mono text-[11px] text-foreground"
+            placeholder={"每行一个域名，支持 *.example.com / .example.com"} value={draft.domains}
+            onChange={(e) => setDraft({ ...draft, domains: e.target.value })} data-testid="groups-editor-domains" />
+        ) : <p className="text-[10px] text-muted-foreground">全部域名：不按域名过滤；组内规则与脚本仍只对命中的会话生效。</p>}
       </div>
 
       <div className="flex items-center gap-2 border-t border-border/70 pt-2">
-        <Button size="sm" disabled={p.busy} onClick={p.onSave} data-testid="groups-editor-save">
-          <Check className="mr-1 h-3 w-3" /> 保存并勾选
-        </Button>
-        <Button size="xs" variant="ghost" onClick={p.onCancel} data-testid="groups-editor-cancel">
-          <X className="h-3 w-3" /> 取消
-        </Button>
+        <Button size="sm" disabled={p.busy} onClick={p.onSave} data-testid="groups-editor-save"><Save className="mr-1 h-3 w-3" /> 保存并勾选</Button>
+        <Button size="xs" variant="ghost" onClick={p.onCancel} data-testid="groups-editor-cancel"><X className="h-3 w-3" /> 取消</Button>
+        <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground"><Eye className="h-3 w-3" /> 公共规则去「规则库」改，订阅规则去「订阅」页改</span>
       </div>
     </div>
   )

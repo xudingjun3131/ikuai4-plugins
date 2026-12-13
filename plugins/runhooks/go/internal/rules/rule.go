@@ -94,6 +94,7 @@ type Rule struct {
 	ID             string          `json:"id"`
 	Enabled        bool            `json:"enabled"`
 	Type           Type            `json:"type"`
+	Description    string          `json:"description,omitempty"` // 人话描述(规则库卡片展示)
 	Match          Match           `json:"match"`
 	Header         *HeaderMut      `json:"header,omitempty"`
 	BodyReplace    *BodyReplace    `json:"body_replace,omitempty"`

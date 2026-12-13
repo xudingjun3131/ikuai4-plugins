@@ -142,13 +142,23 @@ func scriptDeleteHandler(g *script.Gallery, onApply func()) http.HandlerFunc {
 			http.Error(w, "scripts unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		if r.Method != http.MethodDelete {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
 		name := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/scripts/"), "/")
 		if name == "" || strings.Contains(name, "/") {
 			http.NotFound(w, r)
+			return
+		}
+		// [rule-library v1.7] GET 读取脚本原文, 供卡片详情与编辑用。
+		if r.Method == http.MethodGet {
+			src, err := g.Read(name)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"name": name, "content": src})
+			return
+		}
+		if r.Method != http.MethodDelete {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		if err := g.Remove(name); err != nil {

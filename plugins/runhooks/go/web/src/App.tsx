@@ -16,7 +16,7 @@ import { RewritePanel } from "@/components/rewrite-panel"
 import { SessionsPanel } from "@/components/sessions"
 import { SettingsPanel } from "@/components/settings-panel"
 import { ApiKeysPanel } from "@/components/apikeys-panel"
-import { UnifiedRulesPanel } from "@/components/unified-rules"
+import { RuleLibraryPanel } from "@/components/rule-library"
 import { SubscriptionsPanel } from "@/components/subscriptions"
 import { GroupsPanel } from "@/components/groups"
 import { TrafficDetail } from "@/components/traffic-detail"
@@ -27,10 +27,10 @@ import { buildStats, shortAddr } from "@/lib/stats"
 // [IA v1.6] 需求组 IA: 「规则 / 订阅 / 需求组」升为主视图; 运维工具箱只保留
 // API 密钥、服务与端口、使用说明。原「条件」三个分页(解密/记录/网络)与
 // 设备/规则/订阅三维抓包条件全部收进「需求组」这一个条件里, 旧深链落到该页。
-const TOOL_HASH: Record<string, { view?: ViewId; tool?: ToolId; seg?: string }> = {
+const TOOL_HASH: Record<string, { view?: ViewId; tool?: ToolId }> = {
   rules: { view: "rules" },
   rulecenter: { view: "rules" },
-  scripts: { view: "rules", seg: "scripts" },
+  scripts: { view: "rules" },
   subs: { view: "subs" },
   groups: { view: "groups" },
   conditions: { view: "groups" },
@@ -46,20 +46,19 @@ const TOOL_HASH: Record<string, { view?: ViewId; tool?: ToolId; seg?: string }> 
   apikey: { tool: "apikey" },
 }
 
-function toolFromHash(): { tool: ToolId; seg?: string; view: ViewId } | null {
+function toolFromHash(): { tool: ToolId; view: ViewId } | null {
   if (typeof window === "undefined") return null
   const m = /tool=([a-z]+)/.exec(window.location.hash || "")
   if (!m) return null
   const mapped = TOOL_HASH[m[1]]
   if (!mapped) return null
-  return { tool: mapped.tool ?? "apikey", seg: mapped.seg, view: mapped.view ?? "toolbox" }
+  return { tool: mapped.tool ?? "apikey", view: mapped.view ?? "toolbox" }
 }
 
 function App() {
   const initial = toolFromHash()
   const [view, setView] = useState<ViewId>(initial?.view ?? "overview")
   const [tool, setTool] = useState<ToolId>(initial?.tool ?? "apikey")
-  const [seg, setSeg] = useState<string>(initial?.seg ?? "rules")
   const [focusDevice, setFocusDevice] = useState<string | null>(null)
   const ctx = useFlows()
 
@@ -68,7 +67,6 @@ function App() {
       const next = toolFromHash()
       if (next) {
         setTool(next.tool)
-        if (next.seg) setSeg(next.seg)
         setView(next.view)
       }
     }
@@ -144,11 +142,11 @@ function App() {
         {view === "rules" ? (
           <div className="nl-rc-wrap" data-testid="view-rules">
             <div className="nl-deck-sub">
-              <span className="nl-deck-sub-label">规则</span>
-              <span className="nl-deck-sub-hint">拦截规则与脚本；订阅已独立成页，需求组可挑选这里的规则</span>
+              <span className="nl-deck-sub-label">规则库</span>
+              <span className="nl-deck-sub-hint">规则与脚本都是卡片：写描述、点开看详情、可编辑、可选入需求组；订阅生成的规则只读</span>
             </div>
             <div className="nl-rc-body">
-              <UnifiedRulesPanel initialFilter={seg === "scripts" ? "scripts" : "rules"} />
+              <RuleLibraryPanel />
             </div>
           </div>
         ) : null}
