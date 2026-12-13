@@ -23,14 +23,18 @@ type Device = store.DeviceAttribution
 
 // Group 是一个需求组(持久化在 <dataDir>/groups.json)。
 type Group struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Enabled    bool     `json:"enabled"`
-	RuleIDs    []string `json:"rule_ids"`
-	Scripts    []string `json:"scripts"`
-	Devices    []Device `json:"devices"`
-	DomainMode string   `json:"domain_mode"` // all|only
-	Domains    []string `json:"domains"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Enabled bool     `json:"enabled"`
+	RuleIDs []string `json:"rule_ids"`
+	Scripts []string `json:"scripts"`
+	// 本组自己新增的规则/脚本(可在组内增删改)。归属显式记录, 不再靠 ID 前缀
+	// 猜来源 —— 用户把自定义规则改成任意可读名字时仍能被正确归类。
+	CustomRuleIDs []string `json:"custom_rule_ids"`
+	CustomScripts []string `json:"custom_scripts"`
+	Devices       []Device `json:"devices"`
+	DomainMode    string   `json:"domain_mode"` // all|only
+	Domains       []string `json:"domains"`
 }
 
 // Issue 是组内一个可修正的问题; Source 指明去哪里修。
@@ -113,6 +117,8 @@ func normalize(in Group) Group {
 	}
 	out.RuleIDs = cleanList(in.RuleIDs)
 	out.Scripts = cleanList(in.Scripts)
+	out.CustomRuleIDs = cleanList(in.CustomRuleIDs)
+	out.CustomScripts = cleanList(in.CustomScripts)
 	out.Domains = cleanList(in.Domains)
 	out.Devices = cleanDevices(in.Devices)
 	if out.ID == "" {

@@ -6,7 +6,9 @@ import { Button } from "@/components/ui/button"
 
 // [IA v1.7] 规则库: 规则 + 脚本统一卡片化。每张卡有人话描述、来源徽章、
 // 被哪些需求组使用; 点卡片开详情抽屉, 可编辑描述/匹配条件/原始 JSON/脚本内容,
-// 可直接选入需求组。订阅生成的规则只读(去订阅页改), 需求组自定义规则只读提示。
+// 卡片上只读显示「被哪些需求组选中」(选规则的动作在需求组里做)。
+// 订阅生成的规则只读(去订阅页改), 需求组自定义规则在组内或此处改。
+// 自定义/公共的归类由需求组显式登记的归属决定, 不依赖 ID 前缀。
 
 type Rule = {
   id: string
@@ -22,7 +24,7 @@ type Rule = {
   [k: string]: unknown
 }
 type Script = { name: string; content: string }
-type Group = { id: string; name: string; enabled: boolean; rule_ids: string[]; scripts: string[] }
+type Group = { id: string; name: string; enabled: boolean; rule_ids: string[]; scripts: string[]; custom_rule_ids?: string[]; custom_scripts?: string[] }
 type Card =
   | { kind: "rule"; key: string; rule: Rule }
   | { kind: "script"; key: string; script: Script }
@@ -69,11 +71,12 @@ function scriptDescription(src: string): string {
   return comments.length ? comments.join(" / ") : "JS 钩子脚本（对所有命中会话执行，在脚本内自行判断域名）"
 }
 
-function originOf(id: string): { label: string; cls: string; readonly: boolean } {
+// 来源按需求组显式登记的归属判定, 不按 ID/文件名前缀 —— 自定义规则改名仍归类正确。
+function originOf(id: string, owned: Set<string>): { label: string; cls: string; readonly: boolean } {
   if (id.startsWith("sub-")) {
     return { label: "订阅生成", cls: "bg-amber-500/20 text-amber-700 dark:text-amber-300", readonly: true }
   }
-  if (id.startsWith("grp-")) {
+  if (owned.has(id)) {
     return { label: "需求组自定义", cls: "bg-sky-500/20 text-sky-700 dark:text-sky-300", readonly: false }
   }
   return { label: "公共规则", cls: "bg-primary/15 text-primary", readonly: false }
@@ -223,27 +226,23 @@ export function RuleLibraryPanel() {
     }
   }
 
-  async function addToGroup(ruleId: string, groupId: string) {
-    const g = groups.find((x) => x.id === groupId)
-    if (!g) return
-    setBusy(true)
-    try {
-      const res = await fetch(apiURL(`/api/groups/${groupId}`), {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...g, rule_ids: [...new Set([...(g.rule_ids ?? []), ruleId])] }),
-      })
-      if (!res.ok) {
-        setError(await res.text())
-        return
-      }
-      setMsg(`已选入需求组「${g.name}」`)
-      await load()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "选入失败")
-    } finally {
-      setBusy(false)
+  // 归属集合(显式登记 + 旧版 grp- 前缀兜底), 供来源徽章与「需求组自定义」筛选使用。
+  const ownedRuleIds = useMemo(() => {
+    const s = new Set<string>()
+    for (const g of groups) {
+      for (const id of g.custom_rule_ids ?? []) s.add(id)
+      for (const id of g.rule_ids ?? []) if (id.startsWith("grp-")) s.add(id)
     }
-  }
+    return s
+  }, [groups])
+  const ownedScriptNames = useMemo(() => {
+    const s = new Set<string>()
+    for (const g of groups) {
+      for (const n of g.custom_scripts ?? []) s.add(n)
+      for (const n of g.scripts ?? []) if (n.startsWith("grp-")) s.add(n)
+    }
+    return s
+  }, [groups])
 
   const cards: Card[] = useMemo(() => [
     ...rules.map((r) => ({ kind: "rule" as const, key: `r:${r.id}`, rule: r })),
@@ -256,14 +255,17 @@ export function RuleLibraryPanel() {
       if (filter === "rule" && c.kind !== "rule") return false
       if (filter === "script" && c.kind !== "script") return false
       if (filter === "sub" && !(c.kind === "rule" && c.rule.id.startsWith("sub-"))) return false
-      if (filter === "grp" && !(c.kind === "rule" && c.rule.id.startsWith("grp-"))) return false
+      if (filter === "grp" && !(
+        (c.kind === "rule" && ownedRuleIds.has(c.rule.id)) ||
+        (c.kind === "script" && ownedScriptNames.has(c.script.name))
+      )) return false
       if (!q) return true
       const text = c.kind === "rule"
         ? `${c.rule.id} ${c.rule.type} ${describeRule(c.rule)}`
         : `${c.script.name} ${scriptDescription(c.script.content)}`
       return text.toLowerCase().includes(q)
     })
-  }, [cards, filter, search])
+  }, [cards, filter, search, ownedRuleIds, ownedScriptNames])
 
   const usedBy = (id: string) => groups.filter((g) => (g.rule_ids ?? []).includes(id)).map((g) => g.name)
 
@@ -300,7 +302,7 @@ export function RuleLibraryPanel() {
             {visible.map((c) => {
               if (c.kind === "rule") {
                 const r = c.rule
-                const o = originOf(r.id)
+                const o = originOf(r.id, ownedRuleIds)
                 const used = usedBy(r.id)
                 return (
                   <div key={c.key} className={`rounded-lg border bg-card/60 p-2.5 ${r.enabled ? "border-primary/40" : "border-border opacity-70"}`} data-testid={`rl-card-${r.id}`}>
@@ -315,14 +317,12 @@ export function RuleLibraryPanel() {
                     </div>
                     <p className="mt-1.5 break-all font-mono text-[11px] font-semibold text-foreground">{r.id}</p>
                     <p className="mt-1 text-[11px] leading-snug text-foreground">{describeRule(r)}</p>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                      {used.length ? <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">被 {used.length} 个需求组使用：{used.join("、")}</span> : null}
-                      {groups.length ? (
-                        <select className="nl-set-input h-6 w-28 text-[10px]" defaultValue="" onChange={(e) => { if (e.target.value) void addToGroup(r.id, e.target.value); e.target.value = "" }} data-testid={`rl-addgroup-${r.id}`}>
-                          <option value="">选入需求组…</option>
-                          {groups.map((g) => <option key={g.id} value={g.id}>{g.name || g.id}</option>)}
-                        </select>
-                      ) : null}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1" data-testid={`rl-usedby-${r.id}`}>
+                      {used.length ? (
+                        <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">被 {used.length} 个需求组选中：{used.join("、")}</span>
+                      ) : (
+                        <span className="text-[10px] text-muted-foreground">未被任何需求组选中</span>
+                      )}
                     </div>
                   </div>
                 )
@@ -333,7 +333,7 @@ export function RuleLibraryPanel() {
                   <div className="flex items-center gap-1.5">
                     <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">脚本</span>
                     {s.name.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">订阅生成</span> : null}
-                    {s.name.startsWith("grp-") ? <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">需求组自定义</span> : null}
+                    {ownedScriptNames.has(s.name) ? <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">需求组自定义</span> : null}
                     <button type="button" className="ml-auto rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground" onClick={() => void openDetail(c)} data-testid={`rl-open-${s.name}`}>
                       <Eye className="inline h-2.5 w-2.5" /> 详情/编辑
                     </button>
@@ -363,6 +363,9 @@ export function RuleLibraryPanel() {
                   <p className="mb-2 flex items-start gap-1.5 rounded border border-amber-500/60 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-700 dark:text-amber-300" data-testid="rl-readonly-note">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> 这条规则由订阅生成，请去「订阅」页修改订阅源或重新解析；此处只读。
                   </p>
+                ) : null}
+                {ownedRuleIds.has(detail.rule.id) ? (
+                  <p className="mb-2 rounded border border-sky-500/50 bg-sky-500/10 px-2 py-1.5 text-[11px] text-sky-700 dark:text-sky-300">这条规则由需求组自定义，可在此处或对应需求组内修改、删除。</p>
                 ) : null}
                 <p className="mb-2 break-all font-mono text-[11px] text-muted-foreground">{detail.rule.id || "（保存后自动生成 ID）"}</p>
                 <label className="mb-1 block text-[11px] text-muted-foreground">规则描述（卡片上显示，留空则自动生成）</label>

@@ -1,6 +1,8 @@
 package groups
 
 import (
+	"bytes"
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -15,9 +17,9 @@ type fakeSources struct {
 	applied []capture.Config
 }
 
-func (f *fakeSources) RuleExists(id string) bool     { return f.rules[id] }
-func (f *fakeSources) ScriptExists(n string) bool    { return f.scripts[n] }
-func (f *fakeSources) ScriptErrors() []ScriptIssue   { return f.errs }
+func (f *fakeSources) RuleExists(id string) bool   { return f.rules[id] }
+func (f *fakeSources) ScriptExists(n string) bool  { return f.scripts[n] }
+func (f *fakeSources) ScriptErrors() []ScriptIssue { return f.errs }
 func (f *fakeSources) SubscriptionIssues(id string) []string {
 	return f.subs[id]
 }
@@ -84,8 +86,8 @@ func TestViewsSurfaceErrors(t *testing.T) {
 	s, _ := NewStore(t.TempDir(), f)
 	g, err := s.Create(Group{
 		Name: "X", Enabled: true,
-		RuleIDs: []string{"imp-666", "gone-rule", "sub-sub-1-0"},
-		Scripts: []string{"ok.js", "missing.js"},
+		RuleIDs:    []string{"imp-666", "gone-rule", "sub-sub-1-0"},
+		Scripts:    []string{"ok.js", "missing.js"},
 		DomainMode: "only",
 	})
 	if err != nil {
@@ -97,10 +99,10 @@ func TestViewsSurfaceErrors(t *testing.T) {
 	}
 	errs := views[0].Errors
 	want := map[string]bool{
-		"config:仅这些域名": false,
-		"rule:gone-rule":  false,
-		"script:missing.js": false,
-		"runtime:ok.js":   false,
+		"config:仅这些域名":       false,
+		"rule:gone-rule":     false,
+		"script:missing.js":  false,
+		"runtime:ok.js":      false,
 		"subscription:sub-1": false,
 	}
 	for _, e := range errs {
@@ -108,13 +110,21 @@ func TestViewsSurfaceErrors(t *testing.T) {
 		case "config":
 			want["config:仅这些域名"] = true
 		case "rule":
-			if e.Ref == "gone-rule" { want["rule:gone-rule"] = true }
+			if e.Ref == "gone-rule" {
+				want["rule:gone-rule"] = true
+			}
 		case "script":
-			if e.Ref == "missing.js" { want["script:missing.js"] = true }
+			if e.Ref == "missing.js" {
+				want["script:missing.js"] = true
+			}
 		case "runtime":
-			if e.Ref == "ok.js" { want["runtime:ok.js"] = true }
+			if e.Ref == "ok.js" {
+				want["runtime:ok.js"] = true
+			}
 		case "subscription":
-			if e.Ref == "sub-1" { want["subscription:sub-1"] = true }
+			if e.Ref == "sub-1" {
+				want["subscription:sub-1"] = true
+			}
 		}
 	}
 	for k, got := range want {
@@ -141,5 +151,56 @@ func TestSubscriptionIDsOf(t *testing.T) {
 	want := []string{"sub-1"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestCustomOwnershipRoundTrip(t *testing.T) {
+	f := &fakeSources{rules: map[string]bool{}, scripts: map[string]bool{}, subs: map[string][]string{}}
+	dir := t.TempDir()
+	s, err := NewStore(dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := s.Create(Group{
+		Name:          "G",
+		RuleIDs:       []string{"pub-1", "qa-g17-custom"},
+		Scripts:       []string{"pub.js", "qa-g17-custom.js"},
+		CustomRuleIDs: []string{"qa-g17-custom"},
+		CustomScripts: []string{"qa-g17-custom.js"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.Get(g.ID)
+	if !ok {
+		t.Fatal("组未找到")
+	}
+	if !reflect.DeepEqual(got.CustomRuleIDs, []string{"qa-g17-custom"}) {
+		t.Errorf("CustomRuleIDs = %v", got.CustomRuleIDs)
+	}
+	if !reflect.DeepEqual(got.CustomScripts, []string{"qa-g17-custom.js"}) {
+		t.Errorf("CustomScripts = %v", got.CustomScripts)
+	}
+	// Views() 序列化必须带出归属字段(前端据此分类), 且用可读名字也不丢。
+	b, err := json.Marshal(s.Views()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"custom_rule_ids"`, `"custom_scripts"`, "qa-g17-custom"} {
+		if !bytes.Contains(b, []byte(k)) {
+			t.Errorf("Views JSON 缺少 %s: %s", k, b)
+		}
+	}
+	// 重新加载持久化副本, 归属不能丢。
+	s2, err := NewStore(dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g2, ok := s2.Get(g.ID)
+	if !ok {
+		t.Fatal("重载后组丢失")
+	}
+	if !reflect.DeepEqual(g2.CustomRuleIDs, []string{"qa-g17-custom"}) || !reflect.DeepEqual(g2.CustomScripts, []string{"qa-g17-custom.js"}) {
+		t.Errorf("重载后归属丢失: %+v", g2)
 	}
 }

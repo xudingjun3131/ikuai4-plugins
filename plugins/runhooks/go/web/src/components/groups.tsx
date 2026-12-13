@@ -1,8 +1,9 @@
 import { apiURL } from "@/lib/api"
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react"
-import { AlertTriangle, Check, Eye, Pencil, Plus, Save, Trash2, X } from "lucide-react"
+import { AlertTriangle, Check, Eye, Pencil, Plus, RefreshCw, Save, Trash2, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { requestSettings, settingsAction, type SettingsSnapshot } from "@/lib/parent-bridge"
 
 // [IA v1.7] 需求组: 一个组 = 从规则库选的公共规则(只读, 去规则库改) +
 // 本组自定义规则/脚本(可在组内新增与修改) + 设备(IP 可勾选也可手填) + 域名范围。
@@ -16,6 +17,8 @@ type Group = {
   enabled: boolean
   rule_ids: string[]
   scripts: string[]
+  custom_rule_ids?: string[]   // 本组自己新增的规则(显式归属, 不靠 ID 前缀)
+  custom_scripts?: string[]    // 本组自己新增的脚本(显式归属)
   devices: Device[]
   domain_mode: string
   domains: string[]
@@ -41,16 +44,18 @@ type Draft = {
   name: string
   rule_ids: string[]
   scripts: string[]
+  custom_rule_ids: string[]
+  custom_scripts: string[]
   devices: Device[]
   domain_mode: "all" | "only"
   domains: string
 }
 type CustomEdit =
-  | { kind: "rule"; id?: string; json: string }
+  | { kind: "rule"; id?: string; json: string; descr: string }
   | { kind: "script"; name: string; content: string }
   | null
 
-const EMPTY_DRAFT: Draft = { name: "", rule_ids: [], scripts: [], devices: [], domain_mode: "all", domains: "" }
+const EMPTY_DRAFT: Draft = { name: "", rule_ids: [], scripts: [], custom_rule_ids: [], custom_scripts: [], devices: [], domain_mode: "all", domains: "" }
 
 const SOURCE_LABEL: Record<string, string> = {
   config: "配置", rule: "规则", script: "脚本", runtime: "运行", subscription: "订阅",
@@ -76,6 +81,50 @@ function customPrefix(groupId: string): string {
   return `grp-${groupId.replace(/^grp-/, "")}-`
 }
 
+// [v1.7.1] 需求组的设备候选不能只看「已选抓包设备」(capture.KnownDevices 只有
+// 已勾选的那几台)。完整的在线设备(DHCP 租约 + ARP 表)在插件外壳页, 经
+// settings postMessage 快照推过来 —— 与「观测设备」设置页用的是同一份数据。
+function useLanDevices(): Device[] {
+  const [list, setList] = useState<Device[]>([])
+  useEffect(() => {
+    const onMessage = (e: MessageEvent): void => {
+      if (e.source !== window.parent) return
+      const d = e.data as Record<string, unknown> | null
+      if (!d || d.__netloom !== 1 || d.type !== "settings") return
+      const snap = d.settings as SettingsSnapshot | undefined
+      if (!snap || !Array.isArray(snap.lanDevices)) return
+      const seen = new Set<string>()
+      const out: Device[] = []
+      for (const x of snap.lanDevices) {
+        const ip = x.ip_addr ?? x.ip ?? ""
+        const mac = x.mac ?? x.mac_addr ?? ""
+        const name = x.hostname ?? x.termname ?? x.name ?? ""
+        const key = `${ip}|${mac}`
+        if ((!ip && !mac) || seen.has(key)) continue
+        seen.add(key)
+        out.push({ ip, mac, name })
+      }
+      setList(out)
+    }
+    window.addEventListener("message", onMessage)
+    requestSettings()
+    return () => window.removeEventListener("message", onMessage)
+  }, [])
+  return list
+}
+
+function mergeDevices(a: Device[], b: Device[]): Device[] {
+  const seen = new Set<string>()
+  const out: Device[] = []
+  for (const d of [...a, ...b]) {
+    const k = deviceKey(d)
+    if (seen.has(k)) continue
+    seen.add(k)
+    out.push(d)
+  }
+  return out
+}
+
 export function GroupsPanel() {
   const [groups, setGroups] = useState<Group[]>([])
   const [effective, setEffective] = useState<Effective | null>(null)
@@ -90,6 +139,7 @@ export function GroupsPanel() {
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const lanDevices = useLanDevices()
 
   const load = useCallback(async () => {
     try {
@@ -136,6 +186,8 @@ export function GroupsPanel() {
       name: g.name,
       rule_ids: [...(g.rule_ids ?? [])],
       scripts: [...(g.scripts ?? [])],
+      custom_rule_ids: [...(g.custom_rule_ids ?? [])],
+      custom_scripts: [...(g.custom_scripts ?? [])],
       devices: (g.devices ?? []).map((d) => ({ ...d })),
       domain_mode: g.domain_mode === "only" ? "only" : "all",
       domains: (g.domains ?? []).join("\n"),
@@ -161,7 +213,9 @@ export function GroupsPanel() {
     if (!editing || !draft.name.trim()) { setError("请填写需求组名称"); return }
     const body: Group = {
       id: editing, name: draft.name.trim(), enabled: true,
-      rule_ids: draft.rule_ids, scripts: draft.scripts, devices: draft.devices,
+      rule_ids: draft.rule_ids, scripts: draft.scripts,
+      custom_rule_ids: draft.custom_rule_ids, custom_scripts: draft.custom_scripts,
+      devices: draft.devices,
       domain_mode: draft.domain_mode,
       domains: draft.domains.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean),
     }
@@ -207,6 +261,7 @@ export function GroupsPanel() {
     const id = editing ? `${customPrefix(editing)}r${Date.now().toString(36)}` : ""
     setCustomEdit({
       kind: "rule", id: r?.id,
+      descr: r?.description ?? "",
       json: r ? JSON.stringify(r, null, 2) : JSON.stringify({
         id, enabled: true, type: "body_replace", description: "",
         match: {}, body_replace: { phase: "response", from: "", to: "", regex: true },
@@ -237,19 +292,25 @@ export function GroupsPanel() {
     try {
       let nextRuleIds = draft.rule_ids
       let nextScripts = draft.scripts
+      let nextCustomRuleIds = draft.custom_rule_ids
+      let nextCustomScripts = draft.custom_scripts
       if (customEdit.kind === "rule") {
         let obj: Record<string, unknown>
         try { obj = JSON.parse(customEdit.json) as Record<string, unknown> }
         catch (e) { setError(`JSON 解析失败: ${e instanceof Error ? e.message : "格式错误"}`); return }
         const isNew = !customEdit.id
+        // 编辑时锁定归属身份: 不允许改 JSON 里的 id 复制出第二条规则
+        if (!isNew) obj.id = customEdit.id
         const id = String(obj.id || customEdit.id || "")
         if (!id || !obj.type) { setError("自定义规则必须带 id 与 type"); return }
+        obj.description = customEdit.descr.trim()
         const res = await fetch(apiURL(isNew ? "/api/rules" : `/api/rules/${encodeURIComponent(id)}`), {
           method: isNew ? "POST" : "PUT", headers: { "Content-Type": "application/json" },
           body: JSON.stringify(obj),
         })
         if (!res.ok) { setError(await res.text()); return }
         nextRuleIds = [...new Set([...draft.rule_ids, id])]
+        nextCustomRuleIds = [...new Set([...draft.custom_rule_ids, id])]
         setMsg("自定义规则已保存并加入本组")
       } else {
         const name = customEdit.name.trim()
@@ -260,15 +321,16 @@ export function GroupsPanel() {
         })
         if (!res.ok) { setError(await res.text()); return }
         nextScripts = [...new Set([...draft.scripts, name])]
+        nextCustomScripts = [...new Set([...draft.custom_scripts, name])]
         setMsg("自定义脚本已保存并加入本组")
       }
-      setDraft((d) => ({ ...d, rule_ids: nextRuleIds, scripts: nextScripts }))
+      setDraft((d) => ({ ...d, rule_ids: nextRuleIds, scripts: nextScripts, custom_rule_ids: nextCustomRuleIds, custom_scripts: nextCustomScripts }))
       // 立即把新引用回写到组, 避免取消编辑后留下无归属的自定义规则/脚本。
       const g = groups.find((x) => x.id === editing)
       if (g) {
         await fetch(apiURL(`/api/groups/${editing}`), {
           method: "PUT", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...g, rule_ids: nextRuleIds, scripts: nextScripts }),
+          body: JSON.stringify({ ...g, rule_ids: nextRuleIds, scripts: nextScripts, custom_rule_ids: nextCustomRuleIds, custom_scripts: nextCustomScripts }),
         })
       }
       setCustomEdit(null)
@@ -282,9 +344,21 @@ export function GroupsPanel() {
     try {
       const res = await fetch(apiURL(kind === "rule" ? `/api/rules/${encodeURIComponent(id)}` : `/api/scripts/${encodeURIComponent(id)}`), { method: "DELETE" })
       if (!res.ok && res.status !== 204) { setError(await res.text()); return }
-      setDraft((d) => kind === "rule"
-        ? { ...d, rule_ids: d.rule_ids.filter((x) => x !== id) }
-        : { ...d, scripts: d.scripts.filter((x) => x !== id) })
+      const next = {
+        rule_ids: draft.rule_ids.filter((x) => x !== id),
+        scripts: draft.scripts.filter((x) => x !== id),
+        custom_rule_ids: draft.custom_rule_ids.filter((x) => x !== id),
+        custom_scripts: draft.custom_scripts.filter((x) => x !== id),
+      }
+      setDraft((d) => ({ ...d, ...next }))
+      // 同步回写组, 避免重开编辑器后归属与引用还在
+      const g = groups.find((x) => x.id === editing)
+      if (g) {
+        await fetch(apiURL(`/api/groups/${editing}`), {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...g, ...next }),
+        })
+      }
       await loadRefs(); await load()
     } catch (e) { setError(e instanceof Error ? e.message : "删除失败") }
     finally { setBusy(false) }
@@ -297,6 +371,27 @@ export function GroupsPanel() {
 
   const enabledCount = groups.filter((g) => g.enabled).length
   const totalIssues = groups.reduce((n, g) => n + (g.errors?.length ?? 0), 0)
+  const deviceOptions = useMemo(() => mergeDevices(knownDevices, lanDevices), [knownDevices, lanDevices])
+  // 归属集合: 由各需求组显式登记的 custom_rule_ids/custom_scripts 汇总而成,
+  // 并兼容旧版仅靠 grp- 前缀命名的自定义条目(迁移用)。名字不再决定来源。
+  const ownedRuleIds = useMemo(() => {
+    const s = new Set<string>()
+    for (const g of groups) {
+      for (const id of g.custom_rule_ids ?? []) s.add(id)
+      for (const id of g.rule_ids ?? []) if (id.startsWith("grp-")) s.add(id)
+    }
+    for (const id of draft.custom_rule_ids) s.add(id)
+    return s
+  }, [groups, draft.custom_rule_ids])
+  const ownedScriptNames = useMemo(() => {
+    const s = new Set<string>()
+    for (const g of groups) {
+      for (const n of g.custom_scripts ?? []) s.add(n)
+      for (const n of g.scripts ?? []) if (n.startsWith("grp-")) s.add(n)
+    }
+    for (const n of draft.custom_scripts) s.add(n)
+    return s
+  }, [groups, draft.custom_scripts])
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="groups-panel">
@@ -336,8 +431,8 @@ export function GroupsPanel() {
                 {g.enabled ? <Check className="h-3 w-3" /> : null}
               </button>
               <span className="text-xs font-semibold text-foreground">{g.name || g.id}</span>
-              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">公共规则 {g.rule_ids?.filter((x) => !x.startsWith("grp-")).length ?? 0}</span>
-              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">自定义 {g.rule_ids?.filter((x) => x.startsWith("grp-")).length ?? 0}</span>
+              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">公共规则 {g.rule_ids?.filter((x) => !ownedRuleIds.has(x)).length ?? 0}</span>
+              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">自定义 {g.rule_ids?.filter((x) => ownedRuleIds.has(x)).length ?? 0}</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">脚本 {g.scripts?.length ?? 0}</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">设备 {g.devices?.length ?? 0}（空=全部）</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">域名 {g.domain_mode === "only" ? `仅 ${g.domains?.length ?? 0} 个` : "全部"}</span>
@@ -368,8 +463,9 @@ export function GroupsPanel() {
                 <Editor
                   groupId={g.id} draft={draft} setDraft={setDraft}
                   rules={visibleRules} allRules={rules} scripts={scripts}
-                  devices={knownDevices} deviceInput={deviceInput} setDeviceInput={setDeviceInput}
+                  devices={deviceOptions} deviceInput={deviceInput} setDeviceInput={setDeviceInput}
                   ruleSearch={ruleSearch} setRuleSearch={setRuleSearch}
+                  ownedRuleIds={ownedRuleIds} ownedScriptNames={ownedScriptNames}
                   busy={busy} onSave={() => void save()} onCancel={() => void cancelEdit()}
                   onNewRule={() => openCustomRule()} onEditRule={(r) => openCustomRule(r)}
                   onDelRule={(id) => void deleteCustom("rule", id)}
@@ -391,8 +487,13 @@ export function GroupsPanel() {
             </div>
             {customEdit.kind === "rule" ? (
               <>
-                <p className="mb-2 text-[11px] text-muted-foreground">这条规则归本需求组所有，可在组内或「规则库」修改；完整 JSON 可改任意字段。</p>
-                <textarea className="h-80 w-full resize-y rounded border border-border bg-background/50 p-2 font-mono text-[11px] text-foreground" value={customEdit.json}
+                <p className="mb-2 text-[11px] text-muted-foreground">这条规则归本需求组所有，可在组内或「规则库」修改；描述会显示在规则库卡片上。</p>
+                <label className="mb-1 block text-[11px] text-muted-foreground">规则描述（说明这条规则做什么）</label>
+                <input className="nl-set-input mb-3 h-8 w-full" placeholder="例如：把学信网学籍里的学校名改成上海大学"
+                  value={customEdit.descr}
+                  onChange={(e) => setCustomEdit({ ...customEdit, descr: e.target.value })} data-testid="groups-custom-rule-descr" />
+                <label className="mb-1 block text-[11px] text-muted-foreground">完整规则 JSON（可改任意字段，保存时会把上面的描述写回 description）</label>
+                <textarea className="h-64 w-full resize-y rounded border border-border bg-background/50 p-2 font-mono text-[11px] text-foreground" value={customEdit.json}
                   onChange={(e) => setCustomEdit({ ...customEdit, json: e.target.value })} data-testid="groups-custom-rule-json" />
               </>
             ) : (
@@ -429,6 +530,8 @@ type EditorProps = {
   setDeviceInput: (s: string) => void
   ruleSearch: string
   setRuleSearch: (s: string) => void
+  ownedRuleIds: Set<string>
+  ownedScriptNames: Set<string>
   busy: boolean
   onSave: () => void
   onCancel: () => void
@@ -442,11 +545,21 @@ type EditorProps = {
 
 function Editor(p: EditorProps) {
   const { draft, setDraft } = p
+  const [deviceFilter, setDeviceFilter] = useState("")
   const prefix = customPrefix(p.groupId)
-  const customRuleIds = draft.rule_ids.filter((id) => id.startsWith(prefix))
-  const customScriptNames = draft.scripts.filter((n) => n.startsWith(prefix))
-  const publicSelected = draft.rule_ids.filter((id) => !id.startsWith(prefix))
-  const publicScripts = p.scripts.filter((n) => !n.startsWith(prefix))
+  // 来源按显式归属判定, 不按 ID/文件名前缀 —— 用户给自定义规则起任意可读名字也照样归类。
+  // 前缀仅作旧数据兜底(grp- 且归属未登记时仍认作自定义)。
+  const isCustomRule = (id: string) => p.ownedRuleIds.has(id) || id.startsWith(prefix)
+  const isCustomScript = (n: string) => p.ownedScriptNames.has(n) || n.startsWith(prefix)
+  const customRuleIds = draft.rule_ids.filter(isCustomRule)
+  const customScriptNames = draft.scripts.filter(isCustomScript)
+  const publicSelected = draft.rule_ids.filter((id) => !isCustomRule(id))
+  const publicScripts = p.scripts.filter((n) => !isCustomScript(n))
+  const shownDevices = useMemo(() => {
+    const q = deviceFilter.trim().toLowerCase()
+    const list = q ? p.devices.filter((d) => `${d.ip} ${d.mac} ${d.name}`.toLowerCase().includes(q)) : p.devices
+    return list.slice(0, 200)
+  }, [p.devices, deviceFilter])
 
   function addDeviceByIP() {
     const ip = p.deviceInput.trim()
@@ -475,7 +588,7 @@ function Editor(p: EditorProps) {
         </div>
         <div className="grid max-h-40 grid-cols-1 gap-1.5 overflow-auto md:grid-cols-2" data-testid="groups-editor-rules">
           {p.rules.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">规则库为空，去「规则库」新增。</p> : null}
-          {p.rules.filter((r) => !r.id.startsWith(prefix)).map((r) => (
+          {p.rules.filter((r) => !isCustomRule(r.id)).map((r) => (
             <label key={r.id} className="flex cursor-pointer items-start gap-1.5 rounded border border-border bg-background/40 px-1.5 py-1 hover:bg-primary/5">
               <input type="checkbox" className="mt-0.5" checked={draft.rule_ids.includes(r.id)}
                 onChange={() => setDraft({ ...draft, rule_ids: toggleIn(draft.rule_ids, r.id) })} data-testid={`groups-rule-${r.id}`} />
@@ -495,7 +608,7 @@ function Editor(p: EditorProps) {
       <div>
         <div className="mb-1 flex items-center gap-2">
           <span className="w-20 text-[11px] text-muted-foreground">② 自定义规则</span>
-          <span className="text-[10px] text-muted-foreground">本组私有，可在这里新增与修改</span>
+          <span className="text-[10px] text-muted-foreground">本组私有，可在这里新增、修改、删除（含自定义名字）</span>
           <Button size="xs" variant="outline" onClick={p.onNewRule} data-testid="groups-new-custom-rule"><Plus className="h-3 w-3" /> 新增</Button>
         </div>
         <div className="rounded border border-border bg-background/40 p-1.5" data-testid="groups-custom-rules">
@@ -505,7 +618,7 @@ function Editor(p: EditorProps) {
             return (
               <div key={id} className="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
                 <span className="break-all font-mono text-[10px] text-foreground">{id}</span>
-                <span className="truncate text-[10px] text-muted-foreground">{r ? ruleSummary(r) : "（规则库里已不存在）"}</span>
+                <span className="truncate text-[10px] text-muted-foreground">{r ? `描述：${r.description?.trim() || ruleSummary(r)}` : "（规则库里已不存在）"}</span>
                 <div className="ml-auto flex items-center gap-1">
                   {r ? <Button size="icon-xs" variant="ghost" onClick={() => p.onEditRule(r)} data-testid={`groups-edit-rule-${id}`}><Pencil className="h-3 w-3" /></Button> : null}
                   <Button size="icon-xs" variant="ghost" onClick={() => p.onDelRule(id)} data-testid={`groups-del-rule-${id}`}><Trash2 className="h-3 w-3" /></Button>
@@ -550,7 +663,12 @@ function Editor(p: EditorProps) {
       <div>
         <div className="mb-1 flex items-center gap-2">
           <span className="w-20 text-[11px] text-muted-foreground">④ 抓取设备</span>
-          <span className="text-[10px] text-muted-foreground">不选 = 全部设备；可勾选已知设备，也可直接填 IP</span>
+          <span className="text-[10px] text-muted-foreground">在线设备 {p.devices.length} 台{deviceFilter ? `，匹配 ${shownDevices.length} 台` : ""}；不选 = 全部设备</span>
+          <input className="nl-set-input h-7 w-48" placeholder="搜索 IP / 名称 / MAC" value={deviceFilter}
+            onChange={(e) => setDeviceFilter(e.target.value)} data-testid="groups-device-filter" />
+          <Button size="xs" variant="ghost" onClick={() => { settingsAction("refresh-devices"); requestSettings() }} data-testid="groups-devices-refresh">
+            <RefreshCw className="h-3 w-3" /> 刷新在线设备
+          </Button>
           <Button size="xs" variant="ghost" onClick={() => setDraft({ ...draft, devices: [] })} data-testid="groups-devices-all">清空（全部设备）</Button>
         </div>
         <div className="mb-1.5 flex items-center gap-2">
@@ -561,7 +679,7 @@ function Editor(p: EditorProps) {
           <span className="text-[10px] text-muted-foreground">已选 {draft.devices.length} 台</span>
         </div>
         <div className="max-h-28 overflow-auto rounded border border-border bg-background/40 p-1.5" data-testid="groups-editor-devices">
-          {p.devices.map((d) => {
+          {shownDevices.map((d) => {
             const k = deviceKey(d)
             const on = draft.devices.some((x) => deviceKey(x) === k)
             return (

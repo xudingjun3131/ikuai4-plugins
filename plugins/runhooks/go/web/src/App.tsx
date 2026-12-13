@@ -143,7 +143,7 @@ function App() {
           <div className="nl-rc-wrap" data-testid="view-rules">
             <div className="nl-deck-sub">
               <span className="nl-deck-sub-label">规则库</span>
-              <span className="nl-deck-sub-hint">规则与脚本都是卡片：写描述、点开看详情、可编辑、可选入需求组；订阅生成的规则只读</span>
+              <span className="nl-deck-sub-hint">规则与脚本都是卡片：写描述、点开看详情、可编辑；卡片只读显示被哪些需求组选中，选规则去「需求组」</span>
             </div>
             <div className="nl-rc-body">
               <RuleLibraryPanel />
