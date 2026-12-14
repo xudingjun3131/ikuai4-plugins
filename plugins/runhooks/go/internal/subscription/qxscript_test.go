@@ -16,7 +16,7 @@ $done({body: JSON.stringify(obj)});`
 	for _, want := range []string{
 		"function onResponse(flow)",
 		`var __re = new RegExp("^https?://api\\.example\\.com/vip");`,
-		"if (!__re.test(flow.request.url || \"\")) return;",
+		"if (flow.request && !__re.test(flow.request.url || \"\")) return;",
 		"flow.response.body = JSON.stringify(obj); return;",
 	} {
 		if !strings.Contains(js, want) {

@@ -415,6 +415,15 @@ func (p *Parsed) parseRuleLine(s string, lineNo int) {
 		return
 	}
 	typ := strings.ToUpper(parts[0])
+	// Surge/Loon 常用 HOST-* 别名, 等价于 DOMAIN-*(admin 2026-12-14 kuwo-unlock.conf)
+	switch typ {
+	case "HOST-SUFFIX":
+		typ = "DOMAIN-SUFFIX"
+	case "HOST":
+		typ = "DOMAIN"
+	case "HOST-KEYWORD":
+		typ = "DOMAIN-KEYWORD"
+	}
 	val := parts[1]
 	policy := ""
 	if len(parts) >= 3 {
@@ -522,8 +531,13 @@ func parseSurge(raw string) *Parsed {
 			// Surge 模块 / Loon 插件: ^pattern$ 302 target 或 header 改写
 			p.parseRewriteLine(s, lineNo)
 		case "script":
-			// name = type=http-response,pattern=^...,script-path=xxx.js,requires-body=true
-			if _, v, ok := strings.Cut(s, "="); ok {
+			// Surge 写法: http-response <regex> script-path=<url>, requires-body=true, tag=...
+			// (与 QuanX 的 name = type=http-response,pattern=...,script-path=... 并列)
+			if pat, sp, kind, ok := surgeScriptLine(s); ok {
+				p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: "script-" + kind, Value: sp, Line: lineNo, Raw: s})
+				p.Scripts = append(p.Scripts, Script{Name: scriptName(sp), Kind: kind, URL: scriptURL(sp), Line: lineNo})
+			} else if _, v, ok2 := strings.Cut(s, "="); ok2 {
+				// name = type=http-response,pattern=^...,script-path=xxx.js,requires-body=true
 				kv := map[string]string{}
 				for _, part := range strings.Split(v, ",") {
 					if k, val, ok := strings.Cut(part, "="); ok {
@@ -553,6 +567,8 @@ func parseSurge(raw string) *Parsed {
 				}
 				p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: "script-" + kind, Value: sp, Line: lineNo, Raw: s})
 				p.Scripts = append(p.Scripts, Script{Name: scriptName(sp), Kind: kind, URL: scriptURL(sp), Line: lineNo})
+			} else {
+				p.skip(s, lineNo, "Script 段格式不识别")
 			}
 		case "map local":
 			f := strings.Fields(s)
@@ -652,6 +668,49 @@ func parseList(raw string) *Parsed {
 		p.skip(s, lineNo, "无法识别为域名或 IP")
 	}
 	return p
+}
+
+// surgeScriptLine 解析 Surge [Script] 段的一行:
+// http-response <regex> script-path=<url>, requires-body=true, timeout=60, tag=...
+// 返回 (pattern, scriptURL, kind, ok)。pattern 里常含 \( \) \d \= 等转义与括号,
+// 不能用逗号切分; 以 "script-path=" 为锚点, 前半段取首个 token 作类型、其余作 pattern。
+func surgeScriptLine(s string) (string, string, string, bool) {
+	i := strings.Index(s, "script-path=")
+	if i < 0 {
+		return "", "", "", false
+	}
+	head := strings.TrimSpace(s[:i])
+	j := strings.IndexAny(head, " \t")
+	if j < 0 {
+		return "", "", "", false
+	}
+	typ := strings.ToLower(head[:j])
+	pat := strings.TrimSpace(head[j:])
+	if pat == "" {
+		return "", "", "", false
+	}
+	var kind string
+	switch typ {
+	case "http-response":
+		kind = "response-body"
+	case "http-request":
+		kind = "request-body"
+	case "http-response-header":
+		kind = "response-header"
+	case "http-request-header":
+		kind = "request-header"
+	default:
+		return "", "", "", false
+	}
+	tail := s[i+len("script-path="):]
+	if k := strings.IndexAny(tail, ", \t"); k >= 0 {
+		tail = tail[:k]
+	}
+	sp := strings.TrimSpace(tail)
+	if sp == "" {
+		return "", "", "", false
+	}
+	return pat, sp, kind, true
 }
 
 func isKnownRuleType(t string) bool {

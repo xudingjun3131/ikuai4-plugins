@@ -2,6 +2,8 @@ package subscription
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -796,23 +798,47 @@ func (m *Manager) applyAll() {
 		}
 	}
 
-	// 3) scripts/sub-*.js(先删旧的 sub-* 再写新的)
+	// 3) scripts/sub-*.js
+	// [local-edit] 记住每次生成的内容哈希: 订阅重新解析时, 若当前文件与上次生成
+	// 的不一致, 说明用户在规则库里本地编辑过 -> 保留本地版本, 不静默覆盖。
 	if scriptsDir != "" {
-		if entries, err := os.ReadDir(scriptsDir); err == nil {
-			for _, e := range entries {
-				if !e.IsDir() && strings.HasPrefix(e.Name(), "sub-") && strings.HasSuffix(e.Name(), ".js") {
-					_ = os.Remove(filepath.Join(scriptsDir, e.Name()))
-				}
-			}
-		}
+		genPath := filepath.Join(m.dataDir, "script-gen.json")
+		prev := loadScriptGen(genPath)
+		next := map[string]string{}
+		want := map[string]bool{}
 		for _, it := range items {
 			sc, _ := adaptScripts(it.pars, it.id)
 			for _, s := range sc {
-				if err := os.WriteFile(filepath.Join(scriptsDir, s.FileName), []byte(s.Source), 0o600); err != nil {
-					m.log.Error("write sub script", "file", s.FileName, "err", err)
+				want[s.FileName] = true
+				path := filepath.Join(scriptsDir, s.FileName)
+				if cur, err := os.ReadFile(path); err == nil {
+					if baseline, ok := prev[s.FileName]; ok && baseline != "" && hashBytes(cur) != baseline {
+						next[s.FileName] = hashBytes(cur)
+						if m.log != nil {
+							m.log.Warn("订阅脚本已被本地编辑, 刷新时保留本地版本", "file", s.FileName)
+						}
+						continue
+					}
+				}
+				if err := os.WriteFile(path, []byte(s.Source), 0o600); err != nil {
+					if m.log != nil {
+						m.log.Error("write sub script", "file", s.FileName, "err", err)
+					}
+					continue
+				}
+				next[s.FileName] = hashText(s.Source)
+			}
+		}
+		// 删除本次不再生成的 sub-*.js
+		if entries, err := os.ReadDir(scriptsDir); err == nil {
+			for _, e := range entries {
+				name := e.Name()
+				if !e.IsDir() && strings.HasPrefix(name, "sub-") && strings.HasSuffix(name, ".js") && !want[name] {
+					_ = os.Remove(filepath.Join(scriptsDir, name))
 				}
 			}
 		}
+		_ = saveScriptGen(genPath, next)
 	}
 
 	// 4) 发布本次启用订阅的只读匹配快照，再热生效。
@@ -826,6 +852,33 @@ func (m *Manager) applyAll() {
 	if m.OnScopeChanged != nil {
 		m.OnScopeChanged()
 	}
+}
+
+func hashBytes(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+func hashText(s string) string { return hashBytes([]byte(s)) }
+
+// loadScriptGen / saveScriptGen 记录订阅脚本「本次生成内容」的哈希,
+// 用于区分「源站内容变了」与「用户本地编辑了」。
+func loadScriptGen(path string) map[string]string {
+	out := map[string]string{}
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) == 0 {
+		return out
+	}
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func saveScriptGen(path string, m map[string]string) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o600)
 }
 
 func (m *Manager) writeSubScope(patch ScopePatch) error {

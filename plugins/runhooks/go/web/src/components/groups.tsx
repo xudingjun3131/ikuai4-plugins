@@ -644,7 +644,7 @@ function Editor(p: EditorProps) {
               <input type="checkbox" checked={draft.scripts.includes(n)}
                 onChange={() => setDraft({ ...draft, scripts: toggleIn(draft.scripts, n) })} data-testid={`groups-script-${n}`} />
               <span className="font-mono text-[10px] text-foreground">{n}</span>
-              {n.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300">订阅生成</span> : <span className="text-[10px] text-muted-foreground">公共 · 去规则库改</span>}
+              {n.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300">订阅生成 · 规则库可编辑</span> : <span className="text-[10px] text-muted-foreground">公共 · 去规则库改</span>}
             </label>
           ))}
           {customScriptNames.map((n) => (

@@ -61,11 +61,16 @@ func ConvertQXScript(src, kind, pattern string) (string, []string) {
 	b.WriteString("// [runhooks] 订阅脚本自动转换(QuanX → 引擎)\n")
 	if pattern != "" {
 		b.WriteString("var __re = new RegExp(" + jsString(pattern) + ");\n")
-		b.WriteString("if (!__re.test(flow.request.url || \"\")) return;\n")
 	}
 	b.WriteString("function __noop(){}\n")
 	b.WriteString("var __prefs = { valueForKey: function(){ return \"\"; }, setValueForKey: function(){}, removeValueForKey: function(){} };\n")
 	b.WriteString("function " + fnName + "(flow) {\n")
+	// [P0] 入口守卫必须写在 phase 函数体内: 顶层 return 是非法 JS(goja 报
+	// Illegal return statement), 且顶层引用 flow 也一定是 ReferenceError。
+	// 之前守卫在 function 之前, 整段脚本编译失败 → 订阅脚本从未真正执行。
+	if pattern != "" {
+		b.WriteString("	if (flow.request && !__re.test(flow.request.url || \"\")) return;\n")
+	}
 	b.WriteString(out)
 	if !strings.HasSuffix(strings.TrimSpace(out), "}") {
 		b.WriteString("\n")

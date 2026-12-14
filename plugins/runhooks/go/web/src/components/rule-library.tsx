@@ -329,7 +329,7 @@ export function RuleLibraryPanel() {
                 <div key={c.key} className="rounded-lg border border-border bg-card/60 p-2.5" data-testid={`rl-card-${s.name}`}>
                   <div className="flex items-center gap-1.5">
                     <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">脚本</span>
-                    {s.name.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">订阅生成</span> : null}
+                    {s.name.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">订阅生成 · 可编辑</span> : null}
                     {ownedScriptNames.has(s.name) ? <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">需求组自定义</span> : null}
                     <button type="button" className="ml-auto rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground" onClick={() => void openDetail(c)} data-testid={`rl-open-${s.name}`}>
                       <Eye className="inline h-2.5 w-2.5" /> 详情/编辑
@@ -382,10 +382,15 @@ export function RuleLibraryPanel() {
                 <input className="nl-set-input mb-3 h-8 w-full" placeholder="例如 grp-xxx-myrule.js" value={detail.script.name}
                   onChange={(e) => setDetail({ ...detail, script: { ...detail.script, name: e.target.value } })} data-testid="rl-script-name" />
                 <label className="mb-1 block text-[11px] text-muted-foreground">开头写 // 描述：… 会作为卡片描述</label>
+                {detail.script.name.startsWith("sub-") ? (
+                  <p className="mb-2 rounded border border-sky-500/50 bg-sky-500/10 px-2 py-1.5 text-[11px] text-sky-700 dark:text-sky-300" data-testid="rl-subscript-note">
+                    订阅生成的脚本可直接编辑并热重载；之后「重新解析」订阅会保留你的本地修改（如要恢复源站版本，删掉本条订阅再重新添加）。
+                  </p>
+                ) : null}
                 <textarea className="h-72 w-full resize-y rounded border border-border bg-background/50 p-2 font-mono text-[11px] text-foreground" value={raw} onChange={(e) => setRaw(e.target.value)} data-testid="rl-script-content" />
                 <div className="mt-3 flex items-center gap-2">
-                  <Button size="sm" disabled={busy || detail.script.name.startsWith("sub-")} onClick={() => void saveScript()} data-testid="rl-save"><Save className="mr-1 h-3 w-3" /> 保存并热重载</Button>
-                  {detail.script.name && !detail.script.name.startsWith("sub-") ? (
+                  <Button size="sm" disabled={busy} onClick={() => void saveScript()} data-testid="rl-save"><Save className="mr-1 h-3 w-3" /> 保存并热重载</Button>
+                  {detail.script.name ? (
                     <Button size="xs" variant="ghost" onClick={() => void del()} data-testid="rl-del"><Trash2 className="h-3 w-3" /> 删除</Button>
                   ) : null}
                 </div>

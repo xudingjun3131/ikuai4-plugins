@@ -97,8 +97,10 @@ func (r *Runner) Timeout() time.Duration {
 }
 
 type namedScript struct {
-	name string
-	src  string
+	name       string
+	src        string
+	prog       *goja.Program // 预编译, 避免每个 flow 重新解析大脚本
+	compileErr error
 }
 
 // NewRunner loads scripts from dataDir/scripts (creates dir if missing).
@@ -134,7 +136,10 @@ func (r *Runner) Reload() error {
 		if err != nil {
 			return fmt.Errorf("script: read %s: %w", e.Name(), err)
 		}
-		list = append(list, namedScript{name: e.Name(), src: string(b)})
+		// [compile-cache] goja.Compile 一次, 之后每个 flow 用 RunProgram 复用字节码。
+		// 订阅脚本可达数百 KB(BaiduCloud/kuwo), 每请求重新解析会在 100ms 预算内超时。
+		prog, cerr := goja.Compile(e.Name(), string(b), false)
+		list = append(list, namedScript{name: e.Name(), src: string(b), prog: prog, compileErr: cerr})
 	}
 	r.mu.Lock()
 	r.scripts = list
@@ -221,7 +226,15 @@ func (r *Runner) runPhase(s namedScript, phase string, req *flowReq, resp *flowR
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := vm.RunString(s.src)
+		if s.prog == nil {
+			cerr := s.compileErr
+			if cerr == nil {
+				cerr = fmt.Errorf("预编译失败")
+			}
+			done <- fmt.Errorf("%s load: %w", s.name, cerr)
+			return
+		}
+		_, err := vm.RunProgram(s.prog)
 		if err != nil {
 			done <- fmt.Errorf("%s load: %w", s.name, err)
 			return
