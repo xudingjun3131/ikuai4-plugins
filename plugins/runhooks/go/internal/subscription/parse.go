@@ -531,9 +531,20 @@ func parseSurge(raw string) *Parsed {
 			// Surge 模块 / Loon 插件: ^pattern$ 302 target 或 header 改写
 			p.parseRewriteLine(s, lineNo)
 		case "script":
-			// Surge 写法: http-response <regex> script-path=<url>, requires-body=true, tag=...
-			// (与 QuanX 的 name = type=http-response,pattern=...,script-path=... 并列)
-			if pat, sp, kind, ok := surgeScriptLine(s); ok {
+			// 有些 conf 把 rewrite 行与 hostname 也塞进 [Script] 段(dxyk.conf), 宽容处理
+			if k, v, ok0 := strings.Cut(s, "="); ok0 && strings.EqualFold(strings.TrimSpace(k), "hostname") {
+				for _, part := range splitCSVLine(v) {
+					for _, h := range strings.Fields(part) {
+						if h != "" && !(strings.HasPrefix(h, "%") && strings.HasSuffix(h, "%")) {
+							p.MitmHosts = append(p.MitmHosts, h)
+						}
+					}
+				}
+			} else if hasScriptAction(s) {
+				p.parseRewriteLine(s, lineNo)
+				// Surge 写法: http-response <regex> script-path=<url>, requires-body=true, tag=...
+				// (与 QuanX 的 name = type=http-response,pattern=...,script-path=... 并列)
+			} else if pat, sp, kind, ok := surgeScriptLine(s); ok {
 				p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: "script-" + kind, Value: sp, Line: lineNo, Raw: s})
 				p.Scripts = append(p.Scripts, Script{Name: scriptName(sp), Kind: kind, URL: scriptURL(sp), Line: lineNo})
 			} else if _, v, ok2 := strings.Cut(s, "="); ok2 {
@@ -631,10 +642,56 @@ func parseStOverride(raw string) *Parsed {
 
 func parseList(raw string) *Parsed {
 	p := &Parsed{Format: string(FormatList)}
+	// [non-sub] JS 脚本原文 / QuantumultX TASK 任务集 JSON 不是订阅配置。
+	// 给一条明确提示, 别把每行代码都报成「无法识别为域名或 IP」(media-check.js 有 427 行)。
+	if looksLikeScriptOrTask(raw) {
+		p.skip("", 1, "该文件是 JS 脚本或 TASK 任务集 JSON，不是订阅配置；请在规则库用「新增脚本」导入")
+		return p
+	}
+	inBlock := false
 	for i, ln := range strings.Split(raw, "\n") {
 		lineNo := i + 1
-		s := strings.TrimSpace(ln)
+		// UTF-8 BOM 会让 #!name 元数据头连注释都算不上
+		s := strings.TrimSpace(strings.TrimPrefix(ln, "\ufeff"))
+		if s == "" {
+			continue
+		}
+		if inBlock {
+			if strings.Contains(s, "*/") {
+				inBlock = false
+			}
+			continue
+		}
+		if strings.HasPrefix(s, "/*") {
+			if !strings.Contains(s, "*/") {
+				inBlock = true
+			}
+			continue
+		}
 		if isComment(s) {
+			continue
+		}
+		// 模块片段顶层的 MITM 声明: hostname = a.com, *.b.com
+		if k, v, ok := strings.Cut(s, "="); ok && strings.EqualFold(strings.TrimSpace(k), "hostname") {
+			for _, part := range splitCSVLine(v) {
+				for _, h := range strings.Fields(part) {
+					if h == "" || (strings.HasPrefix(h, "%") && strings.HasSuffix(h, "%")) {
+						continue
+					}
+					p.MitmHosts = append(p.MitmHosts, h)
+				}
+			}
+			continue
+		}
+		// 空格分隔的 Surge/Loon 规则行: DOMAIN xxx REJECT / DOMAIN xxx url REJECT
+		if f := strings.Fields(s); len(f) >= 2 && isKnownRuleType(strings.ToUpper(f[0])) {
+			policy := "PROXY"
+			for _, tok := range f[2:] {
+				if strings.EqualFold(tok, "REJECT") {
+					policy = "REJECT"
+				}
+			}
+			p.parseRuleLine(f[0]+","+f[1]+","+policy, lineNo)
 			continue
 		}
 		// TYPE,VALUE,POLICY 规则行(无段头的 QuanX/Surge 规则混在纯列表里)
@@ -642,19 +699,10 @@ func parseList(raw string) *Parsed {
 			p.parseRuleLine(s, lineNo)
 			continue
 		}
-		// QX/Loon 重写合集常无段头, 直接是 ^pattern$ url 302 target / ^pattern$ 302 target
+		// QX/Loon 重写合集常无段头; 正则里可能含空格, 用 " url " 锚点切
 		if strings.HasPrefix(s, "^") || strings.HasPrefix(s, "(") {
-			f := strings.Fields(s)
-			if len(f) >= 2 {
-				act := strings.ToLower(f[1])
-				switch {
-				case act == "url", act == "302", act == "301", act == "307",
-					strings.HasPrefix(act, "reject"), strings.HasPrefix(act, "script-"),
-					strings.HasPrefix(act, "header"), act == "echo-response",
-					act == "request-body", act == "response-body":
-					p.parseRewriteLine(s, lineNo)
-					continue
-				}
+			if p.listRewrite(s, lineNo) {
+				continue
 			}
 		}
 		if ip, ok := ipFromLine(s); ok {
@@ -670,6 +718,73 @@ func parseList(raw string) *Parsed {
 	return p
 }
 
+// listRewrite 解析无段头的重写行, 处理正则内含空格与 QuanX 的 _ 占位符。
+func (p *Parsed) listRewrite(s string, lineNo int) bool {
+	if idx := strings.Index(s, " url "); idx > 0 {
+		pat := strings.TrimSpace(s[:idx])
+		rest := strings.TrimSpace(s[idx+len(" url "):])
+		fs := strings.Fields(rest)
+		if len(fs) == 0 {
+			return false
+		}
+		act := strings.ToLower(fs[0])
+		val := strings.TrimSpace(strings.TrimPrefix(rest, fs[0]))
+		switch {
+		case strings.HasPrefix(act, "reject"):
+			p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: "reject", Value: act, Line: lineNo, Raw: s})
+		case strings.HasPrefix(act, "script-"):
+			p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: act, Value: val, Line: lineNo, Raw: s})
+			p.Scripts = append(p.Scripts, Script{Name: scriptName(val), Kind: strings.TrimPrefix(act, "script-"), URL: scriptURL(val), Line: lineNo})
+		case act == "302", act == "301", act == "307":
+			p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: "redirect", Value: act + " " + val, Line: lineNo, Raw: s})
+		default:
+			p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: "url", Value: rest, Line: lineNo, Raw: s})
+		}
+		return true
+	}
+	f := strings.Fields(s)
+	if len(f) < 2 {
+		return false
+	}
+	// QuanX rewrite_local: <regex> _ reject
+	if f[1] == "_" && len(f) >= 3 {
+		act := strings.ToLower(f[2])
+		if strings.HasPrefix(act, "reject") || strings.HasPrefix(act, "script-") {
+			p.parseRewriteLine(f[0]+" "+strings.Join(f[2:], " "), lineNo)
+			return true
+		}
+	}
+	act := strings.ToLower(f[1])
+	switch {
+	case act == "url", act == "302", act == "301", act == "307",
+		strings.HasPrefix(act, "reject"), strings.HasPrefix(act, "script-"),
+		strings.HasPrefix(act, "header"), act == "echo-response",
+		act == "request-body", act == "response-body":
+		p.parseRewriteLine(s, lineNo)
+		return true
+	}
+	return false
+}
+
+// looksLikeScriptOrTask 识别「不是订阅配置」的 JS 脚本原文与 QX TASK 任务集 JSON。
+func looksLikeScriptOrTask(raw string) bool {
+	head := raw
+	if len(head) > 2048 {
+		head = head[:2048]
+	}
+	low := strings.ToLower(head)
+	if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(head, "\ufeff")), "{") && strings.Contains(low, `"task"`) {
+		return true
+	}
+	score := 0
+	for _, k := range []string{"const ", "function ", "$done(", "var ", "let ", "=>", "$response", "//event-interaction", "$persistentstore"} {
+		if strings.Contains(low, k) {
+			score++
+		}
+	}
+	return score >= 2
+}
+
 // surgeScriptLine 解析 Surge [Script] 段的一行:
 // http-response <regex> script-path=<url>, requires-body=true, timeout=60, tag=...
 // 返回 (pattern, scriptURL, kind, ok)。pattern 里常含 \( \) \d \= 等转义与括号,
@@ -680,14 +795,20 @@ func surgeScriptLine(s string) (string, string, string, bool) {
 		return "", "", "", false
 	}
 	head := strings.TrimSpace(s[:i])
-	j := strings.IndexAny(head, " \t")
+	j := strings.IndexAny(head, " 	")
+	var typ, pat string
 	if j < 0 {
-		return "", "", "", false
+		// "generic script-path=..." 这类没有 pattern 的段内行
+		typ = strings.ToLower(head)
+	} else {
+		typ = strings.ToLower(head[:j])
+		pat = strings.TrimSpace(head[j:])
 	}
-	typ := strings.ToLower(head[:j])
-	pat := strings.TrimSpace(head[j:])
 	if pat == "" {
-		return "", "", "", false
+		if typ != "generic" {
+			return "", "", "", false
+		}
+		pat = ".*"
 	}
 	var kind string
 	switch typ {
@@ -699,6 +820,9 @@ func surgeScriptLine(s string) (string, string, string, bool) {
 		kind = "response-header"
 	case "http-request-header":
 		kind = "request-header"
+	case "generic":
+		// Surge generic 脚本无 URL 守卫, 按响应体脚本处理并放宽 pattern
+		kind = "response-body"
 	default:
 		return "", "", "", false
 	}
