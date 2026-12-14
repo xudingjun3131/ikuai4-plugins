@@ -234,8 +234,21 @@ func (m *Manager) Add(rawURL, name string, format Format, intervalMin int) (Sub,
 	m.mu.Lock()
 	for _, s := range m.subs {
 		if s.URL == rawURL {
+			id := s.ID
 			m.mu.Unlock()
-			return Sub{}, fmt.Errorf("该订阅地址已存在(%s)", s.Name)
+			// [upsert] 同一地址再次导入不再报 400「该订阅地址已存在」:
+			// 直接对既有订阅重新解析并回读返回, 用户点「添加订阅」等同刷新(admin 2026-12-14)。
+			if err := m.Update(id); err != nil {
+				return Sub{}, err
+			}
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			for _, cur := range m.subs {
+				if cur.ID == id {
+					return cur, nil
+				}
+			}
+			return s, nil
 		}
 	}
 	sub := Sub{

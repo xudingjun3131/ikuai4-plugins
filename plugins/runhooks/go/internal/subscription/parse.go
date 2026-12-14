@@ -43,7 +43,47 @@ func DetectFormat(raw string) Format {
 	if hasMitm {
 		return FormatQuanX
 	}
+	// [module-snippet] Surge/QuanX 重写模块片段(如 yfamilys.com/rewrite/*.conf):
+	// 没有 [section] 段头, 只有 #!name 元数据头 + hostname = + 一行
+	// "<pattern> url script-response-body <js>"。按 Surge 解析(见 parseSurge 的顶层分支),
+	// 否则会被当纯域名列表, 每行都报「无法识别为域名或 IP」且生成 0 条规则(admin 2026-12-14)。
+	if isModuleRewriteSnippet(raw) {
+		return FormatSurge
+	}
 	return FormatList
+}
+
+// scriptActionKeywords 是重写行里脚本类动作的关键字(与 parseRewriteLine 的 case 对齐)。
+var scriptActionKeywords = []string{
+	"script-response-body", "script-request-body", "script-response-header", "script-request-header",
+	"script-echo-response", "script-analyze-response", "script-request-done", "script-response-done",
+}
+
+func hasScriptAction(s string) bool {
+	low := strings.ToLower(s)
+	for _, k := range scriptActionKeywords {
+		if strings.Contains(low, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// isModuleRewriteSnippet 要求「元数据头 + 脚本改写行」同时出现, 避免把普通域名列表
+// (注释里恰好提到脚本)误判成模块片段。
+func isModuleRewriteSnippet(raw string) bool {
+	hasMeta, hasScript := false, false
+	for _, ln := range strings.Split(raw, "\n") {
+		s := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(ln, "\ufeff")))
+		if strings.HasPrefix(s, "#!name=") || strings.HasPrefix(s, "#!desc=") ||
+			strings.HasPrefix(s, "#!homepage=") || strings.HasPrefix(s, "#!author=") || strings.HasPrefix(s, "#!icon=") {
+			hasMeta = true
+		}
+		if hasScriptAction(s) {
+			hasScript = true
+		}
+	}
+	return hasMeta && hasScript
 }
 
 // Parse 按 format 解析订阅原文(format=auto 时探测)。
@@ -438,7 +478,8 @@ func parseSurge(raw string) *Parsed {
 	section := ""
 	for i, ln := range strings.Split(raw, "\n") {
 		lineNo := i + 1
-		s := strings.TrimSpace(ln)
+		// UTF-8 BOM 常见于订阅文件开头; 不剥掉会让 #!name 元数据头被当成内容行。
+		s := strings.TrimSpace(strings.TrimPrefix(ln, "\ufeff"))
 		if s == "" || isComment(s) {
 			continue
 		}
@@ -447,6 +488,21 @@ func parseSurge(raw string) *Parsed {
 			continue
 		}
 		switch section {
+		case "":
+			// 模块片段把 hostname / 重写行直接写在顶层(无 [section])。
+			// 只认这两种, 其它杂项仍按原行为忽略, 不给既有 Surge 订阅新增告警。
+			if k, v, ok := strings.Cut(s, "="); ok && strings.EqualFold(strings.TrimSpace(k), "hostname") {
+				for _, part := range splitCSVLine(v) {
+					for _, h := range strings.Fields(part) {
+						if h == "" || (strings.HasPrefix(h, "%") && strings.HasSuffix(h, "%")) {
+							continue
+						}
+						p.MitmHosts = append(p.MitmHosts, h)
+					}
+				}
+			} else if hasScriptAction(s) {
+				p.parseRewriteLine(s, lineNo)
+			}
 		case "rule":
 			p.parseRuleLine(s, lineNo)
 		case "mitm":
