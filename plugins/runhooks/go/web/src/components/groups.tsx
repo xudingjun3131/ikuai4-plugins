@@ -55,7 +55,7 @@ type CustomEdit =
   | { kind: "script"; name: string; content: string }
   | null
 
-const EMPTY_DRAFT: Draft = { name: "", rule_ids: [], scripts: [], custom_rule_ids: [], custom_scripts: [], devices: [], domain_mode: "all", domains: "" }
+const EMPTY_DRAFT: Draft = { name: "", rule_ids: [], scripts: [], custom_rule_ids: [], custom_scripts: [], devices: [], domain_mode: "only", domains: "" }
 
 const SOURCE_LABEL: Record<string, string> = {
   config: "配置", rule: "规则", script: "脚本", runtime: "运行", subscription: "订阅",
@@ -169,7 +169,7 @@ export function GroupsPanel() {
     try {
       const res = await fetch(apiURL("/api/groups"), {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "新需求组", enabled: false, rule_ids: [], scripts: [], devices: [], domain_mode: "all", domains: [] }),
+        body: JSON.stringify({ name: "新需求组", enabled: false, rule_ids: [], scripts: [], devices: [], domain_mode: "only", domains: [] }),
       })
       if (!res.ok) { setError(await res.text()); return }
       const g = (await res.json()) as Group
@@ -434,7 +434,9 @@ export function GroupsPanel() {
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">公共规则 {g.rule_ids?.filter((x) => !ownedRuleIds.has(x)).length ?? 0}</span>
               <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">自定义 {g.rule_ids?.filter((x) => ownedRuleIds.has(x)).length ?? 0}</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">脚本 {g.scripts?.length ?? 0}</span>
-              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">设备 {g.devices?.length ?? 0}（空=全部）</span>
+              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary" data-testid={`groups-devices-${g.id}`}>
+                设备 {g.devices?.length ?? 0}{(g.devices?.length ?? 0) > 0 ? `：${(g.devices ?? []).map((d) => d.ip || d.mac || d.name).join("、")}` : "（空=全部）"}
+              </span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">域名 {g.domain_mode === "only" ? `仅 ${g.domains?.length ?? 0} 个` : "全部"}</span>
               <div className="ml-auto flex items-center gap-1">
                 <Button size="xs" variant="ghost" onClick={() => startEdit(g)} data-testid={`groups-edit-${g.id}`}><Pencil className="h-3 w-3" /> 编辑</Button>
@@ -708,7 +710,7 @@ function Editor(p: EditorProps) {
         <div className="mb-1 flex items-center gap-3">
           <span className="w-20 text-[11px] text-muted-foreground">⑤ 域名范围</span>
           <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.domain_mode === "all"} onChange={() => setDraft({ ...draft, domain_mode: "all" })} data-testid="groups-domain-all" /> 全部域名</label>
-          <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.domain_mode === "only"} onChange={() => setDraft({ ...draft, domain_mode: "only" })} data-testid="groups-domain-only" /> 仅这些域名</label>
+          <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.domain_mode === "only"} onChange={() => setDraft({ ...draft, domain_mode: "only" })} data-testid="groups-domain-only" /> 仅这些域名（不选＝不记录任何域名）</label>
         </div>
         {draft.domain_mode === "only" ? (
           <textarea className="h-20 w-full resize-y rounded border border-border bg-background/40 p-2 font-mono text-[11px] text-foreground"

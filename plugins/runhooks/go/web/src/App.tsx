@@ -24,8 +24,8 @@ import { TrafficList } from "@/components/traffic-list"
 import { useFlows } from "@/hooks/use-flows"
 import { buildStats, shortAddr } from "@/lib/stats"
 
-// [IA v1.6] 需求组 IA: 「规则 / 订阅 / 需求组」升为主视图; 运维工具箱只保留
-// API 密钥、服务与端口、使用说明。原「条件」三个分页(解密/记录/网络)与
+// [IA v1.7.0.3] 需求组 IA: 「规则库 / 订阅 / 需求组」升为主视图; 运维工具箱只保留
+// API 密钥、设置(含引擎停止/启动)、使用说明。原「条件」三个分页(解密/记录/网络)与
 // 设备/规则/订阅三维抓包条件全部收进「需求组」这一个条件里, 旧深链落到该页。
 const TOOL_HASH: Record<string, { view?: ViewId; tool?: ToolId }> = {
   rules: { view: "rules" },
@@ -158,7 +158,7 @@ function App() {
         {view === "toolbox" ? (
           <>
             <div className="nl-tool-note">
-              [IA v1.6] 运维工具箱只保留 API 密钥、服务与端口、使用说明；抓包条件已合并进「需求组」，在那里一个组里同时选规则、脚本、设备与域名范围。
+              [IA v1.7.0.3] 运维工具箱只保留 API 密钥、设置、使用说明；「服务与端口」已升格为「设置」，含引擎停止/启动。抓包条件已合并进「需求组」，抓包总开关在顶部 ribbon。
             </div>
             <div className="nl-tool-frame">
               {tool === "rewrite" ? (

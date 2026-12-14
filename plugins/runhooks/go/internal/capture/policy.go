@@ -472,7 +472,8 @@ func (p *Policy) Attribut(f *store.Flow) bool {
 	if len(cfg.SubscriptionIDs) > 0 && !intersects(cfg.SubscriptionIDs, f.Attribution.SubscriptionIDs) {
 		return false
 	}
-	if cfg.DomainMode == "only" && len(cfg.Domains) > 0 && !domainsContain(cfg.Domains, host) {
+	// only 模式下空名单 = 一个域名都不选 = 不记录任何流（不再退回全选）
+	if cfg.DomainMode == "only" && !domainsContain(cfg.Domains, host) {
 		return false
 	}
 	return true

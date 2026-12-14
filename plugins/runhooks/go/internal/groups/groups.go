@@ -218,7 +218,9 @@ func effectiveFrom(list []Group) capture.Config {
 				cfg.RuleIDs = append(cfg.RuleIDs, id)
 			}
 		}
-		if g.DomainMode == "all" || len(g.Domains) == 0 {
+		// 只有显式选「全部域名」才放开；「仅这些域名」即使一个都没填也只按空名单处理
+		//（不记录任何域名），不再默认全选。admin 2026-12-14 要求去掉「不选=全选」。
+		if g.DomainMode == "all" {
 			domainAll = true
 		} else {
 			for _, d := range g.Domains {
@@ -231,7 +233,7 @@ func effectiveFrom(list []Group) capture.Config {
 		}
 	}
 	cfg.Enabled = anyEnabled
-	if !domainAll && len(cfg.Domains) > 0 {
+	if !domainAll {
 		cfg.DomainMode = "only"
 	}
 	return cfg
@@ -282,7 +284,8 @@ func (s *Store) issues(g Group) []Issue {
 		out = append(out, Issue{Source: "config", Ref: g.ID, Message: "需求组未命名"})
 	}
 	if g.DomainMode == "only" && len(g.Domains) == 0 {
-		out = append(out, Issue{Source: "config", Ref: g.ID, Message: "选了「仅这些域名」但没有填域名，域名条件不会生效"})
+		// 新语义(admin 2026-12-14): 空名单不是「条件失效/全选」，而是「一个域名都不记录」。
+		out = append(out, Issue{Source: "config", Ref: g.ID, Message: "「仅这些域名」未填域名：当前不记录任何域名；如需全部域名请显式选「全部域名」"})
 	}
 	if len(g.RuleIDs) == 0 && len(g.Scripts) == 0 {
 		out = append(out, Issue{Source: "config", Ref: g.ID, Message: "组内没有规则也没有脚本，勾选后不会改写任何流量"})

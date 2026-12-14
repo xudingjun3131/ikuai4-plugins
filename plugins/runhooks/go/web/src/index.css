@@ -1249,6 +1249,11 @@
 .nl-set-switch-row{display:flex;gap:9px;align-items:center;font-size:12px;color:#1f3a31;cursor:pointer;}
 .nl-set-switch-row input{width:15px;height:15px;accent-color:#0f766e;}
 .nl-set-switch-row small{font-size:10px;color:#8a9a93;}
+/* [v1.7.0.3] 设置页引擎控制: 状态徽章 + 停止/启动两个按钮, 只表示引擎进程状态 */
+.nl-set-engine{display:flex;align-items:center;gap:9px;flex-wrap:wrap;}
+.nl-set-engine-state{padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;}
+.nl-set-engine-state.is-on{background:#e5f6ee;color:#1a7f52;}
+.nl-set-engine-state.is-off{background:#fdeede;color:#a4610d;}
 .nl-set-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
 .nl-set-chips--groups{padding-top:8px;border-top:1px dashed #e3ece6;}
 .nl-set-chip{display:inline-flex;align-items:center;gap:5px;background:#eaf5ff;border:1px solid #b9d8f5;color:#2b6cb0;border-radius:6px;padding:3px 8px;font-size:11px;}

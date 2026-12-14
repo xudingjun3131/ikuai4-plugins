@@ -24,11 +24,13 @@ const VIEWS: { id: ViewId; label: string; hint: string }[] = [
   { id: "groups", label: "需求组", hint: "规则+脚本+设备+域名一个条件，勾选多组共同分析" },
 ]
 
-// [IA v1.6] 运维工具箱收敛到 3 个: API 密钥 / 服务与端口 / 使用说明。
-// 原「条件」分页与三维抓包条件已并入「需求组」主视图; 旧 tool id 仅保留深链兼容。
+// [IA v1.7.0.3] 运维工具箱收敛到 3 个: API 密钥 / 设置 / 使用说明。
+// 「服务与端口」升格为「设置」: 引擎状态与停止/启动也在这里(只管引擎进程,
+// 抓包总开关仍在观测台顶部 ribbon)。原「条件」分页与三维抓包条件已并入
+// 「需求组」主视图; 旧 tool id 仅保留深链兼容。
 const TOOLS: { id: ToolId; label: string }[] = [
   { id: "apikey", label: "API 密钥" },
-  { id: "service", label: "服务与端口" },
+  { id: "service", label: "设置" },
   { id: "help", label: "使用说明" },
 ]
 

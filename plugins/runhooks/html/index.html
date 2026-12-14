@@ -115,7 +115,7 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
 
 /* 观测台 iframe 与离线空态: 配置区更紧凑后多给观测台高度 */
 /* [ui-consolidate] 工具栏精简 + 设置弹窗化后, 观测台拿回整页高度 */
-.runhooks-frame{width:100%;height:calc(100vh - 32px);min-height:640px;border:1px solid var(--nl-line);
+.runhooks-frame{width:100%;height:calc(100vh - 78px);min-height:600px;border:1px solid var(--nl-line);
   border-radius:var(--nl-r);display:block;background:#fff;box-shadow:0 2px 12px rgba(31,45,61,.06);}
 .runhooks-frame.is-full{position:fixed;inset:0;width:100vw;height:100vh;min-height:0;border:0;border-radius:0;z-index:9000;}
 /* [platform-fullscreen] 全屏态去掉插件页四周留白与卡片边角, 观测台贴边铺满 */
@@ -132,6 +132,25 @@ body.platform-fullscreen .box_block>.margin_phone{padding:0!important;margin:0!i
 .rq-offline .btn{margin:0 4px;}
 .rq-offline{margin-top:10px;padding:20px;text-align:center;color:var(--nl-mute);font-size:12px;line-height:1.8;
   background:#fafbfc;border:1px dashed var(--nl-line);border-radius:var(--nl-r);}
+/* [v1.7.0.3] 控制台常驻: 引擎停止后本页依然是控制台, 状态条与停止/启动按钮一直在 */
+.rq-console-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:34px;padding:4px 10px;margin-bottom:6px;
+  background:#f7faf8;border:1px solid var(--nl-line);border-radius:var(--nl-r);font-size:12px;color:#16241f;}
+.rq-console-title{font-weight:600;white-space:nowrap;}
+.rq-console-state{padding:2px 9px;border-radius:11px;font-size:11px;font-weight:600;white-space:nowrap;}
+.rq-console-state.is-on{background:#e5f6ee;color:#1a7f52;}
+.rq-console-state.is-off{background:#fdeede;color:#a4610d;}
+.rq-console-meta{color:var(--nl-mute);font-size:11px;}
+.rq-console-spacer{flex:1;}
+.rq-console-bar .btn{margin:0;}
+.rq-console{margin-top:10px;padding:20px;text-align:center;color:#1f3a31;font-size:12px;line-height:1.8;
+  background:#fafbfc;border:1px dashed var(--nl-line);border-radius:var(--nl-r);}
+.rq-console h2{margin:0 0 6px;font-size:16px;}
+.rq-console-desc{margin:0 0 12px;color:var(--nl-mute);}
+.rq-console-stats{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:14px;}
+.rq-console-stats span{padding:3px 10px;background:#fff;border:1px solid var(--nl-line);border-radius:6px;}
+.rq-console-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;}
+.rq-console-actions .btn{margin:0;}
+.rq-console-hint{margin:12px 0 0;color:var(--nl-mute);font-size:11px;}
 
 /* 保留原有辅助类(既有测试脚本按这些选择器断言) */
 .rq-collapsible{cursor:pointer;user-select:none;display:flex;align-items:center;gap:5px;}
@@ -190,23 +209,37 @@ body.platform-fullscreen .box_block>.margin_phone{padding:0!important;margin:0!i
 <div class="box clearfix">
         <div class="box_block">
             <div class="clearfix margin_phone">
-                <!-- [v1.1.30] 设置与使用说明已整体迁入观测台「运维工具箱 → 设置」页。
-                     本页不再渲染设置弹窗; 所有配置读写经 postMessage 桥接
-                     (settings-request / settings-apply / settings-action, 见 methods)。
-                     引擎未启动时的离线按钮改走 openSettings(): 先拉起引擎再深链到工具箱设置页。 -->
-
-                <!-- [iKuaiPatch] 引擎未启动时 apiPort 无监听, iframe 会渲染出 Chromium
-                     的「xxx 拒绝了我们的连接请求」错误页; 用户要求"要么隐藏, 不要出现
-                     这个提示"。故整块(含上下间距)只在引擎运行时出现。 -->
-                <!-- [ui-slim] 正常态外层只剩 iframe: 状态/按钮全在观测台 WebUI 里。
-                     退出全屏由 WebUI ribbon 的全屏切换按钮(或 ESC)完成, 不再有浮动按钮。 -->
+                <!-- [v1.7.0.3] 控制台常驻状态条: 引擎停止后本页(插件外壳页)依然由路由器
+                     Web 服务提供, 状态与停止/启动/重启按钮一直可见, 不再随引擎消失。
+                     抓包总开关与抓包状态仍在观测台顶部 ribbon, 这里只管引擎进程。 -->
+                <div v-if="!fullscreen" class="rq-console-bar" data-testid="console-bar">
+                    <span class="rq-console-title">巡流 NetLoom · 控制台</span>
+                    <span class="rq-console-state" :class="status === 1 ? 'is-on' : 'is-off'" data-testid="console-engine-state">引擎{{ status === 1 ? '运行中' : '已停止' }}</span>
+                    <span class="rq-console-meta">规则{{ rulesOn === 1 ? '生效' : '未生效' }} · CA{{ caok === 1 ? '已生成' : '未生成' }} · {{ capture === 1 ? (enginePaused === 1 ? '抓包已暂停' : '抓包中') : '抓包已关' }}</span>
+                    <span class="rq-console-spacer"></span>
+                    <button type="button" class="btn btn_green rounded height26" :disabled="status === 1" @click="startEngine()" data-testid="console-engine-start">启动引擎</button>
+                    <button type="button" class="btn btn_default rounded height26" :disabled="status !== 1" @click="stopEngine()" data-testid="console-engine-stop">停止引擎</button>
+                    <button type="button" class="btn btn_default rounded height26" @click="restartEngine()" data-testid="console-engine-restart">重启引擎</button>
+                </div>
                 <iframe v-if="status === 1" class="runhooks-frame" :class="{'is-full': fullscreen}" :src="uiUrl"></iframe>
-                <!-- 引擎未启动时 WebUI 没加载, 必须留最小启动/设置入口, 运行后本行消失 -->
-                <div v-else class="rq-offline">
-                    引擎未启动，观测台暂不可用。
-                    <button type="button" class="btn btn_green rounded height26" @click="setCapture(true)">开启抓包(自动启动引擎)</button>
-                    <button type="button" class="btn btn_default rounded height26" @click="openSettings()">打开工具箱设置</button>
-                    <button type="button" class="btn btn_default rounded height26" @click="openHelp()">运维工具箱 → 使用说明</button>
+                <!-- 引擎未启动时不再只剩一行提示: 本页就是控制台, 状态与启停一直可用 -->
+                <div v-else class="rq-console" data-testid="console-offline">
+                    <h2>巡流 NetLoom · 控制台</h2>
+                    <p class="rq-console-desc">引擎未启动。控制台页面常驻可用，可在此启动 / 停止引擎；观测台数据视图在引擎启动后自动加载。</p>
+                    <div class="rq-console-stats">
+                        <span>引擎 {{ status === 1 ? '运行中' : '已停止' }}</span>
+                        <span>引流规则 {{ rulesOn === 1 ? '生效' : '未生效' }}</span>
+                        <span>CA {{ caok === 1 ? '已生成' : '未生成' }}</span>
+                        <span>抓包 {{ capture === 1 ? (enginePaused === 1 ? '已暂停' : '抓包中') : '已关' }}</span>
+                        <span>会话 {{ flows }}</span>
+                    </div>
+                    <div class="rq-console-actions">
+                        <button type="button" class="btn btn_green rounded height26" :disabled="status === 1" @click="startEngine()">启动引擎</button>
+                        <button type="button" class="btn btn_default rounded height26" :disabled="status !== 1" @click="stopEngine()">停止引擎</button>
+                        <button type="button" class="btn btn_default rounded height26" @click="restartEngine()">重启引擎</button>
+                        <button type="button" class="btn btn_default rounded height26" @click="refreshStatus()">刷新状态</button>
+                    </div>
+                    <p class="rq-console-hint">开机未自启引擎时本页照常显示；状态每 5 秒自动回读。抓包总开关在观测台顶部按钮，不在本控制台。</p>
                 </div>
             </div>
         </div>
@@ -298,6 +331,9 @@ var app = new Vue({
         this.caUrl = 'http://' + window.location.hostname + ':' + this.apiPort + '/api/ca.pem';
         this.loadInitData();
         this.loadDevices();
+        // [v1.7.0.3] 控制台常驻: 每 5 秒轻量回读插件层状态, 引擎被外部启动/停止
+        // 或崩溃时状态条与启停按钮自动跟上, 不用刷新整页。
+        setInterval(() => this.refreshStatus(), 5000);
         // [one-page] ESC 退出「本页内全屏」, 与浏览器全屏习惯一致
         window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.fullscreen) this.setFullscreen(false); });
         // [ui-consolidate] 观测台 WebUI 里的操作入口经 postMessage 回到插件页执行。
@@ -433,6 +469,12 @@ var app = new Vue({
             const a = args || {};
             switch (name) {
                 case 'refresh-devices': this.loadDevices(); break;
+                // [v1.7.0.3] 设置页「引擎控制」的两个按钮经桥接到这里, 走固件 RPC
+                // plugin_runhooks start/stop; 只控制引擎进程, 不碰抓包总开关。
+                case 'engine-start': this.startEngine(); break;
+                case 'engine-stop': this.stopEngine(); break;
+                case 'engine-restart': this.restartEngine(); break;
+                case 'refresh-status': this.refreshStatus(); break;
                 case 'add-manual':
                     this.manualIp = a.ip || ''; this.manualMac = a.mac || ''; this.manualName = a.name || '';
                     this.addManualAndSave(); break;
@@ -735,6 +777,30 @@ var app = new Vue({
                     this.loadInitData();
                 } else {
                     this.$message.error('停止失败：' + (response.ErrMsg || '未知错误'));
+                }
+            });
+        },
+        // [v1.7.0.3] 重启 = 停止 + 启动。stop() 内已等进程真正退出, 这里再留 1.2s
+        // 让端口/代理端口文件稳定, 避免第二个安装窗口式的竞态。
+        restartEngine() {
+            this.callPlugin('stop', {}, () => {
+                setTimeout(() => this.startEngine(), 1200);
+            });
+        },
+        // [v1.7.0.3] 轻量状态回读: 只刷状态字段, 不动 uiUrl 之外的配置草稿,
+        // 也不覆盖用户正在编辑的表单; 控制台状态条与离线面板据此保持常新。
+        refreshStatus() {
+            this.callPlugin('show', {TYPE: 'data'}, (response) => {
+                if (response.Result % 10000 == 0 && response.Data) {
+                    const d = response.Data;
+                    this.status = d.status || 0;
+                    this.capture = d.capture || 0;
+                    this.rulesOn = d.rulesOn || 0;
+                    this.caok = d.caok || 0;
+                    this.flows = d.flows || 0;
+                    this.enginePaused = d.enginePaused || 0;
+                    this.autostart = d.autostart || 0;
+                    this.uiUrl = this.baseUiUrl() + this.toolHash();
                 }
             });
         },

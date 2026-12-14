@@ -92,7 +92,7 @@ export function RuleLibraryPanel() {
   const [scripts, setScripts] = useState<Script[]>([])
   const [groups, setGroups] = useState<Group[]>([])
   const [search, setSearch] = useState("")
-  const [filter, setFilter] = useState<"all" | "rule" | "script" | "sub" | "grp">("all")
+  const [filter, setFilter] = useState<"all" | "rule" | "script" | "sub">("all")
   const [detail, setDetail] = useState<Card | null>(null)
   const [raw, setRaw] = useState("")
   const [descr, setDescr] = useState("")
@@ -244,10 +244,11 @@ export function RuleLibraryPanel() {
     return s
   }, [groups])
 
+  // 归属需求组私有库的规则/脚本不在「规则库」出现，只在对应需求组内编辑（admin 2026-12-14）
   const cards: Card[] = useMemo(() => [
-    ...rules.map((r) => ({ kind: "rule" as const, key: `r:${r.id}`, rule: r })),
-    ...scripts.map((s) => ({ kind: "script" as const, key: `s:${s.name}`, script: s })),
-  ], [rules, scripts])
+    ...rules.filter((r) => !ownedRuleIds.has(r.id)).map((r) => ({ kind: "rule" as const, key: `r:${r.id}`, rule: r })),
+    ...scripts.filter((s) => !ownedScriptNames.has(s.name)).map((s) => ({ kind: "script" as const, key: `s:${s.name}`, script: s })),
+  ], [rules, scripts, ownedRuleIds, ownedScriptNames])
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -255,17 +256,13 @@ export function RuleLibraryPanel() {
       if (filter === "rule" && c.kind !== "rule") return false
       if (filter === "script" && c.kind !== "script") return false
       if (filter === "sub" && !(c.kind === "rule" && c.rule.id.startsWith("sub-"))) return false
-      if (filter === "grp" && !(
-        (c.kind === "rule" && ownedRuleIds.has(c.rule.id)) ||
-        (c.kind === "script" && ownedScriptNames.has(c.script.name))
-      )) return false
       if (!q) return true
       const text = c.kind === "rule"
         ? `${c.rule.id} ${c.rule.type} ${describeRule(c.rule)}`
         : `${c.script.name} ${scriptDescription(c.script.content)}`
       return text.toLowerCase().includes(q)
     })
-  }, [cards, filter, search, ownedRuleIds, ownedScriptNames])
+  }, [cards, filter, search])
 
   const usedBy = (id: string) => groups.filter((g) => (g.rule_ids ?? []).includes(id)).map((g) => g.name)
 
@@ -274,11 +271,11 @@ export function RuleLibraryPanel() {
       <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2" data-testid="rl-toolbar">
         <span className="text-xs font-semibold text-foreground">规则库</span>
         <input className="nl-set-input h-8 w-52" placeholder="搜索 ID / 类型 / 描述" value={search} onChange={(e) => setSearch(e.target.value)} data-testid="rl-search" />
-        {(["all", "rule", "script", "sub", "grp"] as const).map((k) => (
+        {([ "all", "rule", "script", "sub"] as const).map((k) => (
           <button key={k} type="button"
             className={`rounded-full border px-2.5 py-1 text-[11px] ${filter === k ? "bg-primary text-primary-foreground" : "border-border text-muted-foreground"}`}
             onClick={() => setFilter(k)} data-testid={`rl-filter-${k}`}>
-            {k === "all" ? "全部" : k === "rule" ? "规则" : k === "script" ? "脚本" : k === "sub" ? "订阅生成" : "需求组自定义"}
+            {k === "all" ? "全部" : k === "rule" ? "规则" : k === "script" ? "脚本" : "订阅生成"}
           </button>
         ))}
         <Button size="sm" onClick={() => { const c: Card = { kind: "rule", key: "new", rule: { ...NEW_RULE } }; void openDetail(c) }} data-testid="rl-new-rule">
@@ -296,7 +293,7 @@ export function RuleLibraryPanel() {
 
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-2" data-testid="rl-cards">
         {visible.length === 0 ? (
-          <p className="rounded-lg border border-border bg-card/60 p-3 text-xs text-muted-foreground">没有匹配的卡片。可点「新增规则 / 新增脚本」，或去「订阅」页添加订阅生成规则。</p>
+          <p className="rounded-lg border border-border bg-card/60 p-3 text-xs text-muted-foreground">没有匹配的卡片。可点「新增规则 / 新增脚本」，或去「订阅」页添加订阅生成规则；需求组私有规则在对应需求组的「私有库」里编辑。</p>
         ) : (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {visible.map((c) => {

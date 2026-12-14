@@ -86,7 +86,7 @@ func lanKeyAuth(keys *apikey.Store, next http.Handler) http.Handler {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="netloom"`)
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
 			"error": "api key required",
-			"hint":  "在插件页 运维工具箱-服务与端口 生成 API 密钥（或经固件代理 /plugin_proxy/runhooks/ 访问）；请求头 Authorization: Bearer <key> 或 X-API-Key: <key>",
+			"hint":  "在插件页 运维工具箱-设置 生成 API 密钥（或经固件代理 /plugin_proxy/runhooks/ 访问）；请求头 Authorization: Bearer <key> 或 X-API-Key: <key>",
 		})
 	})
 }
