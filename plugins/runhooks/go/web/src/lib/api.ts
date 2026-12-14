@@ -48,6 +48,20 @@ export function eventsURL(): string {
   return apiURL("/api/events")
 }
 
+export function healthURL(): string {
+  return apiURL("/api/health")
+}
+
+/** [version-drift] 引擎版本，用于检测升级后旧标签页仍在跑旧前端。 */
+export async function fetchVersion(signal?: AbortSignal): Promise<string> {
+  const res = await fetch(healthURL(), { signal, cache: "no-store" })
+  if (!res.ok) {
+    throw new Error(`GET /api/health failed: ${res.status}`)
+  }
+  const d = (await res.json()) as { version?: string }
+  return d.version ?? ""
+}
+
 export function caPemURL(): string {
   return apiURL("/api/ca.pem")
 }

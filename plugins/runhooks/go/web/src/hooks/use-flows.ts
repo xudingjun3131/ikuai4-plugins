@@ -5,6 +5,7 @@ import {
   eventsURL,
   fetchCapturePaused,
   fetchDevices,
+  fetchVersion,
   fetchFlowDetail,
   fetchFlows,
   setCapturePaused as putCapturePaused,
@@ -137,6 +138,11 @@ export function useFlows(): {
   const filterRef = useRef(filter)
   filterRef.current = filter
   const esRef = useRef<EventSource | null>(null)
+  // [version-drift] 首屏记录引擎版本；升级后引擎重启、SSE 重连或用户切回
+  // 标签页时若发现版本变化，自动重载页面，避免旧标签页继续跑旧前端
+  // (按 flows 聚合设备 → 显示 0 设备) 而必须人工刷新。
+  const bootVersionRef = useRef<string | null>(null)
+  const reloadingRef = useRef(false)
 
   const select = useCallback((id: string | null) => {
     setSelectedId(id)
@@ -146,20 +152,40 @@ export function useFlows(): {
     setFilterState(next)
   }, [])
 
+  const checkVersion = useCallback(async () => {
+    if (reloadingRef.current || document.visibilityState === "hidden") return
+    try {
+      const v = await fetchVersion()
+      if (!v) return
+      if (bootVersionRef.current === null) {
+        bootVersionRef.current = v
+        return
+      }
+      if (v !== bootVersionRef.current) {
+        reloadingRef.current = true
+        window.location.reload()
+      }
+    } catch {
+      // 引擎重启瞬间 /api/health 可能短暂不可达，忽略，等下一次触发
+    }
+  }, [])
+
   useEffect(() => {
     const ac = new AbortController()
     setLoading(true)
     void (async () => {
       try {
-        const [list, paused, devs] = await Promise.all([
+        const [list, paused, devs, version] = await Promise.all([
           fetchFlows(ac.signal, filter),
           fetchCapturePaused(ac.signal),
           fetchDevices(ac.signal),
+          fetchVersion(ac.signal),
         ])
         if (ac.signal.aborted) return
         setFlows(list)
         setCapturePaused(paused)
         setDevices(devs)
+        if (version) bootVersionRef.current = version
         setError(null)
       } catch (e) {
         if (ac.signal.aborted) return
@@ -236,6 +262,8 @@ export function useFlows(): {
         // ignore
       }
     })
+    // 引擎升级会断开 SSE；重连成功正是「引擎已换版本」的时刻
+    es.onopen = () => { void checkVersion() }
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED) {
         setError("连接中断")
@@ -246,7 +274,18 @@ export function useFlows(): {
       es.close()
       esRef.current = null
     }
-  }, [])
+  }, [checkVersion])
+
+  // 用户切回标签页 + 60s 兜底：即使 SSE 不重连也能发现版本漂移
+  useEffect(() => {
+    const onVisible = () => { void checkVersion() }
+    document.addEventListener("visibilitychange", onVisible)
+    const timer = window.setInterval(() => { void checkVersion() }, 60_000)
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible)
+      window.clearInterval(timer)
+    }
+  }, [checkVersion])
 
   const togglePause = useCallback(async () => {
     setActionBusy(true)
