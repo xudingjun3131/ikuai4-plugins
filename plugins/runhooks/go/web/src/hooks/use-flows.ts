@@ -4,12 +4,15 @@ import {
   clearFlows,
   eventsURL,
   fetchCapturePaused,
+  fetchDevices,
   fetchFlowDetail,
   fetchFlows,
   setCapturePaused as putCapturePaused,
 } from "@/lib/api"
 import {
+  emptyDevicesSnapshot,
   emptyFlowFilter,
+  type DevicesSnapshot,
   type FlowDTO,
   type FlowFilter,
   type SSEEventType,
@@ -115,6 +118,8 @@ export function useFlows(): {
   togglePause: () => Promise<void>
   clear: () => Promise<void>
   actionBusy: boolean
+  /** [devices-source] 配置层权威设备清单，不随 flows 清空/重启而丢失。 */
+  devices: DevicesSnapshot
 } {
   const [flows, setFlows] = useState<readonly FlowDTO[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -128,6 +133,7 @@ export function useFlows(): {
   const [capturePaused, setCapturePaused] = useState(false)
   const [filter, setFilterState] = useState<FlowFilter>(emptyFlowFilter)
   const [actionBusy, setActionBusy] = useState(false)
+  const [devices, setDevices] = useState<DevicesSnapshot>(emptyDevicesSnapshot)
   const filterRef = useRef(filter)
   filterRef.current = filter
   const esRef = useRef<EventSource | null>(null)
@@ -145,13 +151,15 @@ export function useFlows(): {
     setLoading(true)
     void (async () => {
       try {
-        const [list, paused] = await Promise.all([
+        const [list, paused, devs] = await Promise.all([
           fetchFlows(ac.signal, filter),
           fetchCapturePaused(ac.signal),
+          fetchDevices(ac.signal),
         ])
         if (ac.signal.aborted) return
         setFlows(list)
         setCapturePaused(paused)
+        setDevices(devs)
         setError(null)
       } catch (e) {
         if (ac.signal.aborted) return
@@ -211,8 +219,14 @@ export function useFlows(): {
     es.addEventListener("flow.added", onFlow("flow.added"))
     es.addEventListener("flow.updated", onFlow("flow.updated"))
     es.addEventListener("cleared", () => {
+      // [devices-source] 只清历史流，设备清单是配置层状态，必须保留。
       setFlows([])
       setSelectedId(null)
+    })
+    es.addEventListener("devices.changed", () => {
+      void fetchDevices()
+        .then((d) => setDevices(d))
+        .catch(() => { /* 保留上一份权威清单，避免闪回 0 */ })
     })
     es.addEventListener("capture_paused", (ev: MessageEvent<string>) => {
       try {
@@ -283,5 +297,6 @@ export function useFlows(): {
     togglePause,
     clear,
     actionBusy,
+    devices,
   }
 }

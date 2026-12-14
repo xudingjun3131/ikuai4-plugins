@@ -48,8 +48,9 @@ type Policy struct {
 	rules       RuleMatcher
 	subs        SubscriptionMatcher
 
-	known      []Device
-	knownCheck time.Time
+	known           []Device
+	onConfigChange  func() // [devices-source] Set 成功后广播，通知前端刷新设备清单
+	knownCheck      time.Time
 	knownMod   time.Time
 	knownSize  int64
 }
@@ -221,8 +222,19 @@ func (p *Policy) Set(in Config) (Config, error) {
 	}
 	p.mu.Lock()
 	p.cfg = cfg
+	cb := p.onConfigChange
 	p.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
 	return cloneConfig(cfg), nil
+}
+
+// SetOnConfigChange wires the config-change broadcaster (SSE devices.changed).
+func (p *Policy) SetOnConfigChange(fn func()) {
+	p.mu.Lock()
+	p.onConfigChange = fn
+	p.mu.Unlock()
 }
 
 // SetSubscriptionMatcher wires the manager after subscription initialization.

@@ -74,8 +74,12 @@ function App() {
     return () => window.removeEventListener("hashchange", onHash)
   }, [])
 
-  // 全部统计在浏览器侧从 /api/flows 聚合 —— 这是网关观测台独有的视角
-  const stats = useMemo(() => buildStats(ctx.flows), [ctx.flows])
+  // 会话/流量在浏览器侧从 /api/flows 聚合；设备则由 /api/devices 的配置层
+  // 权威清单驱动，不随 flows 清空/重启而消失。
+  const stats = useMemo(
+    () => buildStats(ctx.flows, ctx.devices),
+    [ctx.flows, ctx.devices],
+  )
   const focusFlows = useMemo(
     () =>
       focusDevice === null

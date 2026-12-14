@@ -52,9 +52,9 @@ export function OverviewPanel({ stats, onOpenDevices }: Props) {
             note="本次记录的全部请求/响应"
           />
           <Kpi
-            label="活跃设备"
+            label="观测设备"
             value={String(stats.devices.length)}
-            note="按 client 地址聚合的局域网终端"
+            note="需求组已勾选的观测设备，不随会话清空而变"
             tone="nl-kpi--amber"
           />
           <Kpi

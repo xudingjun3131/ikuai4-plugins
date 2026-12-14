@@ -1,4 +1,9 @@
-import type { FlowDTO, FlowFilter, FlowsResponse } from "@/lib/types"
+import type {
+  DevicesSnapshot,
+  FlowDTO,
+  FlowFilter,
+  FlowsResponse,
+} from "@/lib/types"
 
 // [plugin-proxy] <a href> 不经过 fetch/EventSource 包装, 必须在 URL 生成处就带上
 // Vite base 前缀(/plugin_proxy/runhooks)。否则真机点「导出 HAR」「下载 CA」会
@@ -49,6 +54,21 @@ export function caPemURL(): string {
 
 export function captureURL(): string {
   return apiURL("/api/capture")
+}
+
+/** [devices-source] 配置层观测设备的权威清单，与 /api/flows 的历史流解耦。 */
+export function devicesURL(): string {
+  return apiURL("/api/devices")
+}
+
+export async function fetchDevices(
+  signal?: AbortSignal,
+): Promise<DevicesSnapshot> {
+  const res = await fetch(devicesURL(), { signal })
+  if (!res.ok) {
+    throw new Error(`GET /api/devices failed: ${res.status}`)
+  }
+  return (await res.json()) as DevicesSnapshot
 }
 
 export function exportHarURL(): string {

@@ -68,3 +68,37 @@ export type SSEEventType =
   | "flow.updated"
   | "cleared"
   | "capture_paused"
+  | "devices.changed"
+
+/** [devices-source] 配置层观测设备清单，权威来源是 /api/devices，不是历史流。 */
+export type DeviceEntryDTO = {
+  readonly ip: string
+  readonly mac?: string
+  readonly name?: string
+  readonly selected: boolean
+  readonly known: boolean
+}
+
+export type KnownDeviceDTO = {
+  readonly ip: string
+  readonly mac?: string
+  readonly name?: string
+}
+
+export type DevicesSnapshot = {
+  readonly devices: readonly DeviceEntryDTO[]
+  readonly device_count: number
+  readonly scope: "selected" | "all"
+  readonly enabled: boolean
+  readonly known_devices: readonly KnownDeviceDTO[]
+  readonly source: string
+}
+
+export const emptyDevicesSnapshot: DevicesSnapshot = {
+  devices: [],
+  device_count: 0,
+  scope: "all",
+  enabled: false,
+  known_devices: [],
+  source: "unavailable",
+}

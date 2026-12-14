@@ -1,12 +1,18 @@
-import type { FlowDTO } from "@/lib/types"
+import type { DevicesSnapshot, FlowDTO } from "@/lib/types"
 
-/** 观测台的数据模型: 全部由 /api/flows 在浏览器侧聚合, 不新增后端接口。 */
+/**
+ * 观测台数据模型: 会话/流量由 /api/flows 聚合，但「设备」以 /api/devices
+ * 的配置层权威清单为准。历史上设备也由 flows 按 clientAddr 聚合，导致
+ * 清空流、引擎重启、或记录条件未命中时设备数变 0，跳板机一条流又被算成设备。
+ */
 
 export const BUCKETS = 24
 
 export type DeviceStat = {
   addr: string
   short: string
+  /** 配置层登记名(devices.json)，未登记则缺省 */
+  name?: string
   count: number
   bytes: number
   errors: number
@@ -121,7 +127,11 @@ type HostAcc = {
   ips: Map<string, number>
 }
 
-export function buildStats(flows: readonly FlowDTO[], bucketCount = BUCKETS): Stats {
+export function buildStats(
+  flows: readonly FlowDTO[],
+  snapshot?: DevicesSnapshot,
+  bucketCount = BUCKETS,
+): Stats {
   const times = flows.map((f) => ts(f.startedAt)).filter((t) => t > 0)
   const to = times.length ? Math.max(...times) : Date.now()
   const min = times.length ? Math.min(...times) : to
@@ -135,7 +145,21 @@ export function buildStats(flows: readonly FlowDTO[], bucketCount = BUCKETS): St
     return { t, label: clock(t), count: 0, bytes: 0 }
   })
 
+  // [devices-source] 先把配置层的观测设备放进 devMap：即使一条流都没有，
+  // 顶部统计与设备星图也必须稳定显示这些设备。
+  const authoritative = snapshot?.devices ?? []
+  const strictDevices = snapshot !== undefined && snapshot.scope === "selected"
   const devMap = new Map<string, DeviceAcc>()
+  for (const dev of authoritative) {
+    const s = shortAddr(dev.ip)
+    if (devMap.has(s)) continue
+    devMap.set(s, {
+      addr: dev.ip,
+      count: 0, bytes: 0, errors: 0, lastAt: 0,
+      hosts: new Map<string, number>(),
+      spark: Array.from({ length: bucketCount }, () => 0),
+    })
+  }
   const hostMap = new Map<string, HostAcc>()
   const methodMap = new Map<string, number>()
   const status: StatusMix = { ok: 0, redirect: 0, clientErr: 0, serverErr: 0, pending: 0 }
@@ -157,25 +181,28 @@ export function buildStats(flows: readonly FlowDTO[], bucketCount = BUCKETS): St
       buckets[idx]!.bytes += b
     }
 
-    const d = devMap.get(short) ?? {
-      addr: f.clientAddr ?? short,
-      count: 0,
-      bytes: 0,
-      errors: 0,
-      lastAt: 0,
-      hosts: new Map<string, number>(),
-      spark: Array.from({ length: bucketCount }, () => 0),
+    // flows 只补会话/字节指标，不决定设备是否存在
+    let d = devMap.get(short)
+    if (!d && !strictDevices) {
+      d = {
+        addr: f.clientAddr ?? short,
+        count: 0, bytes: 0, errors: 0, lastAt: 0,
+        hosts: new Map<string, number>(),
+        spark: Array.from({ length: bucketCount }, () => 0),
+      }
+      devMap.set(short, d)
     }
-    d.count += 1
-    d.bytes += b
-    if (err) d.errors += 1
-    if (t > d.lastAt) d.lastAt = t
-    d.hosts.set(host, (d.hosts.get(host) ?? 0) + 1)
-    if (t > 0) {
-      const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor((t - from) / step)))
-      d.spark[idx] = (d.spark[idx] ?? 0) + 1
+    if (d) {
+      d.count += 1
+      d.bytes += b
+      if (err) d.errors += 1
+      if (t > d.lastAt) d.lastAt = t
+      d.hosts.set(host, (d.hosts.get(host) ?? 0) + 1)
+      if (t > 0) {
+        const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor((t - from) / step)))
+        d.spark[idx] = (d.spark[idx] ?? 0) + 1
+      }
     }
-    devMap.set(short, d)
 
     const h = hostMap.get(host) ?? { count: 0, bytes: 0, errors: 0, totalMs: 0, done: 0, ips: new Map<string, number>() }
     h.count += 1
@@ -204,6 +231,7 @@ export function buildStats(flows: readonly FlowDTO[], bucketCount = BUCKETS): St
     else status.pending += 1
   }
 
+  const metaByShort = new Map(authoritative.map((d) => [shortAddr(d.ip), d] as const))
   const devices: DeviceStat[] = [...devMap.entries()]
     .map(([short, d]) => {
       let topHost = "—"
@@ -217,6 +245,7 @@ export function buildStats(flows: readonly FlowDTO[], bucketCount = BUCKETS): St
       return {
         addr: d.addr,
         short,
+        name: metaByShort.get(short)?.name,
         count: d.count,
         bytes: d.bytes,
         errors: d.errors,

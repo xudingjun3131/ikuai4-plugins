@@ -88,6 +88,9 @@ func ssePayload(ev store.Event) ([]byte, error) {
 		return json.Marshal(flowToSummaryDTO(*ev.Flow))
 	case store.EventCleared:
 		return []byte("{}"), nil
+	case store.EventDevicesChanged:
+		// 前端收到后重拉 /api/devices；payload 无内容。
+		return []byte("{}"), nil
 	case store.EventCapturePaused:
 		paused := false
 		if ev.Paused != nil {

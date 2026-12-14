@@ -7,6 +7,9 @@ const (
 	EventFlowUpdated   = "flow.updated"
 	EventCleared       = "cleared"
 	EventCapturePaused = "capture_paused"
+	// [devices-source] 配置层设备清单变化时通知前端重拉权威设备列表。
+	// 设备不再由 /api/flows 的历史流聚合推断，清空流/重启都不会让它消失。
+	EventDevicesChanged = "devices.changed"
 )
 
 // Event is a store mutation notification (SSE payload source).
@@ -41,6 +44,10 @@ func (s *Store) Subscribe(h EventHandler) (unsubscribe func()) {
 		})
 	}
 }
+
+// Publish 让非 store 组件(capture policy / 需求组)在同一条 SSE 总线上广播
+// 配置类事件; 与 publish 语义一致，仅包一层导出。
+func (s *Store) Publish(ev Event) { s.publish(ev) }
 
 func (s *Store) publish(ev Event) {
 	s.subMu.RLock()

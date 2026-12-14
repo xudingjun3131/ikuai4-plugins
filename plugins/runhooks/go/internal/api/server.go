@@ -27,6 +27,7 @@ func NewMux(d Deps) *http.ServeMux {
 	mux.HandleFunc("/api/events", eventsHandler(d.Store))
 	mux.HandleFunc("/api/capture", captureHandler(d.Store))
 	mux.HandleFunc("/api/capture/policy", capturePolicyHandler(d.Capture))
+	mux.HandleFunc("/api/devices", devicesHandler(d.Capture))
 	mux.HandleFunc("/api/export/har", exportHARHandler(d.Store, d.Version))
 	mux.HandleFunc("/api/ca.pem", caPEMHandler(d.RootPEM))
 	mux.HandleFunc("/api/rules", rulesCollection(d.Rules, d.OnRulesChange))

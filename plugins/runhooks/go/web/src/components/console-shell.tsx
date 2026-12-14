@@ -279,7 +279,7 @@ export function ConsoleFooter({ flowCount, deviceCount, capturePaused }: FooterP
       </span>
       <span className="nl-foot-spacer" />
       <span>
-        观测会话 <strong>{flowCount}</strong> · 活跃设备 <strong>{deviceCount}</strong> · 记录状态{" "}
+        观测会话 <strong>{flowCount}</strong> · 观测设备 <strong>{deviceCount}</strong> · 记录状态{" "}
         <strong>{capturePaused ? "已暂停" : "实时"}</strong>
       </span>
     </footer>

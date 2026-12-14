@@ -90,6 +90,12 @@ export function DevicesPanel({ stats, onFocus }: Props) {
           <h2 className="nl-card-title">终端画像</h2>
           <span className="nl-card-sub">共 {stats.devices.length} 台 · 点卡片进入该设备的会话瀑布</span>
         </div>
+        {stats.total === 0 && stats.devices.length > 0 ? (
+          <p className="nl-card-sub" style={{ padding: "0 16px 8px" }}>
+            已勾选 {stats.devices.length} 台观测设备，当前没有命中记录条件的会话；
+            设备清单来自配置，清空会话或重启引擎都不会让设备消失。
+          </p>
+        ) : null}
         <div className="nl-card-body">
           {stats.devices.length === 0 ? (
             <div className="nl-empty">

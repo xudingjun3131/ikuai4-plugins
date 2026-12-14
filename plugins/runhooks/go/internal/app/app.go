@@ -108,6 +108,11 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: capture policy: %w", err)
 	}
+	// [devices-source] 设备清单的唯一权威来源是 capture policy；任何策略变更
+	// (需求组下发 / 直接 PUT / 启动重放) 都广播一次，前端据此重拉 /api/devices。
+	capturePolicy.SetOnConfigChange(func() {
+		sink.Publish(store.Event{Type: store.EventDevicesChanged})
+	})
 
 	scope := proxy.NewScopeStore(cfg.ScopeFile, filepath.Join(cfg.DataDir, "geoip.csv"))
 	eng, err := proxy.NewEngine(proxy.EngineConfig{
