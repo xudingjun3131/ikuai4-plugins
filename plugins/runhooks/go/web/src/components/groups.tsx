@@ -431,9 +431,9 @@ export function GroupsPanel() {
                 {g.enabled ? <Check className="h-3 w-3" /> : null}
               </button>
               <span className="text-xs font-semibold text-foreground">{g.name || g.id}</span>
-              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">公共规则 {g.rule_ids?.filter((x) => !ownedRuleIds.has(x)).length ?? 0}</span>
-              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">自定义 {g.rule_ids?.filter((x) => ownedRuleIds.has(x)).length ?? 0}</span>
-              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">脚本 {g.scripts?.length ?? 0}</span>
+              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">公共规则 {g.rule_ids?.filter((x) => !ownedRuleIds.has(x) && !x.startsWith("sub-")).length ?? 0}</span>
+              <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">订阅 {(g.rule_ids?.filter((x) => x.startsWith("sub-")).length ?? 0) + (g.scripts?.filter((n) => n.startsWith("sub-")).length ?? 0)}</span>
+              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">自定义 {(g.rule_ids?.filter((x) => ownedRuleIds.has(x)).length ?? 0) + (g.scripts?.filter((n) => ownedScriptNames.has(n)).length ?? 0)}</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary" data-testid={`groups-devices-${g.id}`}>
                 设备 {g.devices?.length ?? 0}{(g.devices?.length ?? 0) > 0 ? `：${(g.devices ?? []).map((d) => d.ip || d.mac || d.name).join("、")}` : "（空=全部）"}
               </span>
@@ -555,8 +555,14 @@ function Editor(p: EditorProps) {
   const isCustomScript = (n: string) => p.ownedScriptNames.has(n) || n.startsWith(prefix)
   const customRuleIds = draft.rule_ids.filter(isCustomRule)
   const customScriptNames = draft.scripts.filter(isCustomScript)
-  const publicSelected = draft.rule_ids.filter((id) => !isCustomRule(id))
-  const publicScripts = p.scripts.filter((n) => !isCustomScript(n))
+  // 规则来源只分三类：公共规则 / 订阅 / 自定义。订阅产物按 sub- 前缀识别, 不再落到「脚本」段。
+  const publicSelected = draft.rule_ids.filter((id) => !isCustomRule(id) && !id.startsWith("sub-"))
+  const publicScriptSelected = draft.scripts.filter((n) => !isCustomScript(n) && !n.startsWith("sub-"))
+  const subRuleSelected = draft.rule_ids.filter((id) => id.startsWith("sub-"))
+  const subScriptSelected = draft.scripts.filter((n) => n.startsWith("sub-"))
+  const publicScripts = p.scripts.filter((n) => !isCustomScript(n) && !n.startsWith("sub-"))
+  const subRules = p.rules.filter((r) => r.id.startsWith("sub-") && !isCustomRule(r.id))
+  const subScripts = p.scripts.filter((n) => n.startsWith("sub-") && !isCustomScript(n))
   const shownDevices = useMemo(() => {
     const q = deviceFilter.trim().toLowerCase()
     const list = q ? p.devices.filter((d) => `${d.ip} ${d.mac} ${d.name}`.toLowerCase().includes(q)) : p.devices
@@ -580,41 +586,81 @@ function Editor(p: EditorProps) {
           onChange={(e) => setDraft({ ...draft, name: e.target.value })} data-testid="groups-editor-name" />
       </div>
 
-      {/* ① 规则库公共规则：只读, 去规则库改 */}
+      {/* ① 公共规则：规则库里的公共规则与公共脚本, 只读, 去规则库改 */}
       <div>
         <div className="mb-1 flex items-center gap-2">
           <span className="w-20 text-[11px] text-muted-foreground">① 公共规则</span>
-          <span className="text-[10px] text-muted-foreground">从规则库选择，已选 {publicSelected.length} 条；这些规则只能在「规则库」修改</span>
+          <span className="text-[10px] text-muted-foreground">从规则库选择，已选 {publicSelected.length + publicScriptSelected.length} 条；只能在「规则库」修改</span>
           <input className="nl-set-input ml-auto h-7 w-44" placeholder="搜索规则 ID / 描述" value={p.ruleSearch}
             onChange={(e) => p.setRuleSearch(e.target.value)} data-testid="groups-editor-rule-search" />
         </div>
         <div className="grid max-h-40 grid-cols-1 gap-1.5 overflow-auto md:grid-cols-2" data-testid="groups-editor-rules">
-          {p.rules.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">规则库为空，去「规则库」新增。</p> : null}
-          {p.rules.filter((r) => !isCustomRule(r.id)).map((r) => (
+          {p.rules.filter((r) => !isCustomRule(r.id) && !r.id.startsWith("sub-")).length === 0 && publicScripts.length === 0
+            ? <p className="p-1 text-[11px] text-muted-foreground">规则库为空，去「规则库」新增。</p> : null}
+          {p.rules.filter((r) => !isCustomRule(r.id) && !r.id.startsWith("sub-")).map((r) => (
             <label key={r.id} className="flex cursor-pointer items-start gap-1.5 rounded border border-border bg-background/40 px-1.5 py-1 hover:bg-primary/5">
               <input type="checkbox" className="mt-0.5" checked={draft.rule_ids.includes(r.id)}
                 onChange={() => setDraft({ ...draft, rule_ids: toggleIn(draft.rule_ids, r.id) })} data-testid={`groups-rule-${r.id}`} />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="break-all font-mono text-[10px] text-foreground">{r.id}</span>
-                  {r.id.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300">订阅生成 · 去订阅页改</span> : null}
                 </div>
                 <p className="truncate text-[10px] text-muted-foreground">{ruleSummary(r)}</p>
               </div>
             </label>
           ))}
         </div>
+        {publicScripts.length ? (
+          <div className="mt-1 rounded border border-border bg-background/40 p-1.5" data-testid="groups-editor-public-scripts">
+            {publicScripts.map((n) => (
+              <label key={n} className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
+                <input type="checkbox" checked={draft.scripts.includes(n)}
+                  onChange={() => setDraft({ ...draft, scripts: toggleIn(draft.scripts, n) })} data-testid={`groups-script-${n}`} />
+                <span className="font-mono text-[10px] text-foreground">{n}</span>
+                <span className="text-[10px] text-muted-foreground">公共 · 去规则库改</span>
+              </label>
+            ))}
+          </div>
+        ) : null}
       </div>
 
-      {/* ② 本组自定义规则：可新增/编辑/删除 */}
+      {/* ② 订阅：订阅生成的规则与脚本, 只读, 去订阅页改 */}
       <div>
         <div className="mb-1 flex items-center gap-2">
-          <span className="w-20 text-[11px] text-muted-foreground">② 自定义规则</span>
+          <span className="w-20 text-[11px] text-muted-foreground">② 订阅</span>
+          <span className="text-[10px] text-muted-foreground">订阅生成，去「订阅」页改源或重新解析；已选 {subRuleSelected.length + subScriptSelected.length} 条</span>
+        </div>
+        <div className="rounded border border-border bg-background/40 p-1.5" data-testid="groups-editor-subs">
+          {subRules.map((r) => (
+            <label key={r.id} className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
+              <input type="checkbox" checked={draft.rule_ids.includes(r.id)}
+                onChange={() => setDraft({ ...draft, rule_ids: toggleIn(draft.rule_ids, r.id) })} data-testid={`groups-rule-${r.id}`} />
+              <span className="font-mono text-[10px] text-foreground">{r.id}</span>
+              <span className="text-[10px] text-muted-foreground">{ruleSummary(r)}</span>
+            </label>
+          ))}
+          {subScripts.map((n) => (
+            <label key={n} className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
+              <input type="checkbox" checked={draft.scripts.includes(n)}
+                onChange={() => setDraft({ ...draft, scripts: toggleIn(draft.scripts, n) })} data-testid={`groups-script-${n}`} />
+              <span className="font-mono text-[10px] text-foreground">{n}</span>
+              <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300">订阅生成 · 规则库可编辑</span>
+            </label>
+          ))}
+          {subRules.length === 0 && subScripts.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">暂无订阅生成条目，去「订阅」页添加订阅。</p> : null}
+        </div>
+      </div>
+
+      {/* ③ 自定义：本组私有规则与脚本 */}
+      <div>
+        <div className="mb-1 flex items-center gap-2">
+          <span className="w-20 text-[11px] text-muted-foreground">③ 自定义</span>
           <span className="text-[10px] text-muted-foreground">本组私有，可在这里新增、修改、删除（含自定义名字）</span>
-          <Button size="xs" variant="outline" onClick={p.onNewRule} data-testid="groups-new-custom-rule"><Plus className="h-3 w-3" /> 新增</Button>
+          <Button size="xs" variant="outline" onClick={p.onNewRule} data-testid="groups-new-custom-rule"><Plus className="h-3 w-3" /> 新增规则</Button>
+          <Button size="xs" variant="outline" onClick={p.onNewScript} data-testid="groups-new-custom-script"><Plus className="h-3 w-3" /> 新增脚本</Button>
         </div>
         <div className="rounded border border-border bg-background/40 p-1.5" data-testid="groups-custom-rules">
-          {customRuleIds.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">暂无自定义规则。点「新增」写一条只属于本组的规则。</p> : null}
+          {customRuleIds.length === 0 && customScriptNames.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">暂无自定义条目。点「新增规则」或「新增脚本」写一条只属于本组的配置。</p> : null}
           {customRuleIds.map((id) => {
             const r = p.allRules.find((x) => x.id === id)
             return (
@@ -628,25 +674,6 @@ function Editor(p: EditorProps) {
               </div>
             )
           })}
-        </div>
-      </div>
-
-      {/* ③ 脚本 */}
-      <div>
-        <div className="mb-1 flex items-center gap-2">
-          <span className="w-20 text-[11px] text-muted-foreground">③ 脚本</span>
-          <span className="text-[10px] text-muted-foreground">公共脚本只读，自定义脚本可新增/编辑</span>
-          <Button size="xs" variant="outline" onClick={p.onNewScript} data-testid="groups-new-custom-script"><Plus className="h-3 w-3" /> 新增自定义脚本</Button>
-        </div>
-        <div className="rounded border border-border bg-background/40 p-1.5" data-testid="groups-editor-scripts">
-          {publicScripts.map((n) => (
-            <label key={n} className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
-              <input type="checkbox" checked={draft.scripts.includes(n)}
-                onChange={() => setDraft({ ...draft, scripts: toggleIn(draft.scripts, n) })} data-testid={`groups-script-${n}`} />
-              <span className="font-mono text-[10px] text-foreground">{n}</span>
-              {n.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300">订阅生成 · 规则库可编辑</span> : <span className="text-[10px] text-muted-foreground">公共 · 去规则库改</span>}
-            </label>
-          ))}
           {customScriptNames.map((n) => (
             <div key={n} className="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
               <span className="font-mono text-[10px] text-foreground">{n}</span>
@@ -657,14 +684,13 @@ function Editor(p: EditorProps) {
               </div>
             </div>
           ))}
-          {publicScripts.length === 0 && customScriptNames.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">没有脚本，点「新增自定义脚本」或去「规则库」添加。</p> : null}
         </div>
       </div>
 
       {/* ④ 设备：勾选 + 手填 IP */}
       <div>
         <div className="mb-1 flex items-center gap-2">
-          <span className="w-20 text-[11px] text-muted-foreground">④ 抓取设备</span>
+          <span className="w-20 text-[11px] text-muted-foreground">条件 · 抓取设备</span>
           <span className="text-[10px] text-muted-foreground">在线设备 {p.devices.length} 台{deviceFilter ? `，匹配 ${shownDevices.length} 台` : ""}；不选 = 全部设备</span>
           <input className="nl-set-input h-7 w-48" placeholder="搜索 IP / 名称 / MAC" value={deviceFilter}
             onChange={(e) => setDeviceFilter(e.target.value)} data-testid="groups-device-filter" />
@@ -708,7 +734,7 @@ function Editor(p: EditorProps) {
       {/* ⑤ 域名范围 */}
       <div>
         <div className="mb-1 flex items-center gap-3">
-          <span className="w-20 text-[11px] text-muted-foreground">⑤ 域名范围</span>
+          <span className="w-20 text-[11px] text-muted-foreground">条件 · 域名范围</span>
           <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.domain_mode === "all"} onChange={() => setDraft({ ...draft, domain_mode: "all" })} data-testid="groups-domain-all" /> 全部域名</label>
           <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.domain_mode === "only"} onChange={() => setDraft({ ...draft, domain_mode: "only" })} data-testid="groups-domain-only" /> 仅这些域名（不选＝不记录任何域名）</label>
         </div>
@@ -722,7 +748,7 @@ function Editor(p: EditorProps) {
       <div className="flex items-center gap-2 border-t border-border/70 pt-2">
         <Button size="sm" disabled={p.busy} onClick={p.onSave} data-testid="groups-editor-save"><Save className="mr-1 h-3 w-3" /> 保存并勾选</Button>
         <Button size="xs" variant="ghost" onClick={p.onCancel} data-testid="groups-editor-cancel"><X className="h-3 w-3" /> 取消</Button>
-        <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground"><Eye className="h-3 w-3" /> 公共规则去「规则库」改，订阅规则去「订阅」页改</span>
+        <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground"><Eye className="h-3 w-3" /> 公共规则去「规则库」改，订阅生成去「订阅」页改，自定义在本组改</span>
       </div>
     </div>
   )

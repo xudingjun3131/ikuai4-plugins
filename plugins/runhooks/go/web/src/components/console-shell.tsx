@@ -19,13 +19,13 @@ const VIEWS: { id: ViewId; label: string; hint: string }[] = [
   { id: "devices", label: "设备星图", hint: "按局域网设备聚合的流量画像" },
   { id: "sessions", label: "会话瀑布", hint: "按时间轴回溯的会话切片" },
   { id: "insights", label: "域名洞察", hint: "域名热度、状态构成与慢端点" },
-  { id: "rules", label: "规则库", hint: "规则与脚本卡片：描述、详情、编辑、只读显示被哪些需求组选中" },
+  { id: "rules", label: "规则库", hint: "公共规则 / 订阅生成 / 自定义三类卡片：描述、详情、编辑、只读显示被哪些需求组选中" },
   { id: "subs", label: "订阅", hint: "订阅解析出的条目卡片，可被需求组选择" },
   { id: "groups", label: "需求组", hint: "规则+脚本+设备+域名一个条件，勾选多组共同分析" },
 ]
 
 // [IA v1.7.0.3] 运维工具箱收敛到 3 个: API 密钥 / 设置 / 使用说明。
-// 「服务与端口」升格为「设置」: 引擎状态与停止/启动也在这里(只管引擎进程,
+// 「服务与端口」升格为「设置」: 引擎状态与启动/停止/重启也在这里(只管引擎进程,
 // 抓包总开关仍在观测台顶部 ribbon)。原「条件」分页与三维抓包条件已并入
 // 「需求组」主视图; 旧 tool id 仅保留深链兼容。
 const TOOLS: { id: ToolId; label: string }[] = [
@@ -129,12 +129,6 @@ export function ConsoleHeader({
       </span>
       <span className="nl-ribbon-count">
         {flowCount.toLocaleString()} 会话 / {deviceCount} 设备
-      </span>
-      <span className="nl-host-state" data-testid="host-state"
-        title="插件层状态: 引擎 / 引流规则 / CA 证书 / 抓包总开关">
-        引擎{host.status === 1 ? "运行中" : "已停止"} · 规则{host.rulesOn === 1 ? "生效" : "未生效"} ·
-        CA{host.caok === 1 ? "已生成" : "未生成"} ·{" "}
-        {host.capture === 1 ? (host.enginePaused === 1 ? "抓包已暂停" : "抓包中") : "抓包已关"}
       </span>
 
       <div className="nl-ribbon-actions">
@@ -283,5 +277,41 @@ export function ConsoleFooter({ flowCount, deviceCount, capturePaused }: FooterP
         <strong>{capturePaused ? "已暂停" : "实时"}</strong>
       </span>
     </footer>
+  )
+}
+
+/** [v1.7.1.1] 原插件页顶部常驻状态条的内容迁入运维工具箱：一行紧凑状态卡。
+ *  数据源仍是外壳 postMessage 推来的插件层状态，不新增 API，也不在主视图占高。 */
+export function ToolboxStatus({
+  flowCount,
+  deviceCount,
+}: {
+  readonly flowCount: number
+  readonly deviceCount: number
+}) {
+  const host = useParentState()
+  return (
+    <div className="nl-tool-status" data-testid="toolbox-status">
+      <span className="nl-tool-status-title" data-testid="toolbox-status-title">控制台状态</span>
+      <span className={`nl-tool-status-chip${host.status === 1 ? " is-on" : " is-off"}`} data-testid="toolbox-status-engine">
+        引擎{host.status === 1 ? "运行中" : "已停止"}
+      </span>
+      <span className={`nl-tool-status-chip${host.rulesOn === 1 ? " is-on" : " is-off"}`} data-testid="toolbox-status-rules">
+        规则{host.rulesOn === 1 ? "生效" : "未生效"}
+      </span>
+      <span className={`nl-tool-status-chip${host.caok === 1 ? " is-on" : " is-off"}`} data-testid="toolbox-status-ca">
+        CA{host.caok === 1 ? "已生成" : "未生成"}
+      </span>
+      <span className="nl-tool-status-chip" data-testid="toolbox-status-capture">
+        {host.capture === 1 ? (host.enginePaused === 1 ? "抓包已暂停" : "抓包中") : "抓包已关"}
+      </span>
+      <span className="nl-tool-status-count" data-testid="toolbox-status-count">
+        {flowCount.toLocaleString()} 会话 / {deviceCount} 设备
+      </span>
+      <button type="button" className="nl-tool-status-refresh" data-testid="toolbox-status-refresh"
+        onClick={() => parentCall("refresh")}>
+        刷新状态
+      </button>
+    </div>
   )
 }

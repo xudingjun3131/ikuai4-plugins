@@ -148,7 +148,11 @@ export function buildStats(
   // [devices-source] 先把配置层的观测设备放进 devMap：即使一条流都没有，
   // 顶部统计与设备星图也必须稳定显示这些设备。
   const authoritative = snapshot?.devices ?? []
-  const strictDevices = snapshot !== undefined && snapshot.scope === "selected"
+  // [devices-source] 权威清单未就绪(source=unavailable)时同样禁止用 flows 反推设备，
+  // 否则首屏失败会静默退回 v1.7.0.7 的旧错误算法(跳板机一条流算成一个设备)。
+  const strictDevices =
+    snapshot !== undefined &&
+    (snapshot.scope === "selected" || snapshot.source === "unavailable")
   const devMap = new Map<string, DeviceAcc>()
   for (const dev of authoritative) {
     const s = shortAddr(dev.ip)

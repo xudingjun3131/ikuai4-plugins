@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
 type SectionId = "service" | "help" | "devices" | "network" | "decrypt" | "record"
 
 const SECTIONS: { id: SectionId; label: string; hint: string }[] = [
-  { id: "service", label: "设置", hint: "引擎状态、停止/启动、开机自启与监听端口" },
+  { id: "service", label: "设置", hint: "引擎状态、启动/停止/重启、开机自启与监听端口" },
   { id: "help", label: "使用说明", hint: "观测步骤与范围说明" },
   { id: "devices", label: "观测设备", hint: "在线终端、手动添加与分组" },
   { id: "network", label: "网络范围", hint: "接口、端口与定时抓包" },
@@ -142,7 +142,7 @@ export function SettingsPanel({ section }: { section: SectionId }) {
 
       <div className="nl-set-content">
         {!snap ? (
-          <div className="nl-set-loading">正在从插件页读取配置…（引擎未启动时状态条仍常驻，可直接启动引擎）</div>
+          <div className="nl-set-loading">正在从插件页读取配置…（引擎未启动时插件页离线控制台仍可直接启动引擎）</div>
         ) : null}
 
         <div className="nl-set-head">
@@ -157,7 +157,7 @@ export function SettingsPanel({ section }: { section: SectionId }) {
 
         {section === "service" ? (
           <>
-            <Card title="引擎控制（停止 / 启动）" desc="这两个按钮只控制抓包引擎进程本身；抓包总开关与抓包状态在观测台顶部按钮，互不影响">
+            <Card title="引擎控制（启动 / 停止 / 重启）" desc="原插件页顶部状态条整条已撤除：状态读数在「运维工具箱」状态卡，引擎进程生命周期在这里；抓包总开关仍在观测台顶部按钮，互不影响">
               <div className="nl-set-engine" data-testid="settings-engine">
                 <span className={`nl-set-engine-state${Number(snap?.status) === 1 ? " is-on" : " is-off"}`} data-testid="settings-engine-state">
                   引擎 {Number(snap?.status) === 1 ? "运行中" : "已停止"}
@@ -170,8 +170,12 @@ export function SettingsPanel({ section }: { section: SectionId }) {
                   onClick={() => settingsAction("engine-start")} data-testid="settings-engine-start">
                   启动引擎
                 </Button>
+                <Button size="sm" variant="outline" disabled={Number(snap?.status) !== 1}
+                  onClick={() => settingsAction("engine-restart")} data-testid="settings-engine-restart">
+                  重启引擎
+                </Button>
               </div>
-              <p className="nl-set-hint">状态由插件层回读；引擎停止后本控制台页面仍常驻可见，可在页面状态条或这里再次启动。</p>
+              <p className="nl-set-hint">状态由插件层回读；引擎停止时观测台 iframe 不渲染，插件页离线控制台保留唯一启动入口，启动后可回到这里停止 / 重启。</p>
             </Card>
             <Card title="开机自启" desc="设备重启后自动拉起抓包引擎；关闭后开机引擎不启动，但控制台页面依然可用">
               <label className="nl-set-switch-row">
@@ -215,7 +219,7 @@ export function SettingsPanel({ section }: { section: SectionId }) {
           <>
             <Card title="观测步骤" desc="按顺序配置即可开始抓包，数据全部在网关本地处理">
               <ol className="nl-set-steps">
-                <li>在「设置」确认端口与开机自启；引擎的停止/启动也在「设置」，抓包总开关在观测台顶部按钮。</li>
+                <li>在「设置」确认端口与开机自启；引擎的启动/停止/重启与状态读数都在「运维工具箱」（状态卡 + 设置），抓包总开关在观测台顶部按钮。</li>
                 <li>在「观测设备」勾选要观测的终端；不选＝不做透明引流，显式代理不受设备列表限制。</li>
                 <li>「暂停/继续记录」只控制报文记录，不启动引擎，也不下发或撤除引流规则。</li>
                 <li>用顶部「CA 证书」下载 netloom-ca.pem，再按下方对应平台步骤安装并信任。</li>

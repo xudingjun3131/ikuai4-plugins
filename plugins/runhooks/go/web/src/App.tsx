@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react"
 import {
   ConsoleFooter,
   ConsoleHeader,
+  ToolboxStatus,
   ViewDeck,
   type ToolId,
   type ViewId,
@@ -25,7 +26,8 @@ import { useFlows } from "@/hooks/use-flows"
 import { buildStats, shortAddr } from "@/lib/stats"
 
 // [IA v1.7.0.3] 需求组 IA: 「规则库 / 订阅 / 需求组」升为主视图; 运维工具箱只保留
-// API 密钥、设置(含引擎停止/启动)、使用说明。原「条件」三个分页(解密/记录/网络)与
+// API 密钥、设置(含引擎启动/停止/重启)、使用说明。v1.7.1.1 起插件页顶部状态条内容
+// 也收进工具箱(状态卡)。原「条件」三个分页(解密/记录/网络)与
 // 设备/规则/订阅三维抓包条件全部收进「需求组」这一个条件里, 旧深链落到该页。
 const TOOL_HASH: Record<string, { view?: ViewId; tool?: ToolId }> = {
   rules: { view: "rules" },
@@ -147,7 +149,7 @@ function App() {
           <div className="nl-rc-wrap" data-testid="view-rules">
             <div className="nl-deck-sub">
               <span className="nl-deck-sub-label">规则库</span>
-              <span className="nl-deck-sub-hint">规则与脚本都是卡片：写描述、点开看详情、可编辑；卡片只读显示被哪些需求组选中，选规则去「需求组」</span>
+              <span className="nl-deck-sub-hint">公共规则 / 订阅生成 / 自定义三类卡片：写描述、点开看详情、可编辑；卡片只读显示被哪些需求组选中，选规则去「需求组」</span>
             </div>
             <div className="nl-rc-body">
               <RuleLibraryPanel />
@@ -161,9 +163,7 @@ function App() {
 
         {view === "toolbox" ? (
           <>
-            <div className="nl-tool-note">
-              [IA v1.7.0.3] 运维工具箱只保留 API 密钥、设置、使用说明；「服务与端口」已升格为「设置」，含引擎停止/启动。抓包条件已合并进「需求组」，抓包总开关在顶部 ribbon。
-            </div>
+            <ToolboxStatus flowCount={ctx.flows.length} deviceCount={stats.devices.length} />
             <div className="nl-tool-frame">
               {tool === "rewrite" ? (
                 <div className="nl-tool-grid nl-tool-grid--full">

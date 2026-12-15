@@ -92,7 +92,7 @@ export function RuleLibraryPanel() {
   const [scripts, setScripts] = useState<Script[]>([])
   const [groups, setGroups] = useState<Group[]>([])
   const [search, setSearch] = useState("")
-  const [filter, setFilter] = useState<"all" | "rule" | "script" | "sub">("all")
+  const [filter, setFilter] = useState<"all" | "rule" | "sub">("all")
   const [detail, setDetail] = useState<Card | null>(null)
   const [raw, setRaw] = useState("")
   const [descr, setDescr] = useState("")
@@ -254,8 +254,9 @@ export function RuleLibraryPanel() {
     const q = search.trim().toLowerCase()
     return cards.filter((c) => {
       if (filter === "rule" && c.kind !== "rule") return false
-      if (filter === "script" && c.kind !== "script") return false
-      if (filter === "sub" && !(c.kind === "rule" && c.rule.id.startsWith("sub-"))) return false
+      // 订阅生成同时覆盖订阅产出的规则(sub-* 规则)与脚本(sub-* 脚本)。
+      // 旧实现只认 sub- 规则, 5 条订阅生成的 3 个脚本全被挤进「脚本」分类, 「订阅生成」恒空。
+      if (filter === "sub" && !(c.kind === "rule" ? c.rule.id : c.script.name).startsWith("sub-")) return false
       if (!q) return true
       const text = c.kind === "rule"
         ? `${c.rule.id} ${c.rule.type} ${describeRule(c.rule)}`
@@ -271,11 +272,11 @@ export function RuleLibraryPanel() {
       <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2" data-testid="rl-toolbar">
         <span className="text-xs font-semibold text-foreground">规则库</span>
         <input className="nl-set-input h-8 w-52" placeholder="搜索 ID / 类型 / 描述" value={search} onChange={(e) => setSearch(e.target.value)} data-testid="rl-search" />
-        {([ "all", "rule", "script", "sub"] as const).map((k) => (
+        {([ "all", "rule", "sub"] as const).map((k) => (
           <button key={k} type="button"
             className={`rounded-full border px-2.5 py-1 text-[11px] ${filter === k ? "bg-primary text-primary-foreground" : "border-border text-muted-foreground"}`}
             onClick={() => setFilter(k)} data-testid={`rl-filter-${k}`}>
-            {k === "all" ? "全部" : k === "rule" ? "规则" : k === "script" ? "脚本" : "订阅生成"}
+            {k === "all" ? "全部" : k === "rule" ? "规则" : "订阅生成"}
           </button>
         ))}
         <Button size="sm" onClick={() => { const c: Card = { kind: "rule", key: "new", rule: { ...NEW_RULE } }; void openDetail(c) }} data-testid="rl-new-rule">
@@ -293,7 +294,7 @@ export function RuleLibraryPanel() {
 
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-2" data-testid="rl-cards">
         {visible.length === 0 ? (
-          <p className="rounded-lg border border-border bg-card/60 p-3 text-xs text-muted-foreground">没有匹配的卡片。可点「新增规则 / 新增脚本」，或去「订阅」页添加订阅生成规则；需求组私有规则在对应需求组的「私有库」里编辑。</p>
+          <p className="rounded-lg border border-border bg-card/60 p-3 text-xs text-muted-foreground">没有匹配的卡片。可点「新增规则 / 新增脚本」，或去「订阅」页添加订阅生成规则与脚本；需求组私有条目在对应需求组内编辑。</p>
         ) : (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {visible.map((c) => {
@@ -328,8 +329,10 @@ export function RuleLibraryPanel() {
               return (
                 <div key={c.key} className="rounded-lg border border-border bg-card/60 p-2.5" data-testid={`rl-card-${s.name}`}>
                   <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">脚本</span>
-                    {s.name.startsWith("sub-") ? <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">订阅生成 · 可编辑</span> : null}
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] ${s.name.startsWith("sub-") ? "bg-amber-500/20 text-amber-700 dark:text-amber-300" : "bg-sky-500/15 text-sky-600 dark:text-sky-400"}`}>
+                      {s.name.startsWith("sub-") ? "订阅生成" : "脚本"}
+                    </span>
+                    {s.name.startsWith("sub-") ? <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">可编辑</span> : null}
                     {ownedScriptNames.has(s.name) ? <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">需求组自定义</span> : null}
                     <button type="button" className="ml-auto rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground" onClick={() => void openDetail(c)} data-testid={`rl-open-${s.name}`}>
                       <Eye className="inline h-2.5 w-2.5" /> 详情/编辑

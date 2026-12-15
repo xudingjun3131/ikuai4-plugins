@@ -143,6 +143,9 @@ export function useFlows(): {
   // (按 flows 聚合设备 → 显示 0 设备) 而必须人工刷新。
   const bootVersionRef = useRef<string | null>(null)
   const reloadingRef = useRef(false)
+  // [devices-source] 权威设备清单独立加载；首屏任一接口抖动都不能让它停在 0。
+  const devicesLoadedRef = useRef(false)
+  const lastDevicesFetchRef = useRef(0)
 
   const select = useCallback((id: string | null) => {
     setSelectedId(id)
@@ -170,21 +173,54 @@ export function useFlows(): {
     }
   }, [])
 
+  // [devices-source] 设备清单单独拉取，失败重试直到成功；不参与首屏 Promise.all，
+  // 避免 /api/health 或 /api/flows 一次抖动就让顶部设备数永久为 0。
+  // force=true 用于首屏重试与配置变更；SSE onopen 走节流路径，避免连接抖动时反复重拉。
+  const refreshDevices = useCallback(async (force = false, signal?: AbortSignal) => {
+    const now = Date.now()
+    if (!force && now - lastDevicesFetchRef.current < 5_000) return
+    lastDevicesFetchRef.current = now
+    try {
+      const d = await fetchDevices(signal)
+      if (signal?.aborted) return
+      setDevices(d)
+      if (d.source !== "unavailable") devicesLoadedRef.current = true
+    } catch {
+      // 保留上一份权威清单，由 boot 重试 / SSE onopen / devices.changed 继续拉
+    }
+  }, [])
+
+  // 未拿到权威清单前按 3s 退避重试；成功后交给 SSE 事件与 onopen 重连触发，
+  // 不再常驻轮询。覆盖「同版本引擎启停/重启」而无需依赖版本漂移重载。
+  useEffect(() => {
+    const ac = new AbortController()
+    let timer: number | undefined
+    const tick = async (): Promise<void> => {
+      await refreshDevices(true, ac.signal)
+      if (!devicesLoadedRef.current && !ac.signal.aborted) {
+        timer = window.setTimeout(() => { void tick() }, 3_000)
+      }
+    }
+    void tick()
+    return () => {
+      ac.abort()
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [refreshDevices])
+
   useEffect(() => {
     const ac = new AbortController()
     setLoading(true)
     void (async () => {
       try {
-        const [list, paused, devs, version] = await Promise.all([
+        const [list, paused, version] = await Promise.all([
           fetchFlows(ac.signal, filter),
           fetchCapturePaused(ac.signal),
-          fetchDevices(ac.signal),
           fetchVersion(ac.signal),
         ])
         if (ac.signal.aborted) return
         setFlows(list)
         setCapturePaused(paused)
-        setDevices(devs)
         if (version) bootVersionRef.current = version
         setError(null)
       } catch (e) {
@@ -250,9 +286,7 @@ export function useFlows(): {
       setSelectedId(null)
     })
     es.addEventListener("devices.changed", () => {
-      void fetchDevices()
-        .then((d) => setDevices(d))
-        .catch(() => { /* 保留上一份权威清单，避免闪回 0 */ })
+      void refreshDevices(true)
     })
     es.addEventListener("capture_paused", (ev: MessageEvent<string>) => {
       try {
@@ -262,8 +296,12 @@ export function useFlows(): {
         // ignore
       }
     })
-    // 引擎升级会断开 SSE；重连成功正是「引擎已换版本」的时刻
-    es.onopen = () => { void checkVersion() }
+    // 引擎升级会断开 SSE；重连成功正是「引擎已换版本」的时刻。
+    // 同版本重启时版本不变、不会 reload，故重连一律重拉权威设备清单自愈。
+    es.onopen = () => {
+      void checkVersion()
+      void refreshDevices()
+    }
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED) {
         setError("连接中断")
@@ -274,7 +312,7 @@ export function useFlows(): {
       es.close()
       esRef.current = null
     }
-  }, [checkVersion])
+  }, [checkVersion, refreshDevices])
 
   // 用户切回标签页 + 60s 兜底：即使 SSE 不重连也能发现版本漂移
   useEffect(() => {

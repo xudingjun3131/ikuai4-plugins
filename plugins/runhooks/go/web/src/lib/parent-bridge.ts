@@ -4,8 +4,8 @@
  * The shell owns the plugin-framework actions (capture master switch, settings
  * dialog, fullscreen). Those are not reachable from the engine REST API, so the
  * WebUI delegates them via postMessage instead of duplicating buttons in the
- * shell. The shell also pushes its status tags here so the ribbon can show
- * them without the shell taking up vertical space.
+ * The shell also pushes its status tags here so the toolbox status card can
+ * show them without the shell taking up vertical space.
  */
 export type ParentState = {
   readonly status: number
