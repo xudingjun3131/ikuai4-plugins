@@ -121,7 +121,11 @@ func subscriptionsItem(m *subscription.Manager, chain ruleLister) http.HandlerFu
 			return
 		}
 		switch {
-		case r.Method == http.MethodDelete:
+		// [v1.7.2.1] 订阅整包规则集合: 挂在这条订阅自己的编辑抽屉里, 作用域是
+		// 单条订阅而非整个规则库。GET 看 / POST 互转(不落盘) / PUT 保存。
+		case action == "bundle" && (r.Method == http.MethodGet || r.Method == http.MethodPost || r.Method == http.MethodPut):
+			subscriptionBundleHandler(w, r, m, id)
+		case r.Method == http.MethodDelete && action == "":
 			if err := m.Remove(id); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return

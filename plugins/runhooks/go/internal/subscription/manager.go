@@ -499,6 +499,78 @@ func (m *Manager) Update(id string) error {
 	return nil
 }
 
+// SetParsed 用前端「规则集合（整包）」编辑后的解析结果覆盖该订阅的
+// <id>.parsed.json 快照, 并立即重新适配到 scope.sub.json / rules.sub.json /
+// scripts。与 Update 的区别: 不拉取远端、不重新解析, 直接采用给定内容。
+// 下一次 Update 或自动更新会从源 URL 重新解析并覆盖本地编辑 —— 前端须显著
+// 提示用户, 别把「编辑解析快照」说成「永久改了订阅源」。
+func (m *Manager) SetParsed(id string, p *Parsed) error {
+	if p == nil {
+		return fmt.Errorf("解析内容为空")
+	}
+	m.mu.Lock()
+	idx := -1
+	for i := range m.subs {
+		if m.subs[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		m.mu.Unlock()
+		return fmt.Errorf("订阅不存在: %s", id)
+	}
+	// [nil-slice] 归一空数组, 避免 parsed.json 里出现 null 让前端 .map 崩溃
+	if p.MitmHosts == nil {
+		p.MitmHosts = []string{}
+	}
+	if p.Rules == nil {
+		p.Rules = []Rule{}
+	}
+	if p.Rewrites == nil {
+		p.Rewrites = []Rewrite{}
+	}
+	if p.Scripts == nil {
+		p.Scripts = []Script{}
+	}
+	if p.RemoteRefs == nil {
+		p.RemoteRefs = []RemoteRef{}
+	}
+	if p.Warnings == nil {
+		p.Warnings = []string{}
+	}
+	pb, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	tmp := filepath.Join(m.dataDir, id+".parsed.json.tmp")
+	if err := os.WriteFile(tmp, pb, 0o600); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(m.dataDir, id+".parsed.json")); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	s := &m.subs[idx]
+	s.LastUpdate = time.Now().Unix()
+	s.LastError = ""
+	s.RuleCount = len(p.Rules)
+	s.HostCount = countTypes(p.Rules, "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD")
+	s.IPCount = countTypes(p.Rules, "IP-CIDR", "IP-CIDR6")
+	s.RewriteCount = len(p.Rewrites)
+	s.ScriptCount = len(p.Scripts)
+	s.SkippedCount = p.Skipped
+	if err := m.saveLocked(); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	m.mu.Unlock()
+	m.applyAll()
+	return nil
+}
+
 // UpdateAll 更新全部启用且到期的订阅(定时器调用)。
 func (m *Manager) UpdateAll() {
 	m.mu.Lock()
