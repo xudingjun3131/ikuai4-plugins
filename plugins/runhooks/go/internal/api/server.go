@@ -72,7 +72,7 @@ func NewServer(addr string, d Deps) *http.Server {
 	mux := NewMux(d)
 	return &http.Server{
 		Addr:              addr,
-		Handler:           withRootPrefix(mux),
+		Handler:           noStore(withRootPrefix(mux)),
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       90 * time.Second,
 	}
@@ -89,13 +89,13 @@ func NewLanServer(addr string, d Deps) *http.Server {
 		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "api key store unavailable", http.StatusServiceUnavailable)
 		})
-		return &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second}
+		return &http.Server{Addr: addr, Handler: noStore(mux), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second}
 	}
 	mux := NewMux(d)
 	var h http.Handler = lanKeyAuth(d.Keys, mux)
 	return &http.Server{
 		Addr:              addr,
-		Handler:           withRootPrefix(h),
+		Handler:           noStore(withRootPrefix(h)),
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       90 * time.Second,
 	}
@@ -118,4 +118,23 @@ func withRootPrefix(h http.Handler) http.Handler {
 		return root
 	}
 	return h
+}
+
+// [no-store v1.7.1.3] 控制面所有响应一律禁用缓存。
+// 原因: 插件 WebUI 经 /plugin_proxy/runhooks/ 由 OpenResty 反代到本引擎,
+// 反代与 spaHandler 都不设 Cache-Control, 浏览器按启发式缓存旧入口页与
+// 带 hash 的 assets, 升级后旧 bundle 仍在内存里跑(admin 反馈「静态文件被
+// 缓存太严重」)。no-store 同时掐掉 304 协商缓存与重定向缓存。
+// 注意: 只预置响应头, 不包装 ResponseWriter —— /api/events 需要
+// w.(http.Flusher) 类型断言成立, 包装会让 SSE 直接 500。
+const noStoreValue = "no-store, no-cache, must-revalidate, max-age=0"
+
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Cache-Control", noStoreValue)
+		h.Set("Pragma", "no-cache")
+		h.Set("Expires", "0")
+		next.ServeHTTP(w, r)
+	})
 }

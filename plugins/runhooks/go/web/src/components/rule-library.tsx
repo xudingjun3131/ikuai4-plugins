@@ -24,10 +24,17 @@ type Rule = {
   [k: string]: unknown
 }
 type Script = { name: string; content: string }
+type Sub = {
+  id: string; name: string; url?: string; enabled: boolean
+  rule_count?: number; rewrite_count?: number; script_count?: number
+  host_count?: number; ip_count?: number; skipped_count?: number
+  last_update?: number
+}
 type Group = { id: string; name: string; enabled: boolean; rule_ids: string[]; scripts: string[]; custom_rule_ids?: string[]; custom_scripts?: string[] }
 type Card =
   | { kind: "rule"; key: string; rule: Rule }
   | { kind: "script"; key: string; script: Script }
+  | { kind: "subscription"; key: string; sub: Sub; scriptNames: string[] }
 
 const TYPE_LABEL: Record<string, string> = {
   body_replace: "响应/请求体替换", header: "头改写", map_local: "本地应答",
@@ -90,6 +97,7 @@ const NEW_RULE: Rule = {
 export function RuleLibraryPanel() {
   const [rules, setRules] = useState<Rule[]>([])
   const [scripts, setScripts] = useState<Script[]>([])
+  const [subs, setSubs] = useState<Sub[]>([])
   const [groups, setGroups] = useState<Group[]>([])
   const [search, setSearch] = useState("")
   const [filter, setFilter] = useState<"all" | "rule" | "sub">("all")
@@ -102,8 +110,9 @@ export function RuleLibraryPanel() {
 
   const load = useCallback(async () => {
     try {
-      const [rr, ss, gg] = await Promise.all([
-        fetch(apiURL("/api/rules")), fetch(apiURL("/api/scripts")), fetch(apiURL("/api/groups")),
+      const [rr, ss, gg, sb] = await Promise.all([
+        fetch(apiURL("/api/rules")), fetch(apiURL("/api/scripts")),
+        fetch(apiURL("/api/groups")), fetch(apiURL("/api/subscriptions")),
       ])
       if (!rr.ok || !ss.ok) {
         setError(`加载失败 (${rr.status}/${ss.status})`)
@@ -112,8 +121,10 @@ export function RuleLibraryPanel() {
       const rj = (await rr.json()) as { rules?: Rule[] }
       const sj = (await ss.json()) as { scripts?: string[] }
       const gj = gg.ok ? ((await gg.json()) as { groups?: Group[] }) : { groups: [] }
+      const bj = sb.ok ? ((await sb.json()) as { subs?: Sub[] }) : { subs: [] }
       setRules(rj.rules ?? [])
       setScripts((sj.scripts ?? []).map((name) => ({ name, content: "" })))
+      setSubs(bj.subs ?? [])
       setGroups(gj.groups ?? [])
       setError(null)
     } catch (e) {
@@ -127,6 +138,11 @@ export function RuleLibraryPanel() {
     setDetail(c)
     setError(null)
     setMsg(null)
+    if (c.kind === "subscription") {
+      setRaw("")
+      setDescr("")
+      return
+    }
     if (c.kind === "rule") {
       setRaw(JSON.stringify(c.rule, null, 2))
       setDescr(c.rule.description ?? "")
@@ -208,7 +224,7 @@ export function RuleLibraryPanel() {
   }
 
   async function del() {
-    if (!detail) return
+    if (!detail || detail.kind === "subscription") return
     setBusy(true)
     try {
       const target = detail.kind === "rule" ? `/api/rules/${encodeURIComponent(detail.rule.id)}` : `/api/scripts/${encodeURIComponent(detail.script.name)}`
@@ -250,20 +266,37 @@ export function RuleLibraryPanel() {
     ...scripts.filter((s) => !ownedScriptNames.has(s.name)).map((s) => ({ kind: "script" as const, key: `s:${s.name}`, script: s })),
   ], [rules, scripts, ownedRuleIds, ownedScriptNames])
 
+  // [v1.7.1.3] 「订阅生成」按订阅为单位聚合：5 条订阅 = 5 张卡，
+  // 每张卡列出该订阅产出的规则/改写/脚本/域名计数与生成的脚本文件，
+  // 解决 admin 反馈「订阅 5 条、订阅生成只看到 3 个，数据对不上」。
+  // 3 个 sub-*.js 仍是规则库「全部」里的实体卡, 可点订阅卡详情里的「编辑」打开。
+  const subscriptionCards: Card[] = useMemo(() => subs.map((s) => ({
+    kind: "subscription" as const,
+    key: `sub:${s.id}`,
+    sub: s,
+    scriptNames: scripts.filter((x) => x.name.startsWith(`sub-${s.id}-`)).map((x) => x.name),
+  })), [subs, scripts])
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
+    if (filter === "sub") {
+      return subscriptionCards.filter((c) => {
+        if (!q) return true
+        if (c.kind !== "subscription") return false
+        return `${c.sub.name} ${c.sub.id} ${c.sub.url ?? ""}`.toLowerCase().includes(q)
+      })
+    }
     return cards.filter((c) => {
       if (filter === "rule" && c.kind !== "rule") return false
-      // 订阅生成同时覆盖订阅产出的规则(sub-* 规则)与脚本(sub-* 脚本)。
-      // 旧实现只认 sub- 规则, 5 条订阅生成的 3 个脚本全被挤进「脚本」分类, 「订阅生成」恒空。
-      if (filter === "sub" && !(c.kind === "rule" ? c.rule.id : c.script.name).startsWith("sub-")) return false
       if (!q) return true
       const text = c.kind === "rule"
         ? `${c.rule.id} ${c.rule.type} ${describeRule(c.rule)}`
-        : `${c.script.name} ${scriptDescription(c.script.content)}`
+        : c.kind === "script"
+          ? `${c.script.name} ${scriptDescription(c.script.content)}`
+          : `${c.sub.name} ${c.sub.id}`
       return text.toLowerCase().includes(q)
     })
-  }, [cards, filter, search])
+  }, [cards, subscriptionCards, filter, search])
 
   const usedBy = (id: string) => groups.filter((g) => (g.rule_ids ?? []).includes(id)).map((g) => g.name)
 
@@ -286,7 +319,9 @@ export function RuleLibraryPanel() {
           <Plus className="mr-1 h-3 w-3" /> 新增脚本
         </Button>
         <Button size="xs" variant="ghost" onClick={() => void load()} data-testid="rl-refresh"><RefreshCw className="h-3 w-3" /> 刷新</Button>
-        <span className="ml-auto text-[11px] text-muted-foreground">{visible.length} / {cards.length} 张卡片 · 点卡片看详情并编辑</span>
+        <span className="ml-auto text-[11px] text-muted-foreground">
+          {filter === "sub" ? `${visible.length} 条订阅 · 点卡片看产出明细` : `${visible.length} / ${cards.length} 张卡片 · 点卡片看详情并编辑`}
+        </span>
       </div>
 
       {error ? <p className="px-4 py-1 text-xs text-destructive" data-testid="rl-error">{error}</p> : null}
@@ -294,7 +329,7 @@ export function RuleLibraryPanel() {
 
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-2" data-testid="rl-cards">
         {visible.length === 0 ? (
-          <p className="rounded-lg border border-border bg-card/60 p-3 text-xs text-muted-foreground">没有匹配的卡片。可点「新增规则 / 新增脚本」，或去「订阅」页添加订阅生成规则与脚本；需求组私有条目在对应需求组内编辑。</p>
+          <p className="rounded-lg border border-border bg-card/60 p-3 text-xs text-muted-foreground">没有匹配的卡片。可点「新增规则 / 新增脚本」，或去「订阅」页添加订阅；「订阅生成」按订阅条数聚合，每条订阅一张卡。需求组私有条目在对应需求组内编辑。</p>
         ) : (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {visible.map((c) => {
@@ -325,12 +360,43 @@ export function RuleLibraryPanel() {
                   </div>
                 )
               }
+              if (c.kind === "subscription") {
+                const sb = c.sub
+                const cnt = (v?: number) => v ?? 0
+                const noEntity = cnt(sb.script_count) === 0 && cnt(sb.rule_count) === 0
+                return (
+                  <div key={c.key} className={`rounded-lg border bg-card/60 p-2.5 ${sb.enabled ? "border-primary/40" : "border-border opacity-70"}`} data-testid={`rl-card-${sb.id}`}>
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">订阅生成</span>
+                      {!sb.enabled ? <span className="text-[10px] text-muted-foreground">停用</span> : null}
+                      <button type="button" className="ml-auto rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                        onClick={() => void openDetail(c)} data-testid={`rl-open-${sb.id}`}>
+                        <Eye className="inline h-2.5 w-2.5" /> 产出明细
+                      </button>
+                    </div>
+                    <p className="mt-1.5 break-all text-[11px] font-semibold text-foreground">{sb.name}</p>
+                    <p className="mt-0.5 break-all font-mono text-[10px] text-muted-foreground">{sb.id}</p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1" data-testid={`rl-sub-counts-${sb.id}`}>
+                      <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] text-primary">脚本 {cnt(sb.script_count)}</span>
+                      <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] text-primary">改写 {cnt(sb.rewrite_count)}</span>
+                      <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] text-primary">规则 {cnt(sb.rule_count)}</span>
+                      <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] text-primary">解密主机 {cnt(sb.host_count)}</span>
+                      {noEntity ? (
+                        <span className="rounded bg-sky-500/15 px-1 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">仅域名/解密范围，无引擎实体卡</span>
+                      ) : null}
+                    </div>
+                    {c.scriptNames.length ? (
+                      <p className="mt-1 break-all text-[10px] text-muted-foreground">生成脚本：{c.scriptNames.join("、")}</p>
+                    ) : null}
+                  </div>
+                )
+              }
               const s = c.script
               return (
                 <div key={c.key} className="rounded-lg border border-border bg-card/60 p-2.5" data-testid={`rl-card-${s.name}`}>
                   <div className="flex items-center gap-1.5">
                     <span className={`rounded px-1.5 py-0.5 text-[10px] ${s.name.startsWith("sub-") ? "bg-amber-500/20 text-amber-700 dark:text-amber-300" : "bg-sky-500/15 text-sky-600 dark:text-sky-400"}`}>
-                      {s.name.startsWith("sub-") ? "订阅生成" : "脚本"}
+                      {s.name.startsWith("sub-") ? "订阅生成脚本" : "脚本"}
                     </span>
                     {s.name.startsWith("sub-") ? <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">可编辑</span> : null}
                     {ownedScriptNames.has(s.name) ? <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">需求组自定义</span> : null}
@@ -352,7 +418,7 @@ export function RuleLibraryPanel() {
           <div className="flex h-full w-full max-w-[520px] flex-col overflow-auto border-l border-border bg-card p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
             <div className="mb-3 flex items-center gap-2">
               <span className="text-sm font-semibold text-foreground">
-                {detail.kind === "rule" ? (detail.rule.id ? "编辑规则" : "新增规则") : (detail.script.name ? "编辑脚本" : "新增脚本")}
+                {detail.kind === "subscription" ? `订阅产出明细 · ${detail.sub.name}` : detail.kind === "rule" ? (detail.rule.id ? "编辑规则" : "新增规则") : (detail.script.name ? "编辑脚本" : "新增脚本")}
               </span>
               <Button size="icon-xs" variant="ghost" className="ml-auto" onClick={() => setDetail(null)} data-testid="rl-drawer-close"><X className="h-3.5 w-3.5" /></Button>
             </div>
@@ -379,6 +445,42 @@ export function RuleLibraryPanel() {
                   ) : null}
                 </div>
               </>
+            ) : detail.kind === "subscription" ? (
+              <>
+                <p className="mb-2 break-all font-mono text-[11px] text-muted-foreground">{detail.sub.id}</p>
+                {detail.sub.url ? <p className="mb-2 break-all text-[11px] text-muted-foreground">订阅地址：{detail.sub.url}</p> : null}
+                <div className="mb-3 grid grid-cols-2 gap-1.5 text-[11px] text-foreground">
+                  <span>生成脚本：{detail.sub.script_count ?? 0}</span>
+                  <span>解析改写：{detail.sub.rewrite_count ?? 0}</span>
+                  <span>引擎规则：{detail.sub.rule_count ?? 0}</span>
+                  <span>解密主机：{detail.sub.host_count ?? 0}</span>
+                  <span>IP/CIDR：{detail.sub.ip_count ?? 0}</span>
+                  <span>跳过行：{detail.sub.skipped_count ?? 0}</span>
+                </div>
+                {(detail.sub.script_count ?? 0) === 0 && (detail.sub.rule_count ?? 0) === 0 ? (
+                  <p className="mb-3 rounded border border-sky-500/50 bg-sky-500/10 px-2 py-1.5 text-[11px] text-sky-700 dark:text-sky-300" data-testid="rl-sub-no-entity">
+                    这条订阅只产出域名 / 解密主机，已并入「解密范围」，不会在规则库生成规则或脚本实体卡——所以「订阅生成」里看到的是订阅本身，而不是脚本文件。
+                  </p>
+                ) : null}
+                {detail.scriptNames.length ? (
+                  <div className="mb-3 rounded border border-border bg-background/40 p-2">
+                    <p className="mb-1.5 text-[11px] font-semibold text-foreground">生成的脚本文件（可在规则库直接编辑）</p>
+                    {detail.scriptNames.map((n) => (
+                      <div key={n} className="flex items-center gap-1.5 py-0.5">
+                        <span className="break-all font-mono text-[10px] text-foreground">{n}</span>
+                        <Button size="xs" variant="outline" className="ml-auto"
+                          onClick={() => void openDetail({ kind: "script", key: `s:${n}`, script: { name: n, content: "" } })}
+                          data-testid={`rl-sub-edit-${n}`}>
+                          <Pencil className="h-2.5 w-2.5" /> 编辑
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                <p className="rounded border border-amber-500/50 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                  订阅源、解析与重新解析都在「订阅」页操作；这里只展示这条订阅产出了什么。
+                </p>
+              </>
             ) : (
               <>
                 <label className="mb-1 block text-[11px] text-muted-foreground">脚本文件名（.js）</label>
@@ -400,7 +502,7 @@ export function RuleLibraryPanel() {
               </>
             )}
             {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
-            <p className="mt-3 flex items-center gap-1 text-[10px] text-muted-foreground"><Pencil className="h-3 w-3" /> {detail.kind === "rule" ? "公共规则在规则库改；被需求组选中的公共规则不能在组内改" : "脚本属于规则库，需求组只做选择；自定义脚本可在组内新增/编辑"}</p>
+            <p className="mt-3 flex items-center gap-1 text-[10px] text-muted-foreground"><Pencil className="h-3 w-3" /> {detail.kind === "subscription" ? "订阅按条聚合；产出明细只读，改订阅源去「订阅」页" : detail.kind === "rule" ? "公共规则在规则库改；被需求组选中的公共规则不能在组内改" : "脚本属于规则库，需求组只做选择；自定义脚本可在组内新增/编辑"}</p>
           </div>
         </div>
       ) : null}
