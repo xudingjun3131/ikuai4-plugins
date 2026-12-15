@@ -1,6 +1,6 @@
 import { apiURL } from "@/lib/api"
 import { useCallback, useEffect, useState } from "react"
-import { AlertTriangle, ChevronDown, ChevronRight, Copy, Plus, RefreshCw, Trash2 } from "lucide-react"
+import { AlertTriangle, ChevronDown, ChevronRight, Copy, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 
@@ -56,6 +56,12 @@ export function SubscriptionsPanel() {
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // [v1.7.2.0] 订阅编辑: 查看/编辑/删除闭环, 缺的「编辑」补上。
+  const [editing, setEditing] = useState<Sub | null>(null)
+  const [eName, setEName] = useState("")
+  const [eUrl, setEUrl] = useState("")
+  const [eFormat, setEFormat] = useState("auto")
+  const [eInterval, setEInterval] = useState("0")
 
   const load = useCallback(async () => {
     try {
@@ -121,6 +127,40 @@ export function SubscriptionsPanel() {
     } finally {
       setBusy(false)
     }
+  }
+
+  function openEdit(s: Sub) {
+    setEditing(s)
+    setEName(s.name)
+    setEUrl(s.url)
+    setEFormat(s.format || "auto")
+    setEInterval(String(s.interval_min ?? 0))
+    setError(null)
+    setMsg(null)
+  }
+
+  async function saveEdit() {
+    if (!editing) return
+    if (!eUrl.trim()) { setError("请填写订阅地址"); return }
+    setBusy(true)
+    setError(null)
+    setMsg(null)
+    try {
+      const res = await fetch(apiURL(`/api/subscriptions/${editing.id}`), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: eName.trim(), url: eUrl.trim(), format: eFormat,
+          interval_min: Number(eInterval) || 0,
+        }),
+      })
+      if (!res.ok) { setError(await res.text()); return }
+      setMsg("订阅已更新" + (eUrl.trim() !== editing.url ? "，已用新地址重新解析" : ""))
+      setEditing(null)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "保存失败")
+    } finally { setBusy(false) }
   }
 
   async function act(id: string, method: string, body?: unknown) {
@@ -201,6 +241,9 @@ export function SubscriptionsPanel() {
                   <Button size="xs" variant="ghost" onClick={() => void act(s.id, "POST")} data-testid={`subs-update-${s.id}`}>
                     <RefreshCw className="h-3 w-3" /> 重新解析
                   </Button>
+                  <Button size="xs" variant="ghost" onClick={() => openEdit(s)} data-testid={`subs-edit-${s.id}`}>
+                    <Pencil className="h-3 w-3" /> 编辑
+                  </Button>
                   <Button size="icon-xs" variant="ghost" onClick={() => void act(s.id, "DELETE")} data-testid={`subs-del-${s.id}`}>
                     <Trash2 className="h-3 w-3" />
                   </Button>
@@ -262,6 +305,33 @@ export function SubscriptionsPanel() {
           )
         })}
       </div>
+      {editing ? (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={() => setEditing(null)} data-testid="subs-edit-drawer">
+          <div className="flex h-full w-full max-w-[520px] flex-col overflow-auto border-l border-border bg-card p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-3 flex items-center gap-2">
+              <span className="text-sm font-semibold text-foreground">编辑订阅 · {editing.name || editing.id}</span>
+              <Button size="icon-xs" variant="ghost" className="ml-auto" onClick={() => setEditing(null)} data-testid="subs-edit-close"><X className="h-3.5 w-3.5" /></Button>
+            </div>
+            <p className="mb-3 break-all font-mono text-[10px] text-muted-foreground">{editing.id}</p>
+            <label className="mb-1 block text-[11px] text-muted-foreground">备注名</label>
+            <input className="nl-set-input mb-3 h-8 w-full" value={eName} onChange={(e) => setEName(e.target.value)} data-testid="subs-edit-name" />
+            <label className="mb-1 block text-[11px] text-muted-foreground">订阅地址 http(s)://…（改地址后立即重新解析）</label>
+            <input className="nl-set-input mb-3 h-8 w-full" value={eUrl} onChange={(e) => setEUrl(e.target.value)} data-testid="subs-edit-url" />
+            <label className="mb-1 block text-[11px] text-muted-foreground">解析格式</label>
+            <select className="nl-set-input mb-3 h-8 w-full" value={eFormat} onChange={(e) => setEFormat(e.target.value)} data-testid="subs-edit-format">
+              {(["auto", "quanx", "surge", "loon", "list"] as const).map((f) => <option key={f} value={f}>{f}</option>)}
+            </select>
+            <label className="mb-1 block text-[11px] text-muted-foreground">自动更新间隔（分钟，0=仅手动，最小 5）</label>
+            <input className="nl-set-input mb-3 h-8 w-full" value={eInterval} onChange={(e) => setEInterval(e.target.value)} data-testid="subs-edit-interval" />
+            {error ? <p className="mb-2 text-xs text-destructive">{error}</p> : null}
+            <div className="mt-2 flex items-center gap-2">
+              <Button size="sm" disabled={busy} onClick={() => void saveEdit()} data-testid="subs-edit-save"><Pencil className="mr-1 h-3 w-3" /> 保存</Button>
+              <Button size="xs" variant="ghost" onClick={() => setEditing(null)}>取消</Button>
+            </div>
+            <p className="mt-3 text-[10px] text-muted-foreground">删除订阅请回到卡片上的垃圾桶按钮；展开「解析条目」可查看该订阅解析出的内容。</p>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

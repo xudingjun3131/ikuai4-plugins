@@ -77,10 +77,10 @@ func subscriptionsCollection(m *subscription.Manager) http.HandlerFunc {
 			})
 		case http.MethodPost:
 			var in struct {
-				URL         string             `json:"url"`
-				Name        string             `json:"name"`
+				URL         string              `json:"url"`
+				Name        string              `json:"name"`
 				Format      subscription.Format `json:"format"`
-				IntervalMin int                `json:"interval_min"`
+				IntervalMin int                 `json:"interval_min"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 				http.Error(w, "invalid json", http.StatusBadRequest)
@@ -132,9 +132,42 @@ func subscriptionsItem(m *subscription.Manager, chain ruleLister) http.HandlerFu
 				Enabled     *bool   `json:"enabled"`
 				Name        *string `json:"name"`
 				IntervalMin *int    `json:"interval_min"`
+				URL         *string `json:"url"`
+				Format      *string `json:"format"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 				http.Error(w, "invalid json", http.StatusBadRequest)
+				return
+			}
+			// [v1.7.2.0] 编辑订阅源: 改地址/格式后立即重拉解析。
+			if in.URL != nil || in.Format != nil {
+				u, f := "", ""
+				if in.URL != nil {
+					u = *in.URL
+				}
+				if in.Format != nil {
+					f = *in.Format
+				}
+				nm, iv := "", -1
+				if in.Name != nil {
+					nm = *in.Name
+				}
+				if in.IntervalMin != nil {
+					iv = *in.IntervalMin
+				}
+				sub, err := m.SetSource(id, u, nm, f, iv)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				if in.Enabled != nil {
+					if err := m.SetEnabled(id, *in.Enabled); err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
+					sub, _ = m.Get(id)
+				}
+				writeJSON(w, http.StatusOK, sub)
 				return
 			}
 			if in.Enabled != nil {
@@ -215,7 +248,7 @@ func subscriptionsItem(m *subscription.Manager, chain ruleLister) http.HandlerFu
 				items = append(items, map[string]any{
 					"id": fmt.Sprintf("parsed:%s:rule:%d", id, pr.Line), "kind": "rule",
 					"type": pr.Type, "title": pr.Raw,
-					"summary": fmt.Sprintf("%s %s → 解密范围/引擎规则（L%d）", pr.Type, pr.Value, pr.Line),
+					"summary":    fmt.Sprintf("%s %s → 解密范围/引擎规则（L%d）", pr.Type, pr.Value, pr.Line),
 					"selectable": false,
 				})
 			}
@@ -223,7 +256,7 @@ func subscriptionsItem(m *subscription.Manager, chain ruleLister) http.HandlerFu
 				items = append(items, map[string]any{
 					"id": fmt.Sprintf("parsed:%s:rewrite:%d", id, rw.Line), "kind": "rule",
 					"type": rw.Kind, "title": rw.Raw,
-					"summary": fmt.Sprintf("改写 %s → 引擎改写规则（L%d）", rw.Kind, rw.Line),
+					"summary":    fmt.Sprintf("改写 %s → 引擎改写规则（L%d）", rw.Kind, rw.Line),
 					"selectable": false,
 				})
 			}

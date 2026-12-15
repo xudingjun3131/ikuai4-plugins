@@ -366,6 +366,64 @@ func (m *Manager) SetMeta(id, name string, intervalMin int) error {
 	return fmt.Errorf("订阅不存在: %s", id)
 }
 
+// [v1.7.2.0] SetSource 修改订阅的源地址/格式/备注/更新间隔; 落盘后若地址或格式
+// 变了, 立即用新地址重新拉取解析, 让编辑即时生效(不要求用户再点「重新解析」)。
+func (m *Manager) SetSource(id, rawURL, name, format string, intervalMin int) (Sub, error) {
+	rawURL = normalizeSubURL(rawURL)
+	if rawURL != "" && !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
+		return Sub{}, fmt.Errorf("订阅地址必须是 http(s) URL")
+	}
+	if intervalMin > 0 && intervalMin < 5 {
+		intervalMin = 5
+	}
+	m.mu.Lock()
+	idx := -1
+	for i := range m.subs {
+		if m.subs[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		m.mu.Unlock()
+		return Sub{}, fmt.Errorf("订阅不存在: %s", id)
+	}
+	if rawURL != "" && rawURL != m.subs[idx].URL {
+		for i := range m.subs {
+			if i != idx && m.subs[i].URL == rawURL {
+				m.mu.Unlock()
+				return Sub{}, fmt.Errorf("该订阅地址已存在: %s", m.subs[i].Name)
+			}
+		}
+	}
+	if name != "" {
+		m.subs[idx].Name = name
+	}
+	if rawURL != "" {
+		m.subs[idx].URL = rawURL
+	}
+	if format != "" {
+		m.subs[idx].Format = Format(format)
+	}
+	if intervalMin >= 0 {
+		m.subs[idx].IntervalMin = intervalMin
+	}
+	if err := m.saveLocked(); err != nil {
+		m.mu.Unlock()
+		return Sub{}, err
+	}
+	changed := rawURL != "" || format != ""
+	m.mu.Unlock()
+	if changed {
+		if err := m.Update(id); err != nil {
+			return Sub{}, err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.subs[idx], nil
+}
+
 // Update 重新拉取并解析某订阅, 成功后重新应用全部。
 func (m *Manager) Update(id string) error {
 	m.mu.Lock()

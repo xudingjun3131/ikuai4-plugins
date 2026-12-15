@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { AlertTriangle, Eye, Pencil, Plus, RefreshCw, Save, Trash2, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { RuleBundleDrawer } from "@/components/rule-bundle"
 
 // [IA v1.7] 规则库: 规则 + 脚本统一卡片化。每张卡有人话描述、来源徽章、
 // 被哪些需求组使用; 点卡片开详情抽屉, 可编辑描述/匹配条件/原始 JSON/脚本内容,
@@ -107,6 +108,7 @@ export function RuleLibraryPanel() {
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [bundleOpen, setBundleOpen] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -319,6 +321,7 @@ export function RuleLibraryPanel() {
           <Plus className="mr-1 h-3 w-3" /> 新增脚本
         </Button>
         <Button size="xs" variant="ghost" onClick={() => void load()} data-testid="rl-refresh"><RefreshCw className="h-3 w-3" /> 刷新</Button>
+        <Button size="xs" variant="outline" onClick={() => setBundleOpen(true)} data-testid="rl-bundle"><span className="font-mono text-[10px]">[ ]</span> 规则集合</Button>
         <span className="ml-auto text-[11px] text-muted-foreground">
           {filter === "sub" ? `${visible.length} 条订阅 · 点卡片看产出明细` : `${visible.length} / ${cards.length} 张卡片 · 点卡片看详情并编辑`}
         </span>
@@ -506,6 +509,7 @@ export function RuleLibraryPanel() {
           </div>
         </div>
       ) : null}
+      {bundleOpen ? <RuleBundleDrawer onClose={() => setBundleOpen(false)} /> : null}
     </div>
   )
 }
