@@ -65,6 +65,14 @@ type Sources interface {
 	ScriptErrors() []ScriptIssue
 	SubscriptionIssues(subID string) []string
 	Apply(cfg capture.Config) error
+	// [v1.7.2.2] 把启用组显式配置的域名并入连接层解密范围。需求组写了
+	// 「仅这些域名」却没进 scope, 流量会走隧道直通、连 flow 都不产生,
+	// 记录层再怎么判都是 0 会话。返回 error 时组保存失败并回滚。
+	ApplyScope(domains []string) error
+	// [v1.7.2.2] 把启用组的设备并集同步到引流层 devices.json。需求组里
+	// 勾选的设备此前只进 capture-policy.json(记录层), 从没写回外壳用于生成
+	// iptables REDIRECT 的 devices.json, 第二台设备的包根本不被引流到引擎。
+	ApplyDevices(devices []Device) error
 }
 
 // Store 是需求组的并发安全存储。
@@ -193,7 +201,7 @@ func (s *Store) Effective() capture.Config {
 func effectiveFrom(list []Group) capture.Config {
 	cfg := capture.Config{
 		Devices: []Device{}, RuleIDs: []string{}, SubscriptionIDs: []string{},
-		DomainMode: "all", Domains: []string{},
+		DomainMode: "all", Domains: []string{}, Groups: []capture.GroupCondition{},
 	}
 	anyEnabled := false
 	domainAll := false
@@ -205,6 +213,14 @@ func effectiveFrom(list []Group) capture.Config {
 			continue
 		}
 		anyEnabled = true
+		// [v1.7.2.2] 每个启用组保留一份独立条件(组内 AND, 组间 OR)。
+		// 设备不跨组去重 —— 同一台设备属于多个组是合法且常见的。
+		cfg.Groups = append(cfg.Groups, capture.GroupCondition{
+			Devices:    append([]Device(nil), g.Devices...),
+			RuleIDs:    append([]string(nil), g.RuleIDs...),
+			DomainMode: g.DomainMode,
+			Domains:    append([]string(nil), g.Domains...),
+		})
 		for _, d := range g.Devices {
 			key := d.IP + "|" + d.MAC + "|" + d.Name
 			if !seenDev[key] {
@@ -243,7 +259,39 @@ func (s *Store) applyLocked() error {
 	if s.src == nil {
 		return nil
 	}
-	return s.src.Apply(effectiveFrom(s.groups))
+	// [v1.7.2.2] 顺序不能反: 先让组域名进解密白名单、让组设备进引流层,
+	// 流量才会进引擎、才会被解密、才会产生 flow; 最后才下发记录层条件。
+	// 少任何一步, 记录层修得再对都是 0 会话。
+	eff := effectiveFrom(s.groups)
+	if err := s.src.ApplyScope(effectiveScopeDomains(s.groups)); err != nil {
+		return err
+	}
+	if err := s.src.ApplyDevices(eff.Devices); err != nil {
+		return err
+	}
+	return s.src.Apply(eff)
+}
+
+// [v1.7.2.2] effectiveScopeDomains 收集启用组里 domain_mode=only 的域名并集。
+// 选「全部域名」的组不贡献域名: 它们不收窄白名单, 也绝不会因为一个组的
+// 「全部」就把全局解密放开(那会打挂证书固定类 App, 违背解密范围最小化)。
+func effectiveScopeDomains(list []Group) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, g := range list {
+		if !g.Enabled || g.DomainMode != "only" {
+			continue
+		}
+		for _, d := range g.Domains {
+			d = strings.ToLower(strings.TrimSpace(d))
+			if d == "" || seen[d] {
+				continue
+			}
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // List 返回归一化后的组(不含实时错误)。

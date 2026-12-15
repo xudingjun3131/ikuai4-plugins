@@ -29,6 +29,22 @@ type Config struct {
 	SubscriptionIDs []string `json:"subscription_ids"`
 	DomainMode      string   `json:"domain_mode,omitempty"`
 	Domains         []string `json:"domains,omitempty"`
+
+	// [v1.7.2.2] 独立需求组条件。非空时 Attribut 以它为准: 组内各维度 AND,
+	// 组间 OR —— 不能再把所有启用组 union 成一个全局 AND, 那会让 A 组的规则
+	// 去约束 B 组的设备流量, 两组都出不了会话。置空时退回上面的合并条件,
+	// 兼容 /api/capture/policy 手工配置与升级前的旧 capture-policy.json。
+	Groups []GroupCondition `json:"groups,omitempty"`
+}
+
+// GroupCondition 是一个需求组自己的抓包条件(组内 AND)。
+// 设备在各组之间可以重叠: 每组独立判定, 互不干扰。
+type GroupCondition struct {
+	Devices         []Device `json:"devices,omitempty"`
+	RuleIDs         []string `json:"rule_ids,omitempty"`
+	SubscriptionIDs []string `json:"subscription_ids,omitempty"`
+	DomainMode      string   `json:"domain_mode,omitempty"`
+	Domains         []string `json:"domains,omitempty"`
 }
 
 type RuleMatcher interface {
@@ -149,6 +165,37 @@ func normalizeConfig(in Config) (Config, error) {
 	if out.SubscriptionIDs, err = normalizeIDs(in.SubscriptionIDs); err != nil {
 		return out, err
 	}
+	// [v1.7.2.2] 组条件按同样的规则归一化(设备/IP/域名/ID 合法性), 但每组
+	// 独立保留, 不在这里做跨组合并 —— 那是导致组间交叉约束的老错误。
+	out.Groups, err = normalizeGroups(in.Groups)
+	if err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// normalizeGroups 逐个归一化需求组条件。复用 normalizeConfig 的字段校验,
+// 避免两套校验规则漂移。
+func normalizeGroups(in []GroupCondition) ([]GroupCondition, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	out := make([]GroupCondition, 0, len(in))
+	for _, g := range in {
+		c, err := normalizeConfig(Config{
+			Devices: g.Devices, RuleIDs: g.RuleIDs,
+			SubscriptionIDs: g.SubscriptionIDs,
+			DomainMode:      g.DomainMode, Domains: g.Domains,
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, GroupCondition{
+			Devices: c.Devices, RuleIDs: c.RuleIDs,
+			SubscriptionIDs: c.SubscriptionIDs,
+			DomainMode:      c.DomainMode, Domains: c.Domains,
+		})
+	}
 	return out, nil
 }
 
@@ -194,6 +241,17 @@ func cloneConfig(in Config) Config {
 	}
 	if out.Domains == nil {
 		out.Domains = []string{}
+	}
+	if len(in.Groups) > 0 {
+		out.Groups = make([]GroupCondition, 0, len(in.Groups))
+		for _, g := range in.Groups {
+			cg := g
+			cg.Devices = append([]Device(nil), g.Devices...)
+			cg.RuleIDs = append([]string(nil), g.RuleIDs...)
+			cg.SubscriptionIDs = append([]string(nil), g.SubscriptionIDs...)
+			cg.Domains = append([]string(nil), g.Domains...)
+			out.Groups = append(out.Groups, cg)
+		}
 	}
 	if out.DomainMode == "" {
 		out.DomainMode = "all"
@@ -475,6 +533,19 @@ func (p *Policy) Attribut(f *store.Flow) bool {
 	if !cfg.Enabled {
 		return true
 	}
+	// [v1.7.2.2] 需求组彼此独立: 组内各维度 AND, 组间 OR。
+	// 每条流只要命中任意一个启用组的完整条件就保留; 某个组自己的规则/订阅/
+	// 域名不得去约束另一个组的设备流量。设备可在多个组间重叠。
+	if len(cfg.Groups) > 0 {
+		for _, g := range cfg.Groups {
+			if groupMatches(g, f, known, host) {
+				return true
+			}
+		}
+		return false
+	}
+	// 无组条件(升级前的旧 capture-policy.json / /api/capture/policy 手工配置):
+	// 保持原来的合并条件语义, 避免行为回退。
 	if len(cfg.Devices) > 0 && !selected {
 		return false
 	}
@@ -486,6 +557,27 @@ func (p *Policy) Attribut(f *store.Flow) bool {
 	}
 	// only 模式下空名单 = 一个域名都不选 = 不记录任何流（不再退回全选）
 	if cfg.DomainMode == "only" && !domainsContain(cfg.Domains, host) {
+		return false
+	}
+	return true
+}
+
+// groupMatches 判定一条流是否满足某个需求组(组内 AND)。空维度不过滤;
+// "only 域名 + 空名单" 按 admin 定稿语义 = 该组不记录任何域名。
+func groupMatches(g GroupCondition, f *store.Flow, known []Device, host string) bool {
+	if len(g.Devices) > 0 {
+		_, _, selected := matchingDevice(clientIP(f.ClientAddr), g.Devices, known)
+		if !selected {
+			return false
+		}
+	}
+	if len(g.RuleIDs) > 0 && !intersects(g.RuleIDs, f.Attribution.RuleIDs) {
+		return false
+	}
+	if len(g.SubscriptionIDs) > 0 && !intersects(g.SubscriptionIDs, f.Attribution.SubscriptionIDs) {
+		return false
+	}
+	if g.DomainMode == "only" && !domainsContain(g.Domains, host) {
 		return false
 	}
 	return true

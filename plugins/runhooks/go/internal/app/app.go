@@ -197,6 +197,16 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	// 避免引擎重启后条件停留在内存旧值。
 	groupsStore, err := groups.NewStore(cfg.DataDir, &groupsSources{
 		chain: chain, gallery: gallery, runner: scr, subs: subs, capture: capturePolicy,
+		scope: scope,
+		// [v1.7.2.2] 需求组设备同步到引流层: -devices-file 就是外壳 devices.json;
+		// rules_on 标记与它同目录, 删除后由外壳 watchdog 幂等重建 iptables。
+		devicesPath:   cfg.DevicesFile,
+		rulesFlagPath: func() string {
+			if cfg.DevicesFile == "" {
+				return ""
+			}
+			return filepath.Join(filepath.Dir(cfg.DevicesFile), "rules_on")
+		}(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: groups: %w", err)

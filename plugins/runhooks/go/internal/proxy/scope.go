@@ -48,11 +48,12 @@ type Scope struct {
 
 // ScopeStore 持有范围配置 + GEOIP 数据，支持热重载。
 type ScopeStore struct {
-	mu      sync.RWMutex
-	path    string
-	subPath string // [sub-scope] 订阅适配层范围文件(scope.sub.json), 与主配置合并
-	geoPath string
-	cur     Scope
+	mu       sync.RWMutex
+	path     string
+	subPath  string // [sub-scope] 订阅适配层范围文件(scope.sub.json), 与主配置合并
+	groupPath string // [v1.7.2.2] 需求组层范围文件(scope.groups.json), 同样并入
+	geoPath  string
+	cur      Scope
 
 	// 编译缓存(Reload 时重建)
 	dstNets []*net.IPNet
@@ -68,7 +69,10 @@ type ScopeStore struct {
 // [sub-scope] 同时加载订阅适配层范围文件(由 subscription 包写), 与主配置按并集
 // 合并——订阅域名是白名单语义(见 mergeScope)。
 func NewScopeStore(path, geoPath string) *ScopeStore {
-	s := &ScopeStore{path: path, subPath: SubScopePath(path), geoPath: geoPath, cur: Scope{DomainMode: "all_except", DstIPMode: "all_except", RecordMode: "all_except"}}
+	s := &ScopeStore{
+		path: path, subPath: SubScopePath(path), groupPath: GroupScopePath(path), geoPath: geoPath,
+		cur: Scope{DomainMode: "all_except", DstIPMode: "all_except", RecordMode: "all_except"},
+	}
 	s.Reload()
 	return s
 }
@@ -84,8 +88,24 @@ func SubScopePath(path string) string {
 	return path + ".sub.json"
 }
 
+// [v1.7.2.2] GroupScopePath 主 scope 文件 → 需求组层文件
+// (scope.json → scope.groups.json)。需求组显式填了「仅这些域名」时,
+// 这些域名必须进入连接层解密白名单, 否则流量被隧道直通、连 flow 都不产生。
+func GroupScopePath(path string) string {
+	if path == "" {
+		return ""
+	}
+	if strings.HasSuffix(path, ".json") {
+		return strings.TrimSuffix(path, ".json") + ".groups.json"
+	}
+	return path + ".groups.json"
+}
+
 // SubPath 返回订阅适配层范围文件路径(manager 写它)。
 func (s *ScopeStore) SubPath() string { return s.subPath }
+
+// GroupPath 返回需求组层范围文件路径(groups 包写它)。
+func (s *ScopeStore) GroupPath() string { return s.groupPath }
 
 // Reload 重新读取配置与 GEOIP 数据（SIGHUP 时调用）。
 func (s *ScopeStore) Reload() {
@@ -114,12 +134,56 @@ func (s *ScopeStore) Reload() {
 			}
 		}
 	}
+	// [v1.7.2.2] 需求组层范围(scope.groups.json): 只把组点名的域名追加进
+	// 已有的 only 白名单, 不改变 DomainMode。不能复用 mergeScope —— 它会在
+	// 订阅层无域名时把 all_except 切成 only, 意外收窄全局解密范围。
+	if s.groupPath != "" {
+		if b, err := os.ReadFile(s.groupPath); err == nil {
+			var gd Scope
+			if json.Unmarshal(b, &gd) == nil {
+				d = mergeGroupScope(d, gd)
+			}
+		}
+	}
 	s.mu.Lock()
 	s.cur = d
 	s.dstNets = parseCIDRs(d.DstIPs)
 	s.pathREs = compileREs(d.Paths)
 	s.mu.Unlock()
 	s.reloadGeo()
+}
+
+// [v1.7.2.2] SetGroupDomains 把启用需求组显式点名的域名写入需求组层范围文件
+// 并立即热重载。空名单写空文件(=不贡献域名), 不删除用户/订阅层已有配置。
+// 只写域名维度: 需求组不参与 IP/GEO/记录层过滤, 避免越权改变别的设置。
+func (s *ScopeStore) SetGroupDomains(domains []string) error {
+	if s.groupPath == "" {
+		return nil
+	}
+	uniq := make([]string, 0, len(domains))
+	seen := map[string]bool{}
+	for _, d := range domains {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		uniq = append(uniq, d)
+	}
+	gd := Scope{DomainMode: "only", Domains: uniq}
+	b, err := json.MarshalIndent(gd, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.groupPath + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, s.groupPath); err != nil {
+		return err
+	}
+	s.Reload()
+	return nil
 }
 
 func normalizeScope(d *Scope) {
@@ -180,6 +244,18 @@ func mergeScope(user, sub Scope) Scope {
 	if len(sub.Paths) > 0 || len(sub.UserAgents) > 0 || user.RecordMode == "only" {
 		out.RecordMode = "only"
 	}
+	return out
+}
+
+// [v1.7.2.2] mergeGroupScope 把需求组点名的域名追加进已有的 only 白名单。
+// 只在当前已是 only(订阅注入白名单)时追加; all_except 表示本来全解密,
+// 组域名已经覆盖, 不做任何改动 —— 避免把全局解密范围意外收窄成几个域名。
+func mergeGroupScope(base, group Scope) Scope {
+	out := base
+	if len(group.Domains) == 0 || out.DomainMode != "only" {
+		return out
+	}
+	out.Domains = unionStrings(out.Domains, group.Domains)
 	return out
 }
 

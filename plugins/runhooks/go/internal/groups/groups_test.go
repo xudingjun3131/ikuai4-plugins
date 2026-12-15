@@ -15,6 +15,8 @@ type fakeSources struct {
 	errs    []ScriptIssue
 	subs    map[string][]string
 	applied []capture.Config
+	scopes  [][]string
+	devices [][]capture.Device
 }
 
 func (f *fakeSources) RuleExists(id string) bool   { return f.rules[id] }
@@ -25,6 +27,14 @@ func (f *fakeSources) SubscriptionIssues(id string) []string {
 }
 func (f *fakeSources) Apply(c capture.Config) error {
 	f.applied = append(f.applied, c)
+	return nil
+}
+func (f *fakeSources) ApplyScope(domains []string) error {
+	f.scopes = append(f.scopes, append([]string(nil), domains...))
+	return nil
+}
+func (f *fakeSources) ApplyDevices(devices []capture.Device) error {
+	f.devices = append(f.devices, append([]capture.Device(nil), devices...))
 	return nil
 }
 

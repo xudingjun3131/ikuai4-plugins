@@ -18,6 +18,8 @@ func (testGroupSources) ScriptExists(string) bool            { return true }
 func (testGroupSources) ScriptErrors() []groups.ScriptIssue  { return nil }
 func (testGroupSources) SubscriptionIssues(string) []string { return nil }
 func (testGroupSources) Apply(capture.Config) error          { return nil }
+func (testGroupSources) ApplyScope([]string) error           { return nil }
+func (testGroupSources) ApplyDevices([]capture.Device) error { return nil }
 
 // [groups v1.6] 直接挂两个 handler, 不牵动 NewMux 的其它依赖。
 func TestGroupsAPI_CRUD(t *testing.T) {
