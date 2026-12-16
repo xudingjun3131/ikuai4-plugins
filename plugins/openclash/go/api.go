@@ -838,6 +838,10 @@ func (a *App) hTransparentPost(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		if err := a.restoreSelfProxyDNS(); err != nil {
+			fail(w, http.StatusInternalServerError, "自身代理已撤除，但恢复原 DNS 模式失败: "+err.Error())
+			return
+		}
 		m["enabled"] = false
 		writeJSON(w, m)
 		return

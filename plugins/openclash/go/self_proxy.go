@@ -54,7 +54,15 @@ func (a *App) ensureSelfProxy() {
 	if !selfProxyEnabled(a) || a.Core == nil || !a.Core.Running() {
 		return
 	}
+	// 周期 reconcile 与启动共用：真实跳链还在就不重复热载/重下发；
+	// state 残留但跳链丢失时 self-status.active=0，会继续恢复。
+	if st, err := a.runTransparent("self-status"); err == nil && st["active"] == 1 {
+		return
+	}
 	m, err := a.runSelfApplyLocked("")
+	if err == nil && m["ok"] != true {
+		err = fmt.Errorf("self-apply 未生效: %v", m["error"])
+	}
 	if err != nil {
 		if a.Log != nil {
 			a.Log.Printf("[self-proxy] 启动自动启用失败: %v", err)
@@ -163,7 +171,7 @@ func selfConnectivityCheckURL(target string) error {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
 			_ = resp.Body.Close()
 			cancel()
-			if resp.StatusCode < 500 {
+			if resp.StatusCode >= 200 && resp.StatusCode < 400 {
 				return nil
 			}
 			last = fmt.Errorf("HTTP %d", resp.StatusCode)
@@ -185,13 +193,22 @@ func (a *App) runSelfApply(checkURL string) (map[string]any, error) {
 
 func (a *App) runSelfApplyLocked(checkURL string) (map[string]any, error) {
 	target := resolveSelfCheckURL(checkURL)
+	if a.Core == nil || !a.Core.Running() {
+		return nil, fmt.Errorf("mihomo 未运行，无法启用设备自身代理")
+	}
+	if err := a.ensureSelfProxyDNS(); err != nil {
+		_ = a.restoreSelfProxyDNS()
+		return nil, err
+	}
 	m, err := a.runTransparent("self-apply")
 	if err != nil {
 		// 下发本身失败也兜底撤一次，防止半截规则
 		_, _ = a.runTransparent("self-remove")
+		_ = a.restoreSelfProxyDNS()
 		return nil, err
 	}
 	if m["ok"] != true {
+		_ = a.restoreSelfProxyDNS()
 		return m, nil // shell 已 fail-closed 拒发，原样返回
 	}
 	if os.Getenv("OC_SELF_CHECK_SKIP") == "1" {
@@ -207,6 +224,7 @@ func (a *App) runSelfApplyLocked(checkURL string) (map[string]any, error) {
 		// 对照探测只读、走回环被排除, 不改变 fail-closed 结果, 只把 EOF 升级为可判定证据。
 		diag := a.probeDirectDelay(target)
 		_, _ = a.runTransparent("self-remove")
+		_ = a.restoreSelfProxyDNS()
 		if a.Log != nil {
 			a.Log.Printf("[self-proxy] 自检失败(url=%s class=%s direct_delay=%s), 已自动撤除 OUTPUT 规则: %v",
 				target, classifySelfCheckError(err), diag, err)

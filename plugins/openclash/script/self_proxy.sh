@@ -227,6 +227,8 @@ do_self_status(){
     [ -n "$mode" ] || mode=none
   fi
   jumps=$("$IPT" -t nat -S OUTPUT 2>/dev/null | grep -c -- "-j $CHAIN")
+  # state 在数据盘会跨重启保留，但 iptables 会丢；缺跳链时绝不能假报 active。
+  [ "$jumps" -lt 2 ] && active=0
   rules=$("$IPT" -t nat -S "$CHAIN" 2>/dev/null | grep -c -- '^-A')
   jout "{\"ok\":true,\"action\":\"self-status\",\"active\":$active,\"pending\":$pending,\"mode\":\"$mode\",\"output_jumps\":$jumps,\"chain_rules\":$rules}"
 }

@@ -84,6 +84,28 @@ func TestSelfProxy_ConnectivityCheck(t *testing.T) {
 	}
 }
 
+func TestSelfProxy_ConnectivityRejectsHTTPErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/204":
+			w.WriteHeader(204)
+		case "/403":
+			w.WriteHeader(403)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	if err := selfConnectivityCheckURL(srv.URL + "/204"); err != nil {
+		t.Fatalf("204 应通过: %v", err)
+	}
+	for _, path := range []string{"/403", "/404"} {
+		if err := selfConnectivityCheckURL(srv.URL + path); err == nil {
+			t.Errorf("%s 不应被当成代理自检成功", path)
+		}
+	}
+}
+
 // state 路径与 shell 侧 $OC_DATA_DIR/transparent.self.state 一致, 不能漂移。
 func TestSelfProxy_StatePathAlignment(t *testing.T) {
 	dir := t.TempDir()

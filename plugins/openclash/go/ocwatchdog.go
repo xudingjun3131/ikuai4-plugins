@@ -41,10 +41,18 @@ func (a *App) startWatchdogTicker() {
 		// [v1.0.32] 设备自身流量代理护栏: 规则激活但 mihomo 失联连续 3 tick 就
 		// 自动撤除 OUTPUT 规则，避免「openclash 挂了设备自身外联全断」。
 		selfFailures := 0
+		reconcileTicks := 0
 		for {
 			time.Sleep(tick)
 			a.runWatchdogScript(script, "tick", 30*time.Second)
 			a.selfProxyGuard(&selfFailures)
+			reconcileTicks++
+			if reconcileTicks >= 30 {
+				reconcileTicks = 0
+				// WAN/节点启动慢或自检暂时失败不能永久停用；每分钟对账一次。
+				// ensureSelfProxy 内部仅在真实 OUTPUT 跳链缺失时重下发。
+				a.ensureSelfProxy()
+			}
 		}
 	}()
 }

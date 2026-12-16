@@ -343,6 +343,8 @@ func (a *App) UpdateSubscription(id string) (map[string]any, error) {
 	// rule/global/direct 都改变不了实际路径（真机 rules_active=0 的实测）。
 	a.ensureDNSDefaults()
 	go a.syncTrafficTakeover(tunEnabledFromConfig(a.DataDir))
+	// 首次导入可用节点后自动完成自身代理引导，不再要求用户再点一次。
+	go a.ensureSelfProxy()
 	return map[string]any{"id": id, "ok": true, "name": sub.Name, "proxies": counts["proxies"], "groups": counts["groups"], "rules": counts["rules"]}, nil
 }
 
