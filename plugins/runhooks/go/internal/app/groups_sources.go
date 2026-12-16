@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/GitterBois/runhooks/internal/capture"
@@ -115,19 +116,16 @@ func (s *groupsSources) ApplyScope(domains []string) error {
 // 引擎只改数据文件 + 撤标记; iptables 仍由外壳 watchdog 单一 owner 重建,
 // 不新增第二个 owner(双 owner 互相撤建会抖动成抓包恒 0)。
 func (s *groupsSources) ApplyDevices(devices []capture.Device) error {
-	if s.devicesPath == "" || len(devices) == 0 {
-		// 无启用组设备: 不碰用户配置、不撤标记(启动重放不抖动 iptables)
+	if s.devicesPath == "" {
 		return nil
 	}
-	var existing []capture.Device
-	if b, err := os.ReadFile(s.devicesPath); err == nil {
-		if json.Unmarshal(b, &existing) != nil {
-			existing = nil // 坏文件按空处理, 由本次写入修复
-		}
-	}
-	// 去重主键: IP 优先(devices.json 是 LAN 设备表, IP 才是同一台设备的标识,
-	// MAC 只是增强 iptables 匹配)。若只按 IP|MAC 判, 同一 IP 一个带 MAC 一个
-	// 不带会被当成两台, 生成重复 REDIRECT。IP 为空时退到 MAC, 再退到 name。
+	// [v1.7.2.3] 账本: 记录上一轮由需求组写入 devices.json 的设备键(IP 优先)。
+	// 1.7.2.2 只做「并集追加/补全」, 从不做差集移除 —— 需求组取消勾选某设备后
+	// devices.json 仍留着它, 外壳 iptables 继续 REDIRECT 它的 80/443 到引擎;
+	// 而记录层已不把它归入任何启用组, 引擎判定 bypass(transparent) 走隧道直连,
+	// 直连超时 -> 该设备所有网站打不开。这里用账本做差集: 只移除「上轮组带入、
+	// 本轮不再需要」的设备, 用户手工勾选(不在账本里)的设备一律保留。
+	ledger := filepath.Join(filepath.Dir(s.devicesPath), "group_devices.json")
 	keyOf := func(d capture.Device) string {
 		if ip := strings.TrimSpace(d.IP); ip != "" {
 			return "ip:" + ip
@@ -137,21 +135,24 @@ func (s *groupsSources) ApplyDevices(devices []capture.Device) error {
 		}
 		return "name:" + strings.TrimSpace(d.Name)
 	}
-	idx := map[string]int{}
-	merged := make([]capture.Device, 0, len(existing)+len(devices))
-	// 用户已有设备原样保留(不改 MAC 大小写/不动 name)。
-	for _, d := range existing {
-		k := keyOf(d)
-		if k == "name:" {
-			continue
+	prev := map[string]bool{}
+	if b, err := os.ReadFile(ledger); err == nil {
+		var keys []string
+		if json.Unmarshal(b, &keys) == nil {
+			for _, k := range keys {
+				prev[k] = true
+			}
 		}
-		if _, ok := idx[k]; ok {
-			continue
-		}
-		idx[k] = len(merged)
-		merged = append(merged, d)
 	}
-	// 组设备规范化后并入: 同键只补全已有条目的空字段, 绝不产生第二条。
+	var existing []capture.Device
+	if b, err := os.ReadFile(s.devicesPath); err == nil {
+		if json.Unmarshal(b, &existing) != nil {
+			existing = nil // 坏文件按空处理, 由本次写入修复
+		}
+	}
+	// 当前组设备并集: 规范化 + 按主键去重
+	curDevs := make([]capture.Device, 0, len(devices))
+	curKeys := map[string]bool{}
 	for _, d := range devices {
 		d.IP = strings.TrimSpace(d.IP)
 		d.MAC = strings.ToLower(strings.TrimSpace(d.MAC))
@@ -160,6 +161,31 @@ func (s *groupsSources) ApplyDevices(devices []capture.Device) error {
 		if k == "name:" {
 			continue
 		}
+		if curKeys[k] {
+			continue
+		}
+		curKeys[k] = true
+		curDevs = append(curDevs, d)
+	}
+	// merged: 先按保留集过滤 existing, 再并入 curDevs 中缺失的
+	merged := make([]capture.Device, 0, len(existing)+len(curDevs))
+	idx := map[string]int{}
+	for _, d := range existing {
+		k := keyOf(d)
+		if k == "name:" {
+			continue
+		}
+		if prev[k] && !curKeys[k] {
+			continue // 上轮由组带入、本轮已取消 -> 从引流层移除
+		}
+		if _, ok := idx[k]; ok {
+			continue
+		}
+		idx[k] = len(merged)
+		merged = append(merged, d)
+	}
+	for _, d := range curDevs {
+		k := keyOf(d)
 		if at, ok := idx[k]; ok {
 			if merged[at].MAC == "" {
 				merged[at].MAC = d.MAC
@@ -175,12 +201,26 @@ func (s *groupsSources) ApplyDevices(devices []capture.Device) error {
 		idx[k] = len(merged)
 		merged = append(merged, d)
 	}
+	// 账本先落盘(即使 devices.json 内容未变也要更新, 保证下次差集基线正确)
+	keys := make([]string, 0, len(curKeys))
+	for k := range curKeys {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	lb, _ := json.Marshal(keys)
+	lb = append(lb, '\n')
+	if old, err := os.ReadFile(ledger); err != nil || !bytes.Equal(old, lb) {
+		_ = os.MkdirAll(filepath.Dir(ledger), 0o700)
+		if err := os.WriteFile(ledger, lb, 0o600); err != nil {
+			return err
+		}
+	}
+	// devices.json 原子写; 内容未变不撤标记(启动重放不抖动 iptables)
 	b, err := json.MarshalIndent(merged, "", "  ")
 	if err != nil {
 		return err
 	}
 	b = append(b, '\n')
-	// 内容未变: 不触发任何重建(启动重放、重复保存都走这条)
 	if cur, err := os.ReadFile(s.devicesPath); err == nil && bytes.Equal(cur, b) {
 		return nil
 	}
@@ -194,7 +234,7 @@ func (s *groupsSources) ApplyDevices(devices []capture.Device) error {
 	if err := os.Rename(tmp, s.devicesPath); err != nil {
 		return err
 	}
-	// 撤标记: 外壳 watchdog 下一轮(≤10s)按新 devices.json 幂等重建 iptables
+	// 撤标记: 外壳 watchdog 下一轮(<=10s)按新 devices.json 幂等重建 iptables
 	if s.rulesFlagPath != "" {
 		_ = os.Remove(s.rulesFlagPath)
 	}
