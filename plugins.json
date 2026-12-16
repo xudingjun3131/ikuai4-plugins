@@ -7,7 +7,7 @@
         "type": "external",
         "description": "AdGuard Home是一个用于拦截广告和跟踪的 DNS 服务器，使您网络冲浪更快速，更安全，更便捷！<br>官网地址：<a>https://adguard.com/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160425",
+        "build": "202612160615",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -22,7 +22,7 @@
         "type": "external",
         "description": "KMS 激活是微软的一种 批量激活 技术，允许通过公司或组织的内部服务器进行操作系统和软件的激活，而不是依赖微软的官方激活服务器。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160425",
+        "build": "202612160615",
         "compatibility": [
             "x86_64"
         ]
@@ -35,7 +35,7 @@
         "type": "external",
         "description": "ShellClash <br>Github地址：<a>https://github.com/juewuy/ShellCrash</a>",
         "releasenotes": "安全加固: ttyd 高级模式终端原来直接绑 0.0.0.0:2222 —— 那是没有鉴权的 root shell 菜单, 局域网内无痕窗口开 IP:2222 就是一台 shell(比 webui 泄密更严重)。本版起(需固件 Build202611181800+)ttyd 只绑 127.0.0.1, 页面「高级模式「改走路由器同源 /plugin_proxy/clash/(OpenResty 校验 iKuai 登录会话 sess_key 后转发; ttyd 客户端路径从 location.pathname 构造, 天然兼容剥前缀代理, 无需 -b base-path), 直连 IP:2222 已拒; 旧固件按 BUILD_DATE 自适应回退直连。",
-        "build": "202612160425",
+        "build": "202612160615",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -51,7 +51,7 @@
         "type": "external",
         "description": "frp 是一个专注于内网穿透的高性能的反向代理应用，支持 TCP、UDP、HTTP、HTTPS 等多种协议。可以将内网服务以安全、便捷的方式通过具有公网 IP 节点的中转暴露到公网。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160425",
+        "build": "202612160615",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -62,11 +62,11 @@
         "name": "openclash",
         "alias": "OpenClash",
         "manufacturer": "iKuai",
-        "version": "1.0.31.7",
+        "version": "1.0.34.0",
         "type": "external",
         "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-        "releasenotes": "v1.0.31 修复自定义规则丢失(1.0.30 引入的回归): 1.0.30 的 SaveConfig 在热载失败时回滚 config.yaml, hCustomRulesPut 再把 custom-rules.txt 回滚到旧值, 把超时或 5xx 这类瞬态故障当成用户规则也该撤销, 导致新增规则保存后消失。本版新增 ReloadError 区分 4xx(mihomo 明确判配置非法) 与 5xx 及超时: 只有 4xx 回滚磁盘; 瞬态失败保留磁盘新配置与已原子写入的 custom-rules.txt, 仅提示稍后重新点应用。新增三条回归: 4xx 回滚 / 5xx 保留磁盘 / 瞬态失败 custom 规则不丢。纯 Go 热载逻辑改动, 不碰升级脚本与 iptables; 产线 16:25 整机硬复位仍未确证因果, 不在本版范围。｜v1.0.30 修复「新增一条自定义规则 + 点一次热载」疑似触发产线 12-08 11:18 异常硬复位(无「系统关闭」的整机重启、约 1 分钟无响应)的四个软件侧缺陷。根因指向: 5.7MB / 100905 条订阅规则的 config.yaml, 旧 SaveConfig 每次保存都先跑一遍 mihomo -t 全量校验(25s), 再写盘, 再 PUT /configs?force=true 全量重载(仅 8s 超时); 大配置重载常超 8s → Reload 误判失败 → 自动 Restart(Stop+Start) 撤透明规则、重建 wan-guard 并再全量加载一次, 形成断网放大。修法: ① App.writeMu 串行化全部配置写路径(hCustomRulesPut/hConfigRawPut/hConfigPut/UpdateSubscription), 杜绝并发热载放大; ② SaveConfig 幂等短路(内容未变直接返回) + 引擎在跑时由 PUT /configs 一次完成校验与加载(去掉重复的 mihomo -t), 失败回滚 .bak 保证磁盘与运行一致; ③ Reload 超时按配置体量放宽(大配置 90s), 失败仅返回错误、不再 Restart, 仅引擎未运行时才 Start; ④ 自定义规则改单事务: 先原子写 custom 再热载, 任一失败整体回滚。新增 hotreload_v130_test.go 六项回归(超时按体量/幂等短路/失败回滚/不 Restart/写路径全覆盖加锁/并发串行)。保留 1.0.23-1.0.29 全部修复。注: 测试机代表性复现已排除必然触发, 本次未逐字复刻群主操作、未做产线满载复现; 内核/硬件层(kdump 未预留、无 pstore)仍无法归因, 见交付文档。",
-        "build": "202612160425",
+        "releasenotes": "v1.0.34.0 设备自身代理产品化并接通 NetLoom/固件软件源: 旧版 1.0.33.0 虽在 QA 验证 fake-ip 目标选择性架构可让设备自身访问 google/baidu, 但只有 API、默认不激活、重启不自动恢复, 产线仍停在 1.0.31.7, 用户实际刷源和订阅仍无代理。本版默认开启设备自身代理(仅在用户明确关闭时写 self-proxy.disabled 保持关闭), 引擎与 mihomo 启动/重启后自动重新下发并做 google 自检; 每次启动重下发而非只看 state, 覆盖数据盘 state 尚在但设备重启后 iptables 已清空。流量接管页新增「设备自身代理（iKuai / NetLoom / 插件源）」卡片, 显示启用偏好/运行状态/fakeip-selective/OUTPUT 跳链, 可开启自检、关闭撤除与刷新。手动 self-remove 持久关闭; watchdog/临时停内核只撤运行规则、不改用户偏好。停机与内核停止前先撤 OUTPUT 再停 mihomo, 防止刷源和订阅被 REDIRECT 到已消失端口。手动下发/启动恢复/停机清理由同一互斥锁串行化。沿用 1.0.33.0 目标选择性 fake-ip 架构与全部护栏, 以及 NetLoom 1.7.2.4 的组合修复: 固件自身 HTTP 请求(含 NetLoom 主订阅、远程规则引用和二级脚本)经本机 OUTPUT→fake-ip→mihomo 分流, 不再依赖各调用方分别设置代理。｜v1.0.33.0 目标选择性架构重做(B 方案根治, 对齐设备自身能访问 google): 三轮真机 FAIL 的根因由 mihomo 日志坐实——全量 nat OUTPUT -p tcp -j REDIRECT 把设备自身所有 TCP 都劫进 mihomo, 国内域名命中 DIRECT 时 mihomo 的 DIRECT 出站(真实 IP, 不带 SO_MARK)又被同一条规则劫回自身, reject loopback connection -> 自检 EOF -> 自动撤除 -> 默认配置业务永不激活。iKuai 的 EMARK 是应用 ID 标记(libxt_EMARK.so 帮助串 Set app id), 与 mihomo 的 SO_MARK(skb->mark) 不是同一个域, 故 32.0-32.2 堆 emark/cgroup 排除原语从设计上就匹配不到。本版改为目标选择性: 设备自身 DNS 导向 mihomo fake-ip 监听(dns.listen), 需代理的域名解析成 fake-ip 段(198.18.0.0/16), 只把该目标段的 TCP REDIRECT 到 redir-port; 关键不变量是 mihomo 的任何出站(直连真实 IP / 代理节点 IP)都不在 fake-ip 段, 因此永远不会被劫回自己, 回环从根上消失, 完全不需要进程/mark/cgroup 级排除原语。上游 DNS IP(config 内 default-nameserver/nameserver)在链首 RETURN, 防 DNS 查询被劫回 7874 成回环。默认自检目标由 www.baidu.com 改为 https://www.google.com/generate_204, 直接对齐业务目标。护栏保留: fail-closed(redir-port/dns.listen/fake-ip-range 三要素齐备且规则集 --test 通过才下发)、自检失败自动 self-remove、watchdog 失联 3 tick 撤除、一键回退幂等且不碰 PREROUTING、开机不自动接管。本地件验证: go vet/go test 全绿、shell 语法通过、stub-iptables E2E ALL PASS(唯一 REDIRECT 限定 -d fakeip 段/无全量劫持/DNS 双协议导向 7874/上游排除在前/commit-status/remove 幂等/fail-closed 拒发零残留)。真机判据归测试, 上线放行归 admin; 产线 10.10.10.1 全程未动。｜v1.0.32.2 根因修复(接 QA 台 1.0.32.1 根因坐实报告, 不自判真机 PASS): 根因 = 设备自身流量命中 DIRECT 分流后, mihomo 的 DIRECT 出站 TCP 不带 SO_MARK 2333, 被 nat OUTPUT REDIRECT 劫回本机 redir-port, mihomo 自我保护 reject loopback connection, 自检拿 EOF 后自动撤除, 默认配置业务永不激活; 境外目标走 UDP 节点逃过 TCP REDIRECT 属偶然可用, 不是功能可用。修复 = self_proxy.sh 排除层从 emark 与 cgroup 二选一改为叠加全部可用后端, 两条独立路径任一生效即覆盖无 mark 的 DIRECT 出站: 一 emark 补显式范围 2333:2333 与单值双形式, 消除 iKuai emark 语法 from:to 单值上界缺省可能构成空范围、iptables-restore --test 只验语法不验运行时匹配的隐患; 二补进程级排除, cgroup v2 用 --path, 固件 rc 走 cgroup v1 分子系统挂载且真机 cgroup2=0 故补 net_cls 的 --cgroup classid 后端并把 mihomo 进程移入专用 cgroup, libxt_cgroup.so 两种语法均支持。self-probe 回读 backends 全集与 process_exclude, self-apply 回读 process_attached, 自检失败诊断附排除层状态, 真机一次读全叠加了哪些后端。另补 DIRECT 对照 503 可读原因: 解析 mihomo 响应 message, 明确该探测自身走 DIRECT 出站、与 Proxy=nil 自检 EOF 可能同源, 非外网不通证据, 不作独立对照或 PASS 依据(测试 1.0.32.1 报告指出预期 200 未出现, 不能仅凭该信号下结论)。护栏不变: fail-closed 无可用后端拒发, 自检失败仍自动 self-remove, 撤除幂等不碰 PREROUTING, 不写 boot/start, 自检 URL 仍默认 www.baidu.com 不改成境外目标(换 URL 是绕过不是根治)。离线证据止于代码、shell E2E 与本地真引擎冒烟; DIRECT 出站是否真被进程级排除、默认目标判据 2 是否翻为 PASS 仍由测试按同一 5 条真机盖棺。产线 10.10.10.1 全程未动。｜v1.0.32.1 自检可配置与回环诊断(接 QA 台 FAIL 派修, 不宣称修复判据2/3): ① POST /api/transparent 的 check_url 与 url 参数改为生效并做 http/https 绝对地址校验, 不再静默忽略; 1.0.32.0 只读引擎环境变量, 测试 4 次覆写全无效; 响应与错误信息回显 self_check_url。② 自检失败分类(eof_peer_closed/timeout/tls/dns/refused/http_status)并附 mihomo DIRECT delay 对照探测(该请求走回环被排除, 不进 OUTPUT REDIRECT), 把空泛 EOF 升级为可判定证据: 对照 200 而 Proxy=nil 自检 EOF 即指向 nat OUTPUT REDIRECT 上游排除(emark 与 routing-mark)未生效导致的局部回环, 非外网不通。③ self-probe 增 runtime_routing_mark, 从 mihomo 运行时 /configs 回读, 与磁盘 routing_mark_configured 区分, 避免把文件存在当排除生效。护栏不变: 自检失败仍自动 self-remove 恢复直连, fail-closed 不绕过, 对照探测只丰富诊断不改判据。离线证据止于代码与本地 E2E, EOF 真机根因与判据2/3仍由测试按同一 5 条盖棺。产线未动。｜v1.0.32 设备自身流量代理(B 方案, 需测试环境验证后才可下发): 解决 openclash 只接管 LAN 侧 PREROUTING、设备自己发起的请求(固件刷源、NetLoom 订阅抓取、控制面板在线更新)走 nat OUTPUT 绕过代理。新增 self_proxy.sh 与 go/self_proxy.go, 动作经 /api/transparent 的 self-probe/self-apply/self-remove/self-status 白名单转发, 独立 nat OUTPUT 链 OPENCLASH_SELF, 不改动现有 PREROUTING 透明链。四层护栏: 一 fail-closed, 下发前用 iptables-restore --test 实测能否排除 mihomo 自身流量(emark 走 SO_MARK 或 cgroup2 --path), 探测不到可用后端就一条规则都不落并拒发, 绝不制造回环风暴; 二 排除层, 回环与私网保留地址、mihomo 各监听端口含 DNS 与控制面、以及 mihomo 进程自身一律 RETURN, REDIRECT 置于链尾; 三 运行时自检, apply 返回 pending 后由 Go 侧从引擎进程发起 Proxy=nil 的 HTTPS 连通性验证(默认 www.baidu.com, 可用 OC_SELF_CHECK_URL 覆写), 失败即自动 self-remove 恢复直连, watchdog 检测 mihomo 连续 3 tick 失联同样自动撤除; 四 一键回退, self-remove 幂等只撤 OUTPUT 跳链与本链及 state, 按需下发不写 boot/start, 开机不自动接管。defaultConfig 与 EnsureConfig 幂等注入 routing-mark 2333(与 self_proxy.sh 的 MARK 常量一致), 用户自定义值不覆盖; 自检通过后由 Go 内部调 self-commit 去除 pending 标记。沿用 v1.0.31 全部改动。注: 固件 iptables 扩展清单缺 owner 模块, emark 与 cgroup 是否可用必须以 self-probe 在真机实测为准, 本版不预设后端可用; 产线未下发任何规则。｜v1.0.31 修复自定义规则丢失(1.0.30 引入的回归): 1.0.30 的 SaveConfig 在热载失败时回滚 config.yaml, hCustomRulesPut 再把 custom-rules.txt 回滚到旧值, 把超时或 5xx 这类瞬态故障当成用户规则也该撤销, 导致新增规则保存后消失。本版新增 ReloadError 区分 4xx(mihomo 明确判配置非法) 与 5xx 及超时: 只有 4xx 回滚磁盘; 瞬态失败保留磁盘新配置与已原子写入的 custom-rules.txt, 仅提示稍后重新点应用。新增三条回归: 4xx 回滚 / 5xx 保留磁盘 / 瞬态失败 custom 规则不丢。纯 Go 热载逻辑改动, 不碰升级脚本与 iptables; 产线 16:25 整机硬复位仍未确证因果, 不在本版范围。｜v1.0.30 修复「新增一条自定义规则 + 点一次热载」疑似触发产线 12-08 11:18 异常硬复位(无「系统关闭」的整机重启、约 1 分钟无响应)的四个软件侧缺陷。根因指向: 5.7MB / 100905 条订阅规则的 config.yaml, 旧 SaveConfig 每次保存都先跑一遍 mihomo -t 全量校验(25s), 再写盘, 再 PUT /configs?force=true 全量重载(仅 8s 超时); 大配置重载常超 8s → Reload 误判失败 → 自动 Restart(Stop+Start) 撤透明规则、重建 wan-guard 并再全量加载一次, 形成断网放大。修法: ① App.writeMu 串行化全部配置写路径(hCustomRulesPut/hConfigRawPut/hConfigPut/UpdateSubscription), 杜绝并发热载放大; ② SaveConfig 幂等短路(内容未变直接返回) + 引擎在跑时由 PUT /configs 一次完成校验与加载(去掉重复的 mihomo -t), 失败回滚 .bak 保证磁盘与运行一致; ③ Reload 超时按配置体量放宽(大配置 90s), 失败仅返回错误、不再 Restart, 仅引擎未运行时才 Start; ④ 自定义规则改单事务: 先原子写 custom 再热载, 任一失败整体回滚。新增 hotreload_v130_test.go 六项回归(超时按体量/幂等短路/失败回滚/不 Restart/写路径全覆盖加锁/并发串行)。保留 1.0.23-1.0.29 全部修复。注: 测试机代表性复现已排除必然触发, 本次未逐字复刻群主操作、未做产线满载复现; 内核/硬件层(kdump 未预留、无 pstore)仍无法归因, 见交付文档。",
+        "build": "202612160615",
         "compatibility": [
             "x86_64"
         ],
@@ -80,7 +80,7 @@
         "type": "external",
         "description": "Socat (Socket CAT) 是一个功能强大的网络工具，它可以在不同类型的套接字（sockets）之间进行数据转发和代理。本插件可以实现将IPV6的端口转发到IPV4的端口。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "x86_64"
         ]
@@ -93,7 +93,7 @@
         "type": "external",
         "description": "本插件允许将本地日志上传至指定的syslog服务器，或兼容syslog协议的腾讯云、阿里云等云服务的日志收集器。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "all"
         ]
@@ -106,7 +106,7 @@
         "type": "external",
         "description": "NPS (Nginx Proxy Switcher)是一种流行的工具，通常用于通过反向代理管理和切换不同的网络代理设置。它允许用户在同一台机器上管理不同的代理服务器，轻松切换和配置。</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -121,7 +121,7 @@
         "type": "external",
         "description": "本插件可以实现屏蔽视频类网站或APP的视频流量而不影响点赞、评论、收藏等操作。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -136,7 +136,7 @@
         "type": "external",
         "description": "Lucky(万吉)是软硬路由公网神器,功能包括：ipv6/ipv4端口转发、反向代理、DDNS、WOL、ipv4 stun内网穿透、cron、ACME证书自动续签,阿里云盘、ftp、webdav、filebrowser等众多功能  <br>详情访问：<a>https://lucky666.cn/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -151,7 +151,7 @@
         "type": "external",
         "description": "网易UU网游加速器是由网易公司推出的游戏加速工具，于2013年3月正式上线。网易UU网游加速器提供游戏加速服务，支持3000余款手游加速，涵盖吃鸡类、MOBA类等多种游戏，可一键加速。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -166,7 +166,7 @@
         "type": "external",
         "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
         "releasenotes": "v1.7.2.4 NetLoom与OpenClash组合修复(透明bypass出境): 透明引流把设备80/443全量劫进引擎后, 不命中解密白名单/需求组域名的流量(bypass)原先由引擎本机直连, 在「设备出境靠OpenClash接管、而本机OUTPUT境外不通」的机器上, bypass的境外流量全部tunnel dial timeout —— 设备只要被引流就境外全断, 与是否勾选需求组无关(10.10.10.5 Telegram、10.10.11.10 均复现)。本版给透明bypass新增可配置出境上游: 引擎经RUNHOOKS_BYPASS_PROXY(支持socks5://[user:pass@]host:port)指定上游; 缺省由service.sh启动时自动读取本机OpenClash运行配置(EXT_PLUGIN_CONFIG_DIR/openclash/config.yaml)的socks-port与authentication, 把bypass流量交给OpenClash的socks5入站, 由它按GeoIP/域名分流(国内直连、国外走代理节点)。命中需求组域名的MITM解密/改写路径不受影响; OpenClash不在或端口不可达时自动回退引擎直连, 国内流量代理不可用时仍可达。零配置、不改动OpenClash(不依赖其接管本机OUTPUT的旧B方案)。验证: 本地socks5桩端到端单测(数据通路/回退直连/无上游直连/带认证解析/端口可达性探测)全过; 真实OpenClash带认证socks5实测境外204、国内200、境外真实IP可达; go test ./...全绿、go vet、bash -n通过, 自动发现提取带/无认证均正确。沿用1.7.2.x全部改动(含1.7.2.3需求组减设备撤引流)。｜v1.7.2.3 需求组取消勾选设备后该设备断网修复(承接 1.7.2.2 引入的引流层残留缺陷): 1.7.2.2 把启用组设备并集同步到 devices.json 时只做追加/补全、从不差集移除, 且组设备为空时直接返回不撤 rules_on; 于是需求组里取消勾选某设备后, 记录层(capture-policy.json)已把它移除, 引流层 devices.json 却仍留着它, 外壳 iptables 继续按 MAC 把它的 80/443 REDIRECT 到 18062、UDP 443 DROP。引擎收到后记录层不再把它归入任何启用组, 判定 bypass(transparent) 走 tunnelRaw 直连, 直连超时, 该设备所有网站打不开。产线 10.10.10.5 实锤。本版改为账本式差集移除: 新增 group_devices.json 记录上一轮由组写入的设备键(IP 优先, 退 MAC/name), 组保存时只移除「上轮组带入、本轮不再启用」的设备, 用户在设置页手工勾选的设备一律保留; 组设备清空同样移除全部组带入设备并撤 rules_on 触发 watchdog 幂等重建 iptables。账本独立落盘保证下次差集基线正确; 内容未变不写 devices.json、不撤标记, 启动重放不抖动。沿用 1.7.2.2 的组内 AND 组间 OR、域名并入解密白名单、设备并集同步引流层, 以及 1.7.2.x 全部改动。验证: 先用同场景诊断测试复现 BUG(取消勾选后设备仍在 devices.json), 修复后转 PASS; 新增 TestGroupsSourcesApplyDevicesDecommission 覆盖减设备/手工设备保留/清空/幂等/账本落盘; go test ./... 全绿、go vet 通过。边界如实说明: 本修复作用于「之后的取消勾选」; 升级前已残留在 devices.json 的设备, 因 Device 结构无来源标记无法自动归类为组带入, 需在该组做一次勾选-保存-取消-保存由新逻辑清除, 或手工从 devices.json 移除并撤 rules_on。产线升级只动 runhooks 插件, 不改订阅/白名单/需求组配置。｜v1.7.2.2 修复多需求组会话恒 0（三处独立缺陷）：一 需求组彼此独立，此前把所有启用组的设备、规则、域名并成一个抓包条件再做全局 AND，任一维度不满足就全否，两个组互相约束、设备重叠时更抓不到会话。现改为组内各维度 AND、组间 OR，每条流只要满足任一启用组即保留，设备按组独立保留不去重。二 需求组里填的域名此前只进记录层，从未进入连接层解密白名单，访问这些域名时走隧道直通、连 flow 都不产生，记录层再正确也是 0 会话。现新增需求组层范围文件 scope.groups.json，组保存时把启用组中仅这些域名模式下点名的域名并入已有 only 白名单并热重载；选全部域名的组不贡献域名，不会把全局解密范围放开或收窄。三 需求组里勾选的设备此前只写进 capture-policy.json（记录层），从未写回外壳用于生成 iptables REDIRECT 的 devices.json，第二台设备的包根本不被引流到引擎。现组保存时把启用组设备并集按 IP|MAC 去重追加到 devices.json，保留用户在设置页手工勾选的设备，并撤 rules_on 标记让外壳 watchdog 幂等重建规则；引擎仍是单一数据写入方，iptables 仍由外壳唯一 owner 管理，不新增第二个 owner。内容无变化时不写文件不撤标记，启动重放不抖动规则。四 组条件随 capture-policy.json 落盘、重启重放，旧配置无组条件时保持原有合并条件行为不变。沿用 v1.7.2.1 全部改动。 v1.7.2.1 订阅内规则集合整包工作台（修正入口错位）：此前规则集合整包只放在规则库页，在订阅里编辑时看不到、也没法导出，本版把整包视图挂到每条订阅自己的编辑抽屉与卡片按钮上。作用域改为这一条订阅解析出的全部规则（域名/改写/脚本/MITM 主机/远程引用）合成的一个大文档，不是整个规则库、也不是单条规则；支持 JSON 与 YAML 双向转换、复制全文、导出整包文件、编辑后保存并立即重新适配。新增 GET/POST/PUT /api/subscriptions/{id}/bundle（GET 读快照，POST 只转换不落盘，PUT 写回解析快照并 applyAll），新增 Manager.SetParsed。保存作用于解析快照：点重新解析或订阅到期自动更新会按源地址重新拉取并覆盖本地编辑，页面显著提示。沿用 v1.7.2.0 全部改动。 v1.7.2.0 订阅可编辑 + 规则集合整包工作台：一 订阅卡片补「编辑」入口，可改备注名、订阅地址、解析格式、更新间隔，改地址或格式后立即用新地址重新解析并落盘，查看/编辑/删除闭环；二 规则库新增「规则集合」高级入口，把整个规则库作为一个 JSON 或 YAML 大文档展示（不是单条规则），支持 JSON 与 YAML 双向转换、复制全文、导出整包 json/yaml 文件、编辑后整包导入；三 新增 GET/POST /api/rules/bundle（GET 输出当前规则库两种格式整包文本，POST 只做格式转换不落盘），订阅 PUT 支持 url 与 format 字段，新增 Manager.SetSource。沿用 v1.7.1.3 全部改动。 v1.7.1.3 禁用缓存：插件页与静态资源此前经 OpenResty 反代到引擎时，反代与 spaHandler 均未设置任何 Cache-Control，浏览器按启发式缓存旧入口页与带 hash 的 assets，升级后仍跑旧 bundle。现控制面所有响应（含入口 HTML、assets、SPA fallback、API、SSE、302 重定向）统一返回 Cache-Control no-store, no-cache, must-revalidate, max-age=0 与 Pragma no-cache、Expires 0；两个入口 HTML 追加等价 meta 兜底。中间件只预置响应头、不包装 ResponseWriter，SSE 的 Flusher 断言保持成立。v1.7.1.3 规则库「订阅生成」改为按订阅条数聚合：此前 5 条订阅只看到 3 个 sub-*.js 脚本卡，另 2 条订阅产出的是域名/解密主机（已并入解密范围），不生成引擎规则或脚本实体，界面没有任何交代导致数字对不上。现「订阅生成」对每条订阅出一张卡（共 5 张），卡上列出脚本/改写/规则/解密主机计数与生成的脚本文件，点开明细可编辑脚本、并明确标注「仅域名/解密范围，无引擎实体卡」的订阅；3 个脚本仍作为「全部」里的实体卡保留。 沿用 v1.7.1.2 全部改动。 v1.7.1.2 规则库与需求组收敛、去冗余：一 规则库「订阅生成」筛选同时覆盖订阅产出的规则与脚本，此前只认 sub- 规则，5 条订阅生成的 3 个订阅脚本全被挤到「脚本」分类里，订阅生成恒空；二 删掉规则库「脚本」筛选 chip，订阅脚本卡片徽章改为订阅生成并保留可编辑标记；三 需求组规则来源收敛为公共规则、订阅、自定义三类，订阅生成条目独立成段，自定义规则与脚本合并成一段，设备与域名范围明确标为条件段，组卡片徽章同步改为三项；四 插件页顶部常驻状态条与运维工具箱页黄色说明条不再渲染（沿用 v1.7.1.1 改动，随本版上线生效）。沿用 v1.7.1.1 全部改动。 v1.7.1.1 顶部横条收敛：插件页顶部常驻状态条整条撤除，观测台 iframe 高度由 calc(100vh - 78px) 改为 calc(100vh - 26px)，不再压缩屏幕纵向占比；引擎、规则、CA、抓包四项状态读数迁入运维工具箱顶部状态卡，带刷新状态按钮，数据仍由外壳 postMessage 推送、不新增 API；启动、停止、重启引擎三个按钮迁入运维工具箱 → 设置 → 引擎控制，重启复用既有 engine-restart 桥接。观测台 ribbon 里重复的插件层状态串同步删除。引擎停止时 iframe 不渲染、工具箱不可达，插件页离线控制台保留唯一的启动引擎入口并去掉停止与重启，避免自锁。抓包总开关、暂停记录、清空、导出 HAR、CA 证书、全屏等主操作仍在顶部 ribbon 不动。沿用 v1.7.1.0 全部改动。 v1.7.1.0 结构性堵死「设备为 0 / 设备死活不出现」的最后一条复发路径：首屏把 flows、capture、devices、health 四个请求塞进同一个 Promise.all，任一接口抖动即整体 reject，devices 停在 0 且全代码无重试；SSE onopen 只查版本，引擎同版本重启时版本不变，既不重载也不重拉设备清单，页面只能人工刷新。现把 /api/devices 权威清单拆为独立 refreshDevices，首屏失败 3 秒退避重试直到成功；SSE 重连一律重拉（带 5 秒节流），devices.changed 复用同一路径；权威清单不可用时禁止用 flows 反推设备，宁可空也不复活旧算法。真 Chromium A/B 与产线真实前端故障注入均复现对照组 0 设备、修补组自愈，原有版本漂移自动重载与配置变更即时生效两条能力无回归。沿用 v1.7.0.9 全部改动。 v1.7.0.9 堵死升级后的最后一条复发路径：引擎升级重启后，一直没刷新的旧标签页仍运行旧前端(按 /api/flows 聚合设备)，会继续显示 0 设备，此前只能靠人工刷新。新增版本漂移检测——首屏记录 /api/health.version，SSE 重连成功、用户切回标签页、以及 60 秒兜底时复查，版本变化即自动重载；版本未变不重载。沿用 v1.7.0.8 的设备权威数据源改动。 v1.7.0.8 结构性修复「设备数反复为 0 / 设备死活不出现」：此前所有设备视图(顶部统计、设备星图、终端画像)都由浏览器从 /api/flows 按 clientAddr 聚合，flows 是内存态历史流，清空、引擎重启或记录条件未命中都会让设备数变 0，跳板机一条流又会被算成一个设备。现把设备提升为配置层一等数据：新增 /api/devices 权威端点(数据源仅取 capture policy)，capture.Policy.Set 广播 devices.changed SSE 事件，前端 useFlows 拉取并在清空时保留，buildStats 以权威清单为准、flows 只补会话与字节；已选设备模式下第三方 IP 不再被算成设备。标签由「活跃设备」改为「观测设备」。沿用 v1.7.0.7 的订阅兼容改动。 v1.7.0.7 订阅兼容全扫 yfamilys.com/quantumultx 下 439 个资源：436 个完全适配、0 降级、3 个是 JS 脚本或 TASK 任务集 JSON 而非订阅配置，现给一条明确提示不再刷几百行噪音。新增支持：无段头模块片段的 BOM 元数据头、块注释、hostname 顶层声明、空格分隔规则行、含空格正则的 url reject 重写行、QuanX 下划线占位符、[Script] 段 generic 脚本与段内 rewrite/hostname 行。沿用 v1.7.0.6 的脚本可执行与可编辑改动。 v1.7.0.6 五项：一 修复订阅脚本从未真正执行，转换器把 URL 守卫的 return 写在顶层导致 goja Illegal return statement，现将守卫移入 onResponse/onRequest 函数体；二 订阅脚本在规则库可直接编辑与删除，并用生成内容哈希保护本地修改，重新解析不再静默覆盖；三 Surge 规则别名 HOST/HOST-SUFFIX/HOST-KEYWORD 映射到 DOMAIN 系列；四 支持 Surge [Script] 段 http-response 正则 script-path= 写法，酷我音乐等订阅不再报 Script 段缺 script-path；五 Runner 在 Reload 时预编译脚本并缓存 goja Program，每个 flow 用 RunProgram 复用，大脚本不再因每请求重新解析触发 100ms 超时。沿用 v1.7.0.5 的模块片段解析与幂等导入。 v1.7.0.5 两处：一 订阅导入修复，无段头的 Surge 重写模块片段(带 #!name 元数据头与 hostname 及 script-response-body 行，如 yfamilys.com 的 BaiduCloud.conf)不再被误判为纯域名列表，现在按 Surge 解析出解密域名、脚本与改写条目，BOM 元数据头也不再计入跳过；二 同一订阅地址再次导入不再报 400 该订阅地址已存在，改为对既有订阅重新解析并回读返回(幂等导入)。沿用 v1.7.0.4 的需求组私有库与域名范围改动。 v1.7.0.4 四项：一 需求组私有库，归属 custom_rule_ids 的规则不再出现在规则库，只在所属需求组内增删改，私有库支持完整编辑；二 域名范围去掉不选即全选，新建组默认仅这些域名，未填域名时记录层不记录任何域名，只有显式选全部域名才放开；三 需求组卡片设备后带出已勾选 IP 地址；四 学信网替换规则迁入需求组私有库。沿用 v1.7.0.3 的引擎控制卡与常驻控制台。 v1.7.0.3 两处改动：一 运维工具箱「服务与端口」升格为「设置」，新增「引擎控制」卡，含状态徽章与「停止引擎」「启动引擎」两个按钮，只表示并控制抓包引擎进程本身，不碰抓包总开关（抓包状态仍只在观测台顶部按钮）；按钮经 postMessage 桥接调用固件 plugin_runhooks start/stop。二 控制台页面常驻：插件外壳页新增常驻状态条（引擎状态、引流规则、CA、抓包状态）与「启动引擎」「停止引擎」「重启引擎」，每 5 秒轻量回读状态；引擎停止或开机未自启时页面不再消失，而是显示完整离线控制台（状态读数 + 启停按钮），仍可直接控制引擎状态。观测台数据视图在引擎启动后自动加载。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "x86_64"
         ],
@@ -180,7 +180,7 @@
         "type": "external",
         "description": "扩展API插件可以提供扩展API接口，用于外部系统调用来实现自动化功能。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "all"
         ]
@@ -193,7 +193,7 @@
         "type": "external",
         "description": "Tailscale 是一个基于 WireGuard 协议的 零配置 虚拟专用网络（VPN）解决方案，旨在为用户提供安全、简单和高效的网络连接。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "x86_64"
         ]
@@ -206,7 +206,7 @@
         "type": "external",
         "description": "GecoOS 集客 AC 是 GecoOS 操作系统中的一部分，主要用于提供集成管理的 无线局域网控制器(AC, Access Controller)。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "x86_64"
         ]
@@ -219,7 +219,7 @@
         "type": "external",
         "description": "‌DDNSTO是一种远程控制工具，支持多种设备和应用，无需公网IP，提供多种远程控制功能。。<br>地址：<a>https://www.kooldns.cn/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -234,7 +234,7 @@
         "type": "external",
         "description": "NetFence 一体化防火墙与上网行为管理: 域名过滤(广告/恶意/钓鱼)、应用识别、按用户组与时间段的统一策略、威胁情报封禁、防绕过(加密 DNS / VPN / 代理 / Tor 分类)、强制安全搜索、全量行为审计, 以及按固件能力自动选 nftables 或 iptables-legacy 的 L3 规则下发。整合 AdGuardHome/Pi-hole/hagezi 的列表与防绕过思路、nDPI/OpenAppFilter 的 L7 识别思路、OPNsense 的策略分层、CrowdSec 的协同封禁、ntopng/Sniffnet 的行为画像。纯 Go 静态引擎, 无需内核模块。",
         "releasenotes": "v1.2.2 53 归属只读可观测: show 新增 dnsOwner 对象(preroutingTop / dns53Chains / firstDns53Chain / listeners / selfChainPresent / selfFirst), 输出 nat PREROUTING 规则顺序、带 --dport 53 的跳链、5353/1053 监听与自身链是否在位/是否首位。纯只读, 不下发/撤销任何规则、不改 dnsEnable、不改 DNS 路径、不推断归属; apply 前后各调一次 show 即得归属 diff。承接 NETFENCE-IMPACT-ASSESSMENT 的三方抢首位结论, OpenClash 1.0.23 最终件保持不动。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "x86_64"
         ],
@@ -248,7 +248,7 @@
         "type": "external",
         "description": "VNT是一个简便高效的异地组网、内网穿透工具。<br>详情访问：<a>https://rustvnt.com/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -263,7 +263,7 @@
         "type": "external",
         "description": "VRemote服务配合相应的移动端App，可实现对路由器远程管理及网络共享等功能。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "all"
         ]
@@ -276,7 +276,7 @@
         "type": "external",
         "description": "Socks5 插件支持连接远程多个socks5服务器，同时支持本地设备进行分流",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -291,7 +291,7 @@
         "type": "external",
         "description": "EasyTier 简单安全去中心化的内网穿透 VPN 组网方案, Rust 实现。",
         "releasenotes": "引入自第三方 external 包并适配: 剥离 Naixi genuine activate 授权检查; 配置目录改存数据卷; 服务管理口默认只绑 lan1 网卡地址, 不监听 0.0.0.0。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "x86_64"
         ],
@@ -305,7 +305,7 @@
         "type": "external",
         "description": "UpSnap 简单局域网唤醒工具, Go + PocketBase。",
         "releasenotes": "引入自第三方 external 包并适配: 配置目录改存数据卷; 服务管理口默认只绑 lan1 网卡地址, 不监听 0.0.0.0。",
-        "build": "202612160426",
+        "build": "202612160615",
         "compatibility": [
             "x86_64"
         ],
@@ -319,7 +319,7 @@
         "type": "external",
         "description": "小黄鸟(Reqable)式流量捕获与 HTTPS 解密插件：透明捕获全局域网 HTTP/HTTPS 流量，MITM 解密后可查看/分析请求响应，支持规则改写、JS 脚本、断点、REST Composer、HAR 导入导出。首次使用请先在客户端安装 CA 证书。",
         "releasenotes": "安全加固+界面优化: ① [安全] WebUI 原来直接绑 0.0.0.0, 局域网无痕窗口开 IP:18081 即可看全部抓包内容/改设置——零鉴权重大隐患。本版起(需固件 Build202611181800+)WebUI 只绑 127.0.0.1, 页面 iframe 改走路由器同源 /plugin_proxy/reqable/(OpenResty 校验 iKuai 登录会话 sess_key 后转发, 自动带 cookie; 无会话的直连/代理都被跳登录页), 同时修复 HTTPS 管理页 mixed-content 拦 iframe 的问题; 旧固件自动回退直连形态不影响使用。引擎双挂载路径(裸 /api/* 供插件本地调用 + 前缀路径), Vite base 与 fetch/EventSource 包装同步改造。② [界面] 去掉顶部「开启抓包「按钮(与下方 Reqable 面板的「继续「同一功能, 用户实锤), 保留「关闭抓包「(撤规则+暂停, 面板暂停管不到 iptables 规则); 使用步骤文案同步更新。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "x86_64"
         ]
@@ -332,7 +332,7 @@
         "type": "external",
         "description": "Ttyd 将命令行终端共享到 Web 浏览器。默认只绑 lan1 网卡地址并启用鉴权, 不监听 0.0.0.0。",
         "releasenotes": "引入自第三方 external 包并适配: 修复安全红线(去除 0.0.0.0 全网 root shell + 硬编码口令), 默认只绑 lan1 网卡地址并启用鉴权; 配置目录改存数据卷。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "x86_64"
         ],
@@ -346,7 +346,7 @@
         "type": "external",
         "description": "Go 静态实现的 UDP/SIP 伪装插件, 使用 AF_PACKET 旁路注入低 TTL 报文。支持接口、方向、IPv4/IPv6、TTL、重复次数和自定义 payload。新装默认不注入, 管理口仅监听回环。实际 DPI 效果需按运营商与网络拓扑验证。",
         "releasenotes": "v1.0.7 修复历史存储路径启动的遗留引擎无法回收问题: 服务通过 proc/exe 识别当前及历史路径下的 FakeSIP 进程, 升级和停止可正确清理, 新引擎自行写真实 PID; 包含离线启动、错误接口不卡死、端口冲突诊断、启动日志回传、日志过滤和默认关闭注入等修复。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "x86_64"
         ],
@@ -360,7 +360,7 @@
         "type": "external",
         "description": "VNT是一个简便高效的异地组网、内网穿透工具。<br>详情访问：<a>https://rustvnt.com/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -375,7 +375,7 @@
         "type": "external",
         "description": "FRPC 客户端用于连接 FRP 服务器（FRPS），将本地服务（如 Web 服务、SSH、RDP 等）暴露给外部网络。FRPC 会主动连接 FRPS，并通过隧道将内网的流量转发到 FRPS",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -390,7 +390,7 @@
         "type": "external",
         "description": "OpenP2P是一个开源、免费、轻量级的P2P共享网络。你的设备将组成一个私有P2P网络，里面的设备可以直接访问其它成员，或者通过其它成员转发数据间接访问。 如果私有网络无法完成通信，将会到公有P2P网络寻找共享节点协助通信。 相比BT网络用来共享文件，OpenP2P网络用来共享带宽。<br>地址：<a>https://www.openp2p.cn/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "x86_64"
         ]
@@ -403,7 +403,7 @@
         "type": "external",
         "description": "ZeroTier 是一款开源的虚拟局域网（VPN）解决方案，旨在通过软件定义的网络技术让设备跨越不同的网络环境（如局域网、广域网、互联网等）进行无缝连接。<br>详情访问：<a>https://www.zerotier.com/</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "x86_64"
         ]
@@ -416,7 +416,7 @@
         "type": "external",
         "description": "NPC (Nginx Proxy Switcher)是一种流行的工具，通常用于通过反向代理管理和切换不同的网络代理设置。它允许用户在同一台机器上管理不同的代理服务器，轻松切换和配置。</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -431,7 +431,7 @@
         "type": "external",
         "description": "易有云（Yiyouyun）是一个提供 企业级云服务 的平台，主要面向 企业、政府机构以及开发者，提供包括 云计算、云存储、云数据库、云安全 等一系列云服务解决方案。",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "x86_64"
         ]
@@ -444,7 +444,7 @@
         "type": "external",
         "description": "扫描 PPPoE 服务器",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "x86_64"
         ]
@@ -457,7 +457,7 @@
         "type": "external",
         "description": "smartdns - 一个本地DNS服务器，获取最快的网站IP，获得最佳上网体验，支持DoH，DoT。<br>详情查看:<a>https://github.com/pymumu/smartdns</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "arm64",
             "mipsle",
@@ -472,7 +472,7 @@
         "type": "external",
         "description": "msd_lite - 轻量级多流守护进程。 这是一个轻量级的Multi Stream守护进程（msd）程序，用于通过HTTP在网络上组织IP电视流媒体。<br>详情查看：<a>https://github.com/rozhuk-im/msd_lite</a>",
         "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。",
-        "build": "202612160426",
+        "build": "202612160616",
         "compatibility": [
             "x86_64"
         ]
