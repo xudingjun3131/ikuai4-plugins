@@ -51,6 +51,10 @@ type Engine struct {
 	// 记下域名后, 后续到同一IP的 TLS 握手把域名一并写进 SAN。
 	certMu    sync.RWMutex
 	certHints map[string]string
+	// [bypass-upstream] 透明 bypass(不命中解密白名单/需求组域名)的出境拨号器。
+	// nil=引擎直连(历史行为); 非 nil 时 bypass 经它出站(如本机 OpenClash socks5),
+	// 由上游按 GeoIP/域名分流, 解决本机直连境外超时。见 upstream_dial.go。
+	bypassDial DialContextFunc
 }
 
 // logf 透明模式等新增路径的诊断日志(不传 logger 时静默)。
@@ -70,6 +74,8 @@ type EngineConfig struct {
 	Policy     ConnectPolicy
 	Scope      *ScopeStore
 	Attributor FlowAttributor
+	// BypassDial 透明 bypass 的出境拨号器(nil=引擎直连)。见 upstream_dial.go。
+	BypassDial DialContextFunc
 }
 
 // NewEngine builds a MITM proxy. Authority and Sink are required.
@@ -95,6 +101,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		policy:     cfg.Policy,
 		scope:      cfg.Scope,
 		attributor: cfg.Attributor,
+		bypassDial: cfg.BypassDial,
 		log:        slog.Default(),
 		px:         goproxy.NewProxyHttpServer(),
 		certHints:  make(map[string]string),

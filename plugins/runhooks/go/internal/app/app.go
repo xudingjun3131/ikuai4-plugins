@@ -127,6 +127,12 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		},
 		Policy:     chain,
 		Attributor: capturePolicy,
+		// [bypass-upstream] 透明 bypass 出境交给本机 OpenClash socks5(若在跑),
+		// 由它分流(国内直连/国外代理), 解决引擎本机直连境外超时。OpenClash 不在
+		// 或端口不可达时返回 nil, bypass 回退引擎直连(历史行为)。
+		BypassDial: proxy.DiscoverBypassUpstream(func(f string, a ...any) {
+			log.Info(fmt.Sprintf(f, a...))
+		}),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: proxy: %w", err)

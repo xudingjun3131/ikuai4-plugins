@@ -401,6 +401,39 @@ watchdog_loop()
 }
 
 # 拉起引擎进程本身(不含看门狗): start 与 watchdog 共用, 避免递归启调度循环。
+# [bypass-upstream] 自动发现本机 OpenClash 的 socks5 入站, 作为透明 bypass
+# (不命中解密白名单/需求组域名的流量)的出境上游。读 OpenClash 运行配置
+# $EXT_PLUGIN_CONFIG_DIR/openclash/config.yaml 的 socks-port 与 authentication,
+# 构造 RUNHOOKS_BYPASS_PROXY 注入引擎: bypass 流量复用 OpenClash 的分流
+# (国内 DIRECT、国外走代理节点), 解决「引擎本机直连境外 timeout」的组合问题。
+# 外部已显式设置 RUNHOOKS_BYPASS_PROXY 时尊重不覆盖; 无 OpenClash 则不设置,
+# 引擎 DiscoverBypassUpstream 会回退直连(历史行为)。
+__discover_bypass_proxy()
+{
+	[ -n "$RUNHOOKS_BYPASS_PROXY" ] && return 0
+	local oc_cfg="$EXT_PLUGIN_CONFIG_DIR/openclash/config.yaml"
+	[ -f "$oc_cfg" ] || return 0
+	local sport auth
+	sport=$(grep -E '^socks-port:' "$oc_cfg" 2>/dev/null | head -1 | awk '{print $2}' | tr -d '[:space:]')
+	[ -z "$sport" ] && sport=7891
+	auth=$(awk '
+		/^authentication:/ {f=1; next}
+		f && /^[[:space:]]*-[[:space:]]*/ {
+			line=$0
+			sub(/^[[:space:]]*-[[:space:]]*/, "", line)
+			gsub(/"/, "", line); gsub(/[[:space:]]/, "", line)
+			print line; exit
+		}
+		f && /^[a-zA-Z]/ {f=0}
+	' "$oc_cfg" 2>/dev/null)
+	if [ -n "$auth" ]; then
+		export RUNHOOKS_BYPASS_PROXY="socks5://$auth@127.0.0.1:$sport"
+	else
+		export RUNHOOKS_BYPASS_PROXY="socks5://127.0.0.1:$sport"
+	fi
+	return 0
+}
+
 __spawn_engine()
 {
 	mkdir -p $DATADIR $DATA_DIR $LOGDIR $GROUPS_DIR
@@ -461,6 +494,7 @@ __spawn_engine()
 	if [ "$__web_bind" = "127.0.0.1" ] && [ -n "$__lan_ip" ] && [ "$__lan_ip" != "127.0.0.1" ]; then
 		__api_lan_args="-api-lan-addr $__lan_ip:$API_PORT"
 	fi
+	__discover_bypass_proxy
 	$BIN -proxy-addr $__proxy_bind:$PROXY_PORT -transparent-addr 0.0.0.0:$TRANSPARENT_PORT \
 		-api-addr $__web_bind:$API_PORT ${__api_lan_args:+$__api_lan_args} \
 		-data-dir $DATA_DIR -transparent -scope-file $SCOPE_FILE -devices-file $DEVICES_FILE \

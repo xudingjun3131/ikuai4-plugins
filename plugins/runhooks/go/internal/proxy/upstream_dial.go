@@ -1,0 +1,89 @@
+package proxy
+
+import (
+	"context"
+	"net"
+	"net/url"
+	"os"
+	"time"
+
+	"golang.org/x/net/proxy"
+)
+
+// DialContextFunc 与 net.Dialer.DialContext 同形, 用于给透明 bypass 指定出境路径。
+type DialContextFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// 透明 bypass(不命中解密白名单/需求组域名的流量)的出境上游。
+// 典型组合: 本机 OpenClash/mihomo 的 socks5 入站, 由它按 GeoIP/域名分流
+// (国内 DIRECT、国外走代理节点)。历史行为是引擎本机直连, 在「设备出境靠
+// OpenClash 接管、而本机 OUTPUT 境外不通」的机器上会导致 bypass 的境外流量
+// 全部 tunnel dial timeout。把 bypass 交给 OpenClash 的 socks5 即可复用它的
+// 分流与出境能力, 不再依赖「OpenClash 接管本机 OUTPUT」这条反复失败的路线。
+
+// defaultBypassProxy 缺省探测的本机 socks5 地址(OpenClash 默认 socks-port)。
+const defaultBypassProxy = "127.0.0.1:7891"
+
+// DiscoverBypassUpstream 决定透明 bypass 的出境拨号器。
+// 取值顺序: 环境变量 RUNHOOKS_BYPASS_PROXY(socks5://[user:pass@]host:port,
+// 可带认证) → 缺省 socks5://127.0.0.1:7891。显式设为空串 "none"/"direct" 可关闭。
+// 仅当上游端口 TCP 可达才启用, 否则返回 nil(bypass 回退引擎直连),
+// 避免无代理环境下每条 bypass 都白等一次 socks5 超时。
+func DiscoverBypassUpstream(logf func(string, ...any)) DialContextFunc {
+	raw := os.Getenv("RUNHOOKS_BYPASS_PROXY")
+	if raw == "none" || raw == "direct" {
+		return nil
+	}
+	if raw == "" {
+		raw = "socks5://" + defaultBypassProxy
+	}
+	d, host, err := socks5Dialer(raw)
+	if err != nil {
+		if logf != nil {
+			logf("bypass upstream %q 配置无效: %v, 回退直连", raw, err)
+		}
+		return nil
+	}
+	if !tcpReachable(host, 1500*time.Millisecond) {
+		if logf != nil {
+			logf("bypass upstream %s 不可达, 不启用(bypass 走直连)", host)
+		}
+		return nil
+	}
+	if logf != nil {
+		logf("bypass upstream 已启用: %s (bypass 流量经此出站)", host)
+	}
+	return d
+}
+
+// socks5Dialer 解析 socks5://[user:pass@]host:port 并返回拨号器与上游地址。
+func socks5Dialer(raw string) (DialContextFunc, string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	var auth *proxy.Auth
+	if u.User != nil {
+		auth = &proxy.Auth{User: u.User.Username()}
+		auth.Password, _ = u.User.Password()
+	}
+	base := &net.Dialer{Timeout: 10 * time.Second}
+	d, err := proxy.SOCKS5("tcp", u.Host, auth, base)
+	if err != nil {
+		return nil, "", err
+	}
+	if cd, ok := d.(proxy.ContextDialer); ok {
+		return cd.DialContext, u.Host, nil
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return d.Dial(network, addr)
+	}, u.Host, nil
+}
+
+func tcpReachable(host string, timeout time.Duration) bool {
+	c, err := net.DialTimeout("tcp", host, timeout)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}

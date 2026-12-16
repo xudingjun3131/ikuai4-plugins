@@ -182,7 +182,7 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 // tunnelRaw 原始 TCP 隧道（域名绕过时用：不解密、不记录）。
 // 必须从 bufio.Reader 读——ClientHello/请求字节已被 Peek 进缓冲，读裸 conn 会丢字节。
 func (e *Engine) tunnelRaw(clientConn net.Conn, br *bufio.Reader, origAddr string) {
-	origin, err := net.DialTimeout("tcp", origAddr, 10*time.Second)
+	origin, err := e.dialBypass(origAddr)
 	if err != nil {
 		e.logf("transparent: tunnel dial %s: %v", origAddr, err)
 		return
@@ -192,6 +192,22 @@ func (e *Engine) tunnelRaw(clientConn net.Conn, br *bufio.Reader, origAddr strin
 	go func() { io.Copy(origin, br); done <- struct{}{} }()
 	go func() { io.Copy(clientConn, origin); done <- struct{}{} }()
 	<-done
+}
+
+// dialBypass 优先经配置的上游(本机 OpenClash socks5)出站, 让 bypass 流量复用
+// OpenClash 的分流与出境能力; 上游拨号失败时回退引擎直连(历史行为), 保证国内
+// 流量在代理不可用时仍可达。
+func (e *Engine) dialBypass(origAddr string) (net.Conn, error) {
+	if e.bypassDial != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		origin, err := e.bypassDial(ctx, "tcp", origAddr)
+		if err == nil {
+			return origin, nil
+		}
+		e.logf("transparent: bypass upstream dial %s: %v, 回退直连", origAddr, err)
+	}
+	return net.DialTimeout("tcp", origAddr, 10*time.Second)
 }
 
 // bufConn 让 TLS 握手复用已被 Peek 填充的 bufio 缓冲。
