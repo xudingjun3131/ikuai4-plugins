@@ -64,11 +64,11 @@ type Policy struct {
 	rules       RuleMatcher
 	subs        SubscriptionMatcher
 
-	known           []Device
-	onConfigChange  func() // [devices-source] Set 成功后广播，通知前端刷新设备清单
-	knownCheck      time.Time
-	knownMod   time.Time
-	knownSize  int64
+	known          []Device
+	onConfigChange func() // [devices-source] Set 成功后广播，通知前端刷新设备清单
+	knownCheck     time.Time
+	knownMod       time.Time
+	knownSize      int64
 }
 
 func NewPolicy(dataDir, devicesPath string, rules RuleMatcher) (*Policy, error) {
@@ -560,6 +560,26 @@ func (p *Policy) Attribut(f *store.Flow) bool {
 		return false
 	}
 	return true
+}
+
+// AttributWithGroup 在 Attribut 之外返回是否由某个需求组完整命中。
+// 引擎用它避免「无关订阅的全局记录白名单」在组匹配前截杀组内流量。
+func (p *Policy) AttributWithGroup(f *store.Flow) (bool, bool) {
+	keep := p.Attribut(f)
+	if !keep {
+		return false, false
+	}
+	cfg := p.Get()
+	if cfg.Enabled && len(cfg.Groups) > 0 {
+		known := p.knownDevices()
+		host := hostOf(f)
+		for _, g := range cfg.Groups {
+			if groupMatches(g, f, known, host) {
+				return true, true
+			}
+		}
+	}
+	return keep, false
 }
 
 // groupMatches 判定一条流是否满足某个需求组(组内 AND)。空维度不过滤;

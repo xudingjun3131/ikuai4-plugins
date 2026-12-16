@@ -34,6 +34,12 @@ type FlowAttributor interface {
 	Attribut(*store.Flow) bool
 }
 
+// FlowGroupAttributor 是可选扩展：true 的第二返回值表示需求组完整命中。
+// 该命中是独立的记录决策，不再叠加其他订阅贡献的全局记录过滤器。
+type FlowGroupAttributor interface {
+	AttributWithGroup(*store.Flow) (keep bool, groupMatched bool)
+}
+
 // Engine is the HTTP(S) MITM capture proxy (goproxy + local CA + store.Store).
 type Engine struct {
 	auth       *ca.Authority
@@ -485,6 +491,28 @@ func isSelfClient(clientAddr string) bool {
 func (e *Engine) record(f store.Flow) (store.FlowID, bool) {
 	if os.Getenv("RUNHOOKS_RECORD_SELF_TRAFFIC") != "1" && isSelfClient(f.ClientAddr) {
 		return "", false
+	}
+	// 需求组先判：完整命中就是独立的记录决策，不能再被其他订阅贡献的
+	// 全局 UA/path 白名单提前截杀。未命中组或旧配置仍走原有过滤顺序。
+	if ga, ok := e.attributor.(FlowGroupAttributor); ok {
+		keep, groupMatched := ga.AttributWithGroup(&f)
+		if !keep {
+			return "", false
+		}
+		if groupMatched {
+			return e.sink.Add(f)
+		}
+		if e.scope != nil && !e.scope.ShouldRecord(
+			f.Request.Method,
+			pathOf(f.Request.URL),
+			firstHeader(f.Request.Headers, "User-Agent"),
+			f.JA3,
+			firstHeader(f.Response.Headers, "Content-Type"),
+			f.Response.Size,
+		) {
+			return "", false
+		}
+		return e.sink.Add(f)
 	}
 	if e.scope != nil && !e.scope.ShouldRecord(
 		f.Request.Method,
