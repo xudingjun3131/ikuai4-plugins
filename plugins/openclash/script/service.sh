@@ -176,6 +176,9 @@ stop()
     __kill_legacy_watchdog
     rm -f "$DATA_DIR/oc_watchdog.pid"
     if [ -f "$INSTALL_DIR/script/transparent.sh" ]; then
+        # 先撤设备自身 OUTPUT，再撤 LAN PREROUTING；否则引擎/内核停止后，
+        # 固件刷源与 NetLoom 订阅仍被 REDIRECT 到已消失的 mihomo 端口。
+        OC_DATA_DIR="$DATA_DIR" OC_INSTALL_DIR="$INSTALL_DIR" /bin/bash "$INSTALL_DIR/script/transparent.sh" self-remove >/dev/null 2>&1 || true
         OC_DATA_DIR="$DATA_DIR" OC_INSTALL_DIR="$INSTALL_DIR" /bin/bash "$INSTALL_DIR/script/transparent.sh" remove >/dev/null 2>&1 || true
     fi
     if [ -f "$PIDFILE" ]; then

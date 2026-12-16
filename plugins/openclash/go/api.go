@@ -388,13 +388,18 @@ func (a *App) hCoreAction(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, err.Error())
 			return
 		}
+		go a.ensureSelfProxy()
 	case "stop":
+		// 先撤 OUTPUT 再停内核，避免 redir 指向已停止的监听。
+		_, _ = a.removeSelfProxyRuntime()
 		a.Core.Stop()
 	case "restart":
+		_, _ = a.removeSelfProxyRuntime()
 		if err := a.Core.Restart(); err != nil {
 			fail(w, 500, err.Error())
 			return
 		}
+		go a.ensureSelfProxy()
 	case "reload":
 		if err := a.Core.Reload(); err != nil {
 			fail(w, 500, err.Error())
@@ -782,16 +787,70 @@ func (a *App) hTransparentGet(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) hTransparentPost(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Action string `json:"action"`
+		Action   string `json:"action"`
+		CheckURL string `json:"check_url"`
+		URL      string `json:"url"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, "请求体解析失败: "+err.Error())
 		return
 	}
+	// [v1.0.32] self-* 为设备自身流量代理(B)。只允许探测/下发/撤除/状态/提交，
+	// 不开放任意动作；commit 只由 Go 内部自检通过后调用，不接受外部直接调用。
 	switch req.Action {
-	case "apply", "remove", "validate", "ensure-tun", "status":
+	case "apply", "remove", "validate", "ensure-tun", "status",
+		"self-probe", "self-apply", "self-remove", "self-status":
 	default:
 		fail(w, http.StatusBadRequest, "未知动作: "+req.Action)
+		return
+	}
+	if req.Action == "self-apply" {
+		checkURL := req.CheckURL
+		if checkURL == "" {
+			checkURL = req.URL
+		}
+		if err := validateSelfCheckURL(checkURL); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		m, err := a.runSelfApply(checkURL)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := setSelfProxyEnabled(a, true); err != nil {
+			_, _ = a.removeSelfProxyRuntime()
+			fail(w, http.StatusInternalServerError, "自身代理已下发但保存启用状态失败，已回退: "+err.Error())
+			return
+		}
+		m["enabled"] = true
+		writeJSON(w, m)
+		return
+	}
+	if req.Action == "self-remove" {
+		// 用户主动关闭要跨重启保持；watchdog/停机内部撤规则不写这个标记。
+		if err := setSelfProxyEnabled(a, false); err != nil {
+			fail(w, http.StatusInternalServerError, "保存关闭状态失败: "+err.Error())
+			return
+		}
+		m, err := a.removeSelfProxyRuntime()
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		m["enabled"] = false
+		writeJSON(w, m)
+		return
+	}
+	if req.Action == "self-probe" {
+		m, err := a.runTransparent(req.Action)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		a.attachRuntimeProbe(m)
+		m["enabled"] = selfProxyEnabled(a)
+		writeJSON(w, m)
 		return
 	}
 	m, err := a.runTransparent(req.Action)
@@ -799,5 +858,33 @@ func (a *App) hTransparentPost(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if req.Action == "self-status" {
+		m["enabled"] = selfProxyEnabled(a)
+	}
 	writeJSON(w, m)
+}
+
+// attachRuntimeProbe: 1.0.32.0 的 self-probe 只 grep 磁盘 config.yaml 的
+// routing-mark, 那是「文件里有」, 不是「mihomo 运行时加载了」。从 mihomo
+// RESTful /configs 回读运行时值, 两者分开报, 避免把文件存在当排除生效。
+// 任何失败都降级为 unavailable, 绝不让 self-probe 因诊断而失败。
+func (a *App) attachRuntimeProbe(m map[string]any) {
+	if a.Core == nil {
+		m["runtime_routing_mark"] = "unavailable(no core)"
+		return
+	}
+	b, code, err := a.Core.clashReq("GET", "/configs", nil, 4*time.Second)
+	if err != nil || code != 200 {
+		m["runtime_routing_mark"] = fmt.Sprintf("unavailable(%v,code=%d)", err, code)
+		return
+	}
+	var cfg struct {
+		RoutingMark int `json:"routing-mark"`
+	}
+	if json.Unmarshal(b, &cfg) != nil {
+		m["runtime_routing_mark"] = "unavailable(parse)"
+		return
+	}
+	m["runtime_routing_mark"] = cfg.RoutingMark
+	m["runtime_probe_note"] = "取自 mihomo 运行时 /configs；与 routing_mark_configured(磁盘) 区分"
 }

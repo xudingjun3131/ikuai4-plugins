@@ -72,6 +72,8 @@ type App struct {
 	mxdFS      fs.FS
 	// [v1.0.30] 串行化所有配置写路径, 防止并发热载放大成多次全量解析。
 	writeMu sync.Mutex
+	// [v1.0.34] 自身代理启动恢复 / 手动下发 / 停机清理串行化。
+	selfMu sync.Mutex
 }
 
 func main() {
@@ -156,6 +158,9 @@ func main() {
 				logger.Printf("dns defaults reload: %v", err)
 			}
 			go app.syncTrafficTakeover(tunEnabledFromConfig(dd))
+			// v1.0.34: 默认开启设备自身代理；用户显式关闭时不自动接管。
+			// 每次启动都重下发，覆盖「state 还在但重启后 iptables 已清空」。
+			go app.ensureSelfProxy()
 		}
 	} else {
 		logger.Printf("no-core mode: mihomo not started")
@@ -197,6 +202,9 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
+	// 引擎退出也要清 OUTPUT；否则 service stop 后内核已停，自身流量仍被劫到
+	// 一个已消失的 redir 监听，表现为整台 iKuai 自身外联中断。
+	_, _ = app.removeSelfProxyRuntime()
 	app.Core.Stop()
 	app.removePortFile()
 	logger.Printf("stopped")

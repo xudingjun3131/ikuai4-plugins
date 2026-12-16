@@ -65,6 +65,20 @@ func randSecret() string {
 	return hex.EncodeToString(b)
 }
 
+// [v1.0.32] selfRoutingMark 是 mihomo 给自身上游连接打的 SO_MARK。
+// 必须与 script/self_proxy.sh 的 MARK 常量一致, 否则 OUTPUT 链的 emark 排除规则
+// 匹配不到, 设备自身连接被 REDIRECT 劫回 redir-port 形成回环风暴。
+const selfRoutingMark = 2333
+
+// injectRoutingMarkYAML 仅在缺失时补 routing-mark, 用户自定义值一律保留。
+func injectRoutingMarkYAML(m map[string]any) bool {
+	if _, ok := m["routing-mark"]; ok {
+		return false
+	}
+	m["routing-mark"] = selfRoutingMark
+	return true
+}
+
 func defaultConfig(port int, secret, authLine string) string {
 	return fmt.Sprintf(`# OpenClash 默认配置 · 由引擎首次启动生成, 可在本插件「配置」页修改
 mixed-port: 7890
@@ -75,6 +89,9 @@ bind-address: '*'
 mode: rule
 log-level: info
 ipv6: false
+# [v1.0.32] 设备自身流量代理(B)依赖 mihomo 给自己的上游连接打 SO_MARK,
+# 供 nat OUTPUT 链用 -m emark 排除, 否则设备自身连接被 REDIRECT 劫回形成回环。
+routing-mark: %d
 unified-delay: true
 tcp-concurrent: true
 find-process-mode: strict
@@ -118,7 +135,7 @@ sniffer:
 proxies: []
 rules:
   - MATCH,DIRECT
-`, port, secret, authLine)
+`, selfRoutingMark, port, secret, authLine)
 }
 
 // EnsureConfig 保证 config.yaml 存在且 secret 已固定(重启不变)。
@@ -158,6 +175,11 @@ func (c *Core) ensureConfigLocked() error {
 		changed = true
 	}
 	if injectionForYAML(m, cred) {
+		changed = true
+	}
+	// [v1.0.32] 设备自身流量代理(B)需要 mihomo 给自身上游连接打 SO_MARK。
+	// 已有 config.yaml 首次生成时没有这一项, 升级后在此幂等补齐(用户自定义值不覆盖)。
+	if injectRoutingMarkYAML(m) {
 		changed = true
 	}
 	if changed {

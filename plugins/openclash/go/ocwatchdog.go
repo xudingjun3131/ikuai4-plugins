@@ -38,9 +38,13 @@ func (a *App) startWatchdogTicker() {
 		// 首帧落一条 MONITOR 事件, 让 cMONITOR / last / timeline 有明确起点。
 		a.runWatchdogScript(script, "monitor-start", 15*time.Second)
 		tick := watchdogTickInterval()
+		// [v1.0.32] 设备自身流量代理护栏: 规则激活但 mihomo 失联连续 3 tick 就
+		// 自动撤除 OUTPUT 规则，避免「openclash 挂了设备自身外联全断」。
+		selfFailures := 0
 		for {
 			time.Sleep(tick)
 			a.runWatchdogScript(script, "tick", 30*time.Second)
+			a.selfProxyGuard(&selfFailures)
 		}
 	}()
 }

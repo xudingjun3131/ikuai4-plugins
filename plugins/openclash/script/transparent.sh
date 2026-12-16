@@ -343,5 +343,8 @@ case "$ACTION" in
   remove)      do_remove && do_status ;;
   wan-guard)   do_wan_guard ;;
   ensure-tun)  do_ensure_tun ;;
+  # [v1.0.32] 设备自身流量代理(B): 独立脚本, 不改本文件的 PREROUTING/LAN 透明链,
+  # fail-closed + 自检自动撤除 + 一键回退。动作名去掉 self- 前缀后转发。
+  self-*)      exec /bin/bash "$(cd "$(dirname "$0")" && pwd)/self_proxy.sh" "${ACTION#self-}" ;;
   *)           fail_json "未知动作: $ACTION" ;;
 esac
