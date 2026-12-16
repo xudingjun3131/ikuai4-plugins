@@ -96,8 +96,8 @@ func TestImportRuleTextJSONAndYAML(t *testing.T) {
 	if err != nil || len(out) != 1 || out[0].Type != "host_block" || out[0].ID != "y-r1" {
 		t.Fatalf("yaml import: %v %+v", err, out)
 	}
-	if !out[0].Enabled {
-		t.Fatal("缺 enabled 应默认 true")
+	if out[0].Enabled {
+		t.Fatal("缺 enabled 应默认 false")
 	}
 	// rules.json 包装形态(JSON)。
 	wrapped := `{"rules":[{"id":"j1","type":"header","match":{"host":"a"},"header":{"phase":"response","set":{"x":"1"}}}]}`

@@ -37,6 +37,9 @@ func Test_Proxy_CORS_endToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rules.NewChain: %v", err)
 	}
+	if err := chain.SetActiveRules([]string{"builtin-cors"}); err != nil {
+		t.Fatalf("SetActiveRules: %v", err)
+	}
 	eng, _, _ := setupEngine(t, 1<<20, proxy.HookSlots{Rules: chain})
 	proxyURL, stop := startProxy(t, eng)
 	defer stop()

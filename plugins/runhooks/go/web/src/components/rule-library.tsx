@@ -91,7 +91,7 @@ function originOf(id: string, owned: Set<string>): { label: string; cls: string;
 }
 
 const NEW_RULE: Rule = {
-  id: "", enabled: true, type: "body_replace", description: "", match: {},
+  id: "", enabled: false, type: "body_replace", description: "", match: {},
   body_replace: { phase: "response", from: "", to: "", regex: true },
 }
 

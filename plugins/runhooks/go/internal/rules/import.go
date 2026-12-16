@@ -21,7 +21,7 @@ const importIDPrefix = "imp-"
 
 // ImportRuleText parses text into a rule list; format "" / "auto" sniffs
 // JSON by leading { / [ and falls back to YAML. Missing "enabled" defaults
-// to true; missing ids get imp-<rand>; sub-* ids are rejected.
+// to false; missing ids get imp-<rand>; sub-* ids are rejected.
 func ImportRuleText(text, format string) ([]Rule, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -79,7 +79,7 @@ func ImportRuleText(text, format string) ([]Rule, error) {
 			return nil, fmt.Errorf("rule[%d]: %w", i+1, err)
 		}
 		if _, ok := m["enabled"]; !ok {
-			m["enabled"] = true // 粘贴导入默认启用
+			m["enabled"] = false // 默认停用；被启用需求组选中后才生效
 		}
 		b, _ = json.Marshal(m)
 		var r Rule

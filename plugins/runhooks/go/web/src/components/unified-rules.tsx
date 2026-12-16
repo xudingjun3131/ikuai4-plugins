@@ -119,27 +119,6 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
     void load()
   }, [load])
 
-  async function toggleRule(r: Rule) {
-    setBusy(true)
-    try {
-      const res = await fetch(apiURL(`/api/rules/${r.id}`), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...r, enabled: !r.enabled }),
-      })
-      if (!res.ok) {
-        setError(await res.text())
-        return
-      }
-      setError(null)
-      await load()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "操作失败")
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function deleteRow(row: URow) {
     setBusy(true)
     setError(null)
@@ -163,7 +142,7 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
       setError("请填写域名")
       return
     }
-    const rule: Rule = { id: "", enabled: true, type: "host_block", match: { host: qHost.trim() } }
+    const rule: Rule = { id: "", enabled: false, type: "host_block", match: { host: qHost.trim() } }
     if (qAction === "block") {
       rule.type = "host_block"
     } else if (qAction === "replace") {
@@ -247,12 +226,6 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
     setImportText("")
     setShowImport(false)
     await load()
-  }
-
-  async function onToggle(row: URow) {
-    if (row.rule) {
-      await toggleRule(row.rule)
-    }
   }
 
   const rows: URow[] = [
@@ -390,15 +363,9 @@ export function UnifiedRulesPanel({ initialFilter }: { initialFilter?: string })
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 {row.enabled !== undefined ? (
-                  <button
-                    type="button"
-                    title={row.enabled ? "停用" : "启用"}
-                    className="h-4 w-7 rounded-full border border-border p-0.5"
-                    onClick={() => void onToggle(row)}
-                    data-testid={`ur-toggle-${row.key}`}
-                  >
-                    <span className={cn("block h-2.5 w-2.5 rounded-full transition-transform", row.enabled ? "translate-x-3 bg-primary" : "bg-muted-foreground")} />
-                  </button>
+                  <span className={cn("rounded px-1.5 py-0.5 text-[10px]", row.enabled ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground")}>
+                    {row.enabled ? "需求组已启用" : "未启用"}
+                  </span>
                 ) : null}
                 <span className="rounded bg-primary/15 px-1 py-0.5 text-[10px] font-medium text-primary">{row.badge}</span>
                 <span className="truncate text-xs font-medium text-foreground">{row.title}</span>

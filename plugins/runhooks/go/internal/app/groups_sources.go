@@ -93,8 +93,11 @@ func (s *groupsSources) SubscriptionIssues(subID string) []string {
 }
 
 func (s *groupsSources) Apply(cfg capture.Config) error {
-	_, err := s.capture.Set(cfg)
-	return err
+	if _, err := s.capture.Set(cfg); err != nil {
+		return err
+	}
+	// 需求组是规则唯一启用源：只启用当前有效组选中的规则，其他一律停用。
+	return s.chain.SetActiveRules(cfg.RuleIDs)
 }
 
 // [v1.7.2.2] ApplyScope 把启用组显式点名的域名并入连接层解密白名单。

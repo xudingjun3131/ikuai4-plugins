@@ -252,7 +252,7 @@ export function RewritePanel({ flows }: { readonly flows: readonly FlowDTO[] }) 
     void act(
       () =>
         sendJSON("/api/rules", "POST", {
-          enabled: true,
+          enabled: false,
           type: "map_local",
           match: { host: mlHost.trim(), path: mlPath.trim() },
           map_local: { status: Number(mlStatus) || 200, body: mlBody },

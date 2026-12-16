@@ -6,7 +6,7 @@ package rules
 //
 // 选型原则: 服务"抓包 + 改包再转发"这条主线, 不改变网络的可见性
 // (故意不放 host_block —— 抓包分析时看到什么比屏蔽什么更重要)。
-// 全部默认启用, 不需要的在面板里一键停用。
+// 全部默认停用；只有被启用需求组选中才生效，面板不提供独立开关。
 
 // DefaultRules 返回内置规则(深拷贝, 调用方改不会影响下一份)。
 func DefaultRules() []Rule {
@@ -53,7 +53,7 @@ var builtinRules = []Rule{
 	{
 		// 放宽 CORS: 把抓到的接口拉进自己的页面里调试
 		ID:      "builtin-cors",
-		Enabled: true,
+		Enabled: false,
 		Type:    TypeHeader,
 		Match:   Match{},
 		Header: &HeaderMut{
@@ -68,7 +68,7 @@ var builtinRules = []Rule{
 	{
 		// 摘掉 CSP / X-Frame-Options: 抓到的响应能嵌进 iframe 自审
 		ID:      "builtin-strip-csp",
-		Enabled: true,
+		Enabled: false,
 		Type:    TypeHeader,
 		Match:   Match{},
 		Header: &HeaderMut{
@@ -80,7 +80,7 @@ var builtinRules = []Rule{
 	// ---- 高亮: 138 条流量里一眼分出主次 ----
 	{
 		ID:      "builtin-hl-api",
-		Enabled: true,
+		Enabled: false,
 		Type:    TypeHighlight,
 		Match:   Match{Path: "^/api/"},
 		Highlight: &Highlight{
@@ -90,7 +90,7 @@ var builtinRules = []Rule{
 	},
 	{
 		ID:      "builtin-hl-telemetry-clarity",
-		Enabled: true,
+		Enabled: false,
 		Type:    TypeHighlight,
 		Match:   Match{Host: "*.clarity.ms"},
 		Highlight: &Highlight{
@@ -100,7 +100,7 @@ var builtinRules = []Rule{
 	},
 	{
 		ID:      "builtin-hl-telemetry-ga",
-		Enabled: true,
+		Enabled: false,
 		Type:    TypeHighlight,
 		Match:   Match{Host: "*.google-analytics.com"},
 		Highlight: &Highlight{
@@ -110,7 +110,7 @@ var builtinRules = []Rule{
 	},
 	{
 		ID:      "builtin-hl-telemetry-gtm",
-		Enabled: true,
+		Enabled: false,
 		Type:    TypeHighlight,
 		Match:   Match{Host: "*.googletagmanager.com"},
 		Highlight: &Highlight{
@@ -120,7 +120,7 @@ var builtinRules = []Rule{
 	},
 	{
 		ID:      "builtin-hl-telemetry-dc",
-		Enabled: true,
+		Enabled: false,
 		Type:    TypeHighlight,
 		Match:   Match{Host: "*.doubleclick.net"},
 		Highlight: &Highlight{
@@ -130,7 +130,7 @@ var builtinRules = []Rule{
 	},
 	{
 		ID:      "builtin-hl-static",
-		Enabled: true,
+		Enabled: false,
 		Type:    TypeHighlight,
 		Match:   Match{Path: `\.(js|mjs|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|map)(\?|$)`},
 		Highlight: &Highlight{

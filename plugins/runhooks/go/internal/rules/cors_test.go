@@ -21,16 +21,14 @@ import (
 // OPTIONS 预检又被转发给源站(常见 403/405) -> 只有「部分」请求报错。
 // 期望: 按请求回显 Origin + Allow-Credentials, 预检本地答 204。
 
-func newCORSChain(t *testing.T, mutate func([]rules.Rule) []rules.Rule) *rules.Chain {
+func newCORSChain(t *testing.T) *rules.Chain {
 	t.Helper()
 	c, err := rules.NewChain(t.TempDir())
 	if err != nil {
 		t.Fatalf("NewChain: %v", err)
 	}
-	if mutate != nil {
-		if err := c.Save(mutate(c.List())); err != nil {
-			t.Fatalf("Save: %v", err)
-		}
+	if err := c.SetActiveRules([]string{"builtin-cors", "builtin-strip-csp"}); err != nil {
+		t.Fatalf("SetActiveRules: %v", err)
 	}
 	return c
 }
@@ -53,7 +51,7 @@ func hasVary(h http.Header, token string) bool {
 
 // 带凭证的跨域响应: ACAO 必须回显具体 Origin 而不是 *, 且带 Allow-Credentials。
 func Test_CORS_response_echoesOriginAndCredentials(t *testing.T) {
-	c := newCORSChain(t, nil)
+	c := newCORSChain(t)
 	req := httptest.NewRequest(http.MethodGet, "https://api.example.com/data", nil)
 	req.Header.Set("Origin", "https://app.example.com")
 	req.Header.Set("Cookie", "sid=1")
@@ -81,7 +79,7 @@ func Test_CORS_response_echoesOriginAndCredentials(t *testing.T) {
 
 // 源站本来就正确设置了具体 Origin + 凭证, 不能被代理用 * 覆盖掉。
 func Test_CORS_response_preservesOriginOwnCORS(t *testing.T) {
-	c := newCORSChain(t, nil)
+	c := newCORSChain(t)
 	req := httptest.NewRequest(http.MethodGet, "https://api.example.com/data", nil)
 	req.Header.Set("Origin", "https://app.example.com")
 	resp := corsResp(req)
@@ -101,7 +99,7 @@ func Test_CORS_response_preservesOriginOwnCORS(t *testing.T) {
 
 // 非跨域请求(无 Origin)不应被注入任何 CORS 头, 避免污染同源响应。
 func Test_CORS_response_noOrigin_skipsInjection(t *testing.T) {
-	c := newCORSChain(t, nil)
+	c := newCORSChain(t)
 	req := httptest.NewRequest(http.MethodGet, "https://api.example.com/data", nil)
 	got, _ := c.OnResponse(corsResp(req))
 	for _, k := range []string{"Access-Control-Allow-Origin", "Access-Control-Allow-Credentials"} {
@@ -113,7 +111,7 @@ func Test_CORS_response_noOrigin_skipsInjection(t *testing.T) {
 
 // 预检 OPTIONS 必须本地 204 应答, 回显请求的方法/头/私有网络标志, 不再转发源站。
 func Test_CORS_preflight_answersLocally(t *testing.T) {
-	c := newCORSChain(t, nil)
+	c := newCORSChain(t)
 	req := httptest.NewRequest(http.MethodOptions, "https://api.example.com/data", nil)
 	req.Header.Set("Origin", "https://app.example.com")
 	req.Header.Set("Access-Control-Request-Method", "PUT")
@@ -150,16 +148,12 @@ func Test_CORS_preflight_answersLocally(t *testing.T) {
 	}
 }
 
-// 用户在面板里停用 builtin-cors 后, 预检应照常转发(不做本地应答)。
+// 启用需求组不再选中 builtin-cors 后，预检应照常转发（不做本地应答）。
 func Test_CORS_preflight_disabled_whenRuleOff(t *testing.T) {
-	c := newCORSChain(t, func(rs []rules.Rule) []rules.Rule {
-		for i := range rs {
-			if rs[i].ID == "builtin-cors" {
-				rs[i].Enabled = false
-			}
-		}
-		return rs
-	})
+	c := newCORSChain(t)
+	if err := c.SetActiveRules([]string{"builtin-strip-csp"}); err != nil {
+		t.Fatal(err)
+	}
 	req := httptest.NewRequest(http.MethodOptions, "https://api.example.com/data", nil)
 	req.Header.Set("Origin", "https://app.example.com")
 	req.Header.Set("Access-Control-Request-Method", "PUT")
@@ -172,7 +166,7 @@ func Test_CORS_preflight_disabled_whenRuleOff(t *testing.T) {
 
 // 无 Origin 的普通 OPTIONS 不应被误判成预检短路。
 func Test_CORS_preflight_noOrigin_notShortCircuited(t *testing.T) {
-	c := newCORSChain(t, nil)
+	c := newCORSChain(t)
 	req := httptest.NewRequest(http.MethodOptions, "https://api.example.com/data", nil)
 	req.Header.Set("Access-Control-Request-Method", "PUT")
 

@@ -63,7 +63,7 @@ const inputCls =
 const labelCls = "mb-1 block text-[11px] font-medium text-muted-foreground"
 
 function emptyRule(): Rule {
-  return { id: "", enabled: true, type: "body_replace", match: {} }
+  return { id: "", enabled: false, type: "body_replace", match: {} }
 }
 
 /* 列表里的一行摘要 */
@@ -157,7 +157,7 @@ const IMPORT_TEMPLATES: { name: string; text: string }[] = [
   {
     name: "外部导出包示例",
     text: JSON.stringify({
-      name: "示例分组", enabled: true,
+      name: "示例分组", enabled: false,
       paths: [{
         host: "my.example.cn", method: "ALL",
         regrexPath: "^https?://.*\\.example\\.cn/.*",
@@ -286,27 +286,6 @@ export function RulesPanel() {
     }
   }
 
-  async function toggle(r: Rule) {
-    setBusy(true)
-    setError(null)
-    try {
-      const res = await fetch(apiURL(`/api/rules/${r.id}`), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...r, enabled: !r.enabled }),
-      })
-      if (!res.ok) {
-        setError(await res.text())
-        return
-      }
-      await load()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "切换规则状态失败")
-    } finally {
-      setBusy(false)
-    }
-  }
-
   /* 载入内置规则集(整包替换): 后端 PUT /api/rules */
   async function loadBuiltin() {
     if (!window.confirm("载入内置规则将整包替换当前规则, 继续?")) return
@@ -364,7 +343,7 @@ export function RulesPanel() {
       setError("请填写域名(支持 * 通配, 如 *.example.com)")
       return
     }
-    const base: Rule = { id: "", enabled: true, type: "host_block", match: { host } }
+    const base: Rule = { id: "", enabled: false, type: "host_block", match: { host } }
     let rule: Rule
     switch (qAction) {
       case "block":
@@ -376,7 +355,7 @@ export function RulesPanel() {
           return
         }
         rule = {
-          id: "", enabled: true, type: "body_replace", match: { host },
+          id: "", enabled: false, type: "body_replace", match: { host },
           body_replace: { phase: "response", from: qFrom, to: qTo, regex: qRegex },
         }
         break
@@ -386,25 +365,25 @@ export function RulesPanel() {
           return
         }
         rule = {
-          id: "", enabled: true, type: "header", match: { host },
+          id: "", enabled: false, type: "header", match: { host },
           header: { phase: "response", set: { [qHeader.trim()]: qValue } },
         }
         break
       case "cors":
         rule = {
-          id: "", enabled: true, type: "header", match: { host },
+          id: "", enabled: false, type: "header", match: { host },
           header: { phase: "response", set: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" } },
         }
         break
       case "nocsp":
         rule = {
-          id: "", enabled: true, type: "header", match: { host },
+          id: "", enabled: false, type: "header", match: { host },
           header: { phase: "response", remove: ["Content-Security-Policy"] },
         }
         break
       default:
         rule = {
-          id: "", enabled: true, type: "highlight", match: { host },
+          id: "", enabled: false, type: "highlight", match: { host },
           highlight: { color: "#f59e0b", label: qLabel || "标记" },
         }
     }
@@ -631,19 +610,6 @@ export function RulesPanel() {
                   <span className="text-[10px] text-muted-foreground">由订阅管理</span>
                 ) : (
                   <>
-                    <button
-                      title={r.enabled ? "停用" : "启用"}
-                      className="h-4 w-7 rounded-full border border-border p-0.5 transition-colors"
-                      onClick={() => void toggle(r)}
-                      data-testid={`rules-toggle-${r.id}`}
-                    >
-                      <span
-                        className={cn(
-                          "block h-2.5 w-2.5 rounded-full transition-transform",
-                          r.enabled ? "translate-x-3 bg-primary" : "bg-muted-foreground",
-                        )}
-                      />
-                    </button>
                     <Button size="icon-xs" variant="ghost" onClick={() => startEdit(r)} data-testid={`rules-edit-${r.id}`}>
                       <Pencil className="h-3 w-3" />
                     </Button>
@@ -728,15 +694,9 @@ function RuleEditor({
         {typeHint ? <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">{typeHint}</p> : null}
       </div>
 
-      <label className="flex items-center gap-2 text-xs">
-        <input
-          type="checkbox"
-          checked={rule.enabled}
-          onChange={(e) => onChange({ ...rule, enabled: e.target.checked })}
-          data-testid="rules-editor-enabled"
-        />
-        启用该规则
-      </label>
+      <p className="rounded-md border border-border/60 bg-muted/30 px-2 py-1.5 text-[11px] text-muted-foreground">
+        规则默认停用；被启用的需求组选中后才生效，不能在规则编辑器中单独启用。
+      </p>
 
       {/* 匹配条件 */}
       <fieldset className="space-y-2 rounded border border-border/70 p-2">

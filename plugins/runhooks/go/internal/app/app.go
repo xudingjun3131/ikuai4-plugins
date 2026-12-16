@@ -84,6 +84,10 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: rules: %w", err)
 	}
+	// 规则默认全部停用；后续 groupsSources.Apply 仅启用被启用需求组选中的 ID。
+	if err := chain.SetActiveRules(nil); err != nil {
+		return nil, fmt.Errorf("app: rules activation: %w", err)
+	}
 	scr, err := script.NewRunner(cfg.DataDir, cfg.ScriptTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("app: script: %w", err)
@@ -206,7 +210,7 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		scope: scope,
 		// [v1.7.2.2] 需求组设备同步到引流层: -devices-file 就是外壳 devices.json;
 		// rules_on 标记与它同目录, 删除后由外壳 watchdog 幂等重建 iptables。
-		devicesPath:   cfg.DevicesFile,
+		devicesPath: cfg.DevicesFile,
 		rulesFlagPath: func() string {
 			if cfg.DevicesFile == "" {
 				return ""

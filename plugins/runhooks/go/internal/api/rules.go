@@ -32,6 +32,8 @@ func rulesCollection(chain *rules.Chain, onChange func()) http.HandlerFunc {
 				http.Error(w, "type required", http.StatusBadRequest)
 				return
 			}
+			// 新建默认停用；只有被启用需求组选中才由组服务激活。
+			rule.Enabled = false
 			list := chain.List()
 			list = append(list, rule)
 			if err := chain.Save(list); err != nil {
@@ -41,7 +43,8 @@ func rulesCollection(chain *rules.Chain, onChange func()) http.HandlerFunc {
 			if onChange != nil {
 				onChange()
 			}
-			writeJSON(w, http.StatusCreated, rule)
+			saved, _ := ruleByID(chain.List(), rule.ID)
+			writeJSON(w, http.StatusCreated, saved)
 		case http.MethodPut:
 			// 载入内置规则集(规则面板「内置规则」按钮): 整包替换当前规则。
 			// 停用/删掉的内置规则想找回来就走这条, 不用重装。
@@ -104,7 +107,8 @@ func rulesItem(chain *rules.Chain, onChange func()) http.HandlerFunc {
 			if onChange != nil {
 				onChange()
 			}
-			writeJSON(w, http.StatusOK, rule)
+			saved, _ := ruleByID(chain.List(), id)
+			writeJSON(w, http.StatusOK, saved)
 		case http.MethodDelete:
 			if idx < 0 {
 				http.Error(w, `{"error":"not_found"}`, http.StatusNotFound)
@@ -125,6 +129,15 @@ func rulesItem(chain *rules.Chain, onChange func()) http.HandlerFunc {
 	}
 }
 
+func ruleByID(list []rules.Rule, id string) (rules.Rule, bool) {
+	for _, r := range list {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return rules.Rule{ID: id}, false
+}
+
 func newID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
@@ -133,7 +146,7 @@ func newID() string {
 
 // [rules-import v1.2.1.0] POST /api/rules/import: 粘贴导入规则文本。
 // body: {"format":"auto"|"json"|"yaml", "text":"..."}；载荷支持单条规则、
-// 裸数组、{"rules":[...]}（与 rules.json 导出一致）。缺 enabled 默认 true，
+// 裸数组、{"rules":[...]}（与 rules.json 导出一致）。缺 enabled 默认 false，
 // 缺 id 自动 imp-<rand>；sub-* id 拒绝（订阅管理层）。
 func rulesImportHandler(chain *rules.Chain, onChange func()) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -167,12 +180,16 @@ func rulesImportHandler(chain *rules.Chain, onChange func()) http.HandlerFunc {
 			onChange()
 		}
 		ids := make([]string, 0, len(parsed))
+		view := make([]rules.Rule, 0, len(parsed))
+		current := chain.List()
 		for _, r := range parsed {
 			ids = append(ids, r.ID)
+			saved, _ := ruleByID(current, r.ID)
+			view = append(view, saved)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok": true, "imported": len(parsed), "replaced": replaced,
-			"appended": appended, "ids": ids, "rules": parsed,
+			"appended": appended, "ids": ids, "rules": view,
 		})
 	}
 }

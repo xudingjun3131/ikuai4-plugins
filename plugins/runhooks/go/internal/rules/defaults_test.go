@@ -20,6 +20,9 @@ func Test_DefaultRules_valid(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, r := range rules.DefaultRules() {
+		if r.Enabled {
+			t.Errorf("%s: 内置规则必须默认停用", r.ID)
+		}
 		if !known[r.Type] {
 			t.Errorf("%s: 未知类型 %q", r.ID, r.Type)
 		}

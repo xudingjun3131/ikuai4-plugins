@@ -143,6 +143,11 @@ type Chain struct {
 	rules   []Rule
 	dataDir string
 	pathRE  map[string]*regexp.Regexp // rule id -> compiled path
+
+	// 需求组是唯一启用源。未调用 SetActiveRules 的独立单测/工具保持旧行为；
+	// 生产 App 启动即传空集合，保证默认全关，再由组服务下发明细。
+	activationManaged bool
+	activeRuleIDs     map[string]bool
 }
 
 // NewChain loads rules.json from dataDir (creates empty if missing).
@@ -174,6 +179,22 @@ func rulesPath(dataDir string) string {
 	return filepath.Join(dataDir, "rules.json")
 }
 
+// SetActiveRules 下发「被启用需求组选中的规则 ID」。集合替换而非增量，
+// 因此禁用组、取消选择都会立即停用对应规则；Reload/SaveSubRules 后仍保持。
+func (c *Chain) SetActiveRules(ids []string) error {
+	active := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			active[id] = true
+		}
+	}
+	c.mu.Lock()
+	c.activationManaged = true
+	c.activeRuleIDs = active
+	c.mu.Unlock()
+	return c.Reload()
+}
+
 // Reload reads rules.json + rules.sub.json from disk.
 func (c *Chain) Reload() error {
 	user, err := loadRulesFile(rulesPath(c.dataDir))
@@ -193,6 +214,18 @@ func (c *Chain) Reload() error {
 		switch all[i].ID {
 		case "builtin-no-cache", "builtin-accept-encoding":
 			all[i].Enabled = false
+		}
+	}
+	c.mu.RLock()
+	managed := c.activationManaged
+	active := make(map[string]bool, len(c.activeRuleIDs))
+	for id, on := range c.activeRuleIDs {
+		active[id] = on
+	}
+	c.mu.RUnlock()
+	if managed {
+		for i := range all {
+			all[i].Enabled = active[all[i].ID]
 		}
 	}
 	re := make(map[string]*regexp.Regexp)

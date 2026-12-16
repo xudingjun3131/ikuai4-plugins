@@ -263,7 +263,7 @@ export function GroupsPanel() {
       kind: "rule", id: r?.id,
       descr: r?.description ?? "",
       json: r ? JSON.stringify(r, null, 2) : JSON.stringify({
-        id, enabled: true, type: "body_replace", description: "",
+        id, enabled: false, type: "body_replace", description: "",
         match: {}, body_replace: { phase: "response", from: "", to: "", regex: true },
       }, null, 2),
     })
