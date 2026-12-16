@@ -82,6 +82,7 @@ type Script struct {
 	Kind     string `json:"kind"`   // response-body|request-header|request-body|echo-response|filter
 	Source   string `json:"source"` // JS 原文(抓取成功时)
 	URL      string `json:"url,omitempty"`
+	Ref      string `json:"ref,omitempty"` // 原始 script-path；相对路径在合并前按声明方 URL 解析
 	FetchErr string `json:"fetch_err,omitempty"`
 	Line     int    `json:"line"`
 }

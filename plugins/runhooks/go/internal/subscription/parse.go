@@ -335,7 +335,7 @@ func parseQuanX(raw string) *Parsed {
 				case strings.HasPrefix(rest, "reject"):
 					p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pattern, Kind: "reject", Value: rest, Line: lineNo, Raw: s})
 				default:
-					p.Scripts = append(p.Scripts, Script{Name: scriptName(rest), Kind: "filter", URL: scriptURL(rest), Line: lineNo})
+					p.Scripts = append(p.Scripts, newScript(rest, "filter", lineNo))
 				}
 			} else {
 				p.skip(s, lineNo, "filter_local 行格式不识别")
@@ -391,7 +391,7 @@ func (p *Parsed) parseRewriteLine(s string, lineNo int) {
 		p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pattern, Kind: "redirect", Value: action + " " + value, Line: lineNo, Raw: s})
 	case "script-response-body", "script-request-body", "script-response-header", "script-request-header", "script-echo-response", "script-analyze-response", "script-request-done", "script-response-done":
 		// 同时记 Script(内容)与 Rewrite(带 pattern, 供转换时生成 URL 守卫)
-		p.Scripts = append(p.Scripts, Script{Name: scriptName(value), Kind: strings.TrimPrefix(action, "script-"), URL: scriptURL(value), Line: lineNo})
+		p.Scripts = append(p.Scripts, newScript(value, strings.TrimPrefix(action, "script-"), lineNo))
 		p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pattern, Kind: action, Value: strings.TrimSpace(value), Line: lineNo, Raw: s})
 	case "header", "request-header":
 		p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pattern, Kind: "request-header", Value: value, Line: lineNo, Raw: s})
@@ -480,6 +480,10 @@ func scriptURL(ref string) string {
 	return ""
 }
 
+func newScript(ref, kind string, line int) Script {
+	return Script{Name: scriptName(ref), Kind: kind, URL: scriptURL(ref), Ref: strings.TrimSpace(ref), Line: line}
+}
+
 // ---- Surge ----
 
 func parseSurge(raw string) *Parsed {
@@ -546,7 +550,7 @@ func parseSurge(raw string) *Parsed {
 				// (与 QuanX 的 name = type=http-response,pattern=...,script-path=... 并列)
 			} else if pat, sp, kind, ok := surgeScriptLine(s); ok {
 				p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: "script-" + kind, Value: sp, Line: lineNo, Raw: s})
-				p.Scripts = append(p.Scripts, Script{Name: scriptName(sp), Kind: kind, URL: scriptURL(sp), Line: lineNo})
+				p.Scripts = append(p.Scripts, newScript(sp, kind, lineNo))
 			} else if _, v, ok2 := strings.Cut(s, "="); ok2 {
 				// name = type=http-response,pattern=^...,script-path=xxx.js,requires-body=true
 				kv := map[string]string{}
@@ -577,7 +581,7 @@ func parseSurge(raw string) *Parsed {
 					pat = ".*"
 				}
 				p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: "script-" + kind, Value: sp, Line: lineNo, Raw: s})
-				p.Scripts = append(p.Scripts, Script{Name: scriptName(sp), Kind: kind, URL: scriptURL(sp), Line: lineNo})
+				p.Scripts = append(p.Scripts, newScript(sp, kind, lineNo))
 			} else {
 				p.skip(s, lineNo, "Script 段格式不识别")
 			}
@@ -734,7 +738,7 @@ func (p *Parsed) listRewrite(s string, lineNo int) bool {
 			p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: "reject", Value: act, Line: lineNo, Raw: s})
 		case strings.HasPrefix(act, "script-"):
 			p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: act, Value: val, Line: lineNo, Raw: s})
-			p.Scripts = append(p.Scripts, Script{Name: scriptName(val), Kind: strings.TrimPrefix(act, "script-"), URL: scriptURL(val), Line: lineNo})
+			p.Scripts = append(p.Scripts, newScript(val, strings.TrimPrefix(act, "script-"), lineNo))
 		case act == "302", act == "301", act == "307":
 			p.Rewrites = append(p.Rewrites, Rewrite{Pattern: pat, Kind: "redirect", Value: act + " " + val, Line: lineNo, Raw: s})
 		default:

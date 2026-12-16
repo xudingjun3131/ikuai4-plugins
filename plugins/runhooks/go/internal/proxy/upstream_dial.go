@@ -3,8 +3,10 @@ package proxy
 import (
 	"context"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
+	"sync"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -86,4 +88,70 @@ func tcpReachable(host string, timeout time.Duration) bool {
 	}
 	_ = c.Close()
 	return true
+}
+
+// NewUpstreamHTTPClient 给订阅主源、remote ref 与二级脚本共用的 HTTP 出口。
+// 与 DiscoverBypassUpstream 的启动时一次探测不同，这里按短周期重新探测，
+// OpenClash 后启动/重启后会自动恢复 SOCKS，不会永久固定在直连或代理分支。
+// SOCKS 失败才回退直连；Proxy=nil 防止环境 HTTP_PROXY 覆盖这条明确链路。
+// 使用默认 Transport 的 clone，保留 HTTP/2、连接池与系统 CA 校验。
+func NewUpstreamHTTPClient(timeout time.Duration, logf func(string, ...any)) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	raw := os.Getenv("RUNHOOKS_BYPASS_PROXY")
+	if raw == "none" || raw == "direct" {
+		return &http.Client{Transport: tr, Timeout: timeout}
+	}
+	if raw == "" {
+		raw = "socks5://" + defaultBypassProxy
+	}
+	d, host, err := socks5Dialer(raw)
+	if err != nil {
+		if logf != nil {
+			logf("subscription upstream %q 配置无效: %v, 使用直连", raw, err)
+		}
+		return &http.Client{Transport: tr, Timeout: timeout}
+	}
+	direct := &net.Dialer{Timeout: 10 * time.Second}
+	var mu sync.Mutex
+	var nextProbe time.Time
+	var reachable bool
+	lastState := 0 // 0=未知, 1=可达, 2=不可达；只在状态变化时记日志
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		mu.Lock()
+		now := time.Now()
+		if !now.Before(nextProbe) {
+			reachable = tcpReachable(host, 350*time.Millisecond)
+			nextProbe = now.Add(2 * time.Second)
+			state := 2
+			if reachable {
+				state = 1
+			}
+			if logf != nil && state != lastState {
+				if reachable {
+					logf("subscription upstream %s 可达, 订阅请求优先经 OpenClash SOCKS5", host)
+				} else {
+					logf("subscription upstream %s 暂不可达, 回退直连并持续重探", host)
+				}
+				lastState = state
+			}
+		}
+		useSOCKS := reachable
+		mu.Unlock()
+		if useSOCKS {
+			conn, err := d(ctx, network, addr)
+			if err == nil {
+				return conn, nil
+			}
+			// 立刻使缓存失效，下个请求可重探；当前请求仍给直连一次机会。
+			mu.Lock()
+			nextProbe = time.Time{}
+			mu.Unlock()
+			if logf != nil {
+				logf("subscription upstream %s 拨号 %s 失败: %v, 回退直连", host, addr, err)
+			}
+		}
+		return direct.DialContext(ctx, network, addr)
+	}
+	return &http.Client{Transport: tr, Timeout: timeout}
 }

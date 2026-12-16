@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -16,12 +18,17 @@ import (
 // 并把客户端请求的目标地址记下来用于断言。
 func startSocks5Stub(t *testing.T) (addr string, gotTarget chan string) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	return startSocks5StubAt(t, "127.0.0.1:0")
+}
+
+func startSocks5StubAt(t *testing.T, addr string) (string, chan string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	gotTarget = make(chan string, 4)
+	gotTarget := make(chan string, 4)
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -201,5 +208,85 @@ func TestDiscoverReachableEnabled(t *testing.T) {
 	t.Setenv("RUNHOOKS_BYPASS_PROXY", "socks5://"+ln.Addr().String())
 	if d := DiscoverBypassUpstream(nil); d == nil {
 		t.Error("端口可达时应启用 socks5 拨号器")
+	}
+}
+
+// OpenClash 后启动时，订阅 client 必须从直连自动恢复到 SOCKS，而非启动时一次定死。
+func TestUpstreamHTTPClientLateSocksRecovery(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	socksAddr := ln.Addr().String()
+	_ = ln.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("subscription-ok"))
+	}))
+	defer origin.Close()
+	t.Setenv("RUNHOOKS_BYPASS_PROXY", "socks5://"+socksAddr)
+	client := NewUpstreamHTTPClient(4*time.Second, nil)
+	// 初始 SOCKS 不存在，直连成功。
+	resp, err := client.Get(origin.URL)
+	if err != nil {
+		t.Fatalf("初始直连失败: %v", err)
+	}
+	_ = resp.Body.Close()
+	// OpenClash 后出现，超过短重探周期后必须实际经 SOCKS 到达同一源站。
+	_, gotTarget := startSocks5StubAt(t, socksAddr)
+	time.Sleep(2100 * time.Millisecond)
+	resp, err = client.Get(origin.URL)
+	if err != nil {
+		t.Fatalf("SOCKS 恢复后的请求失败: %v", err)
+	}
+	_ = resp.Body.Close()
+	select {
+	case got := <-gotTarget:
+		if got != origin.Listener.Addr().String() {
+			t.Errorf("SOCKS target=%s want %s", got, origin.Listener.Addr())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OpenClash 后启动但请求仍未经过 SOCKS")
+	}
+}
+
+// HTTP 域名必须原样交给 SOCKS(ATYP=DOMAIN)，不能先在 NetLoom 本地解析成 IP。
+func TestUpstreamHTTPClientPreservesDomain(t *testing.T) {
+	socksAddr, gotTarget := startSocks5Stub(t)
+	t.Setenv("RUNHOOKS_BYPASS_PROXY", "socks5://"+socksAddr)
+	client := NewUpstreamHTTPClient(time.Second, nil)
+	tr := client.Transport.(*http.Transport)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		conn, err := tr.DialContext(ctx, "tcp", "subscription.invalid:80")
+		if conn != nil {
+			_ = conn.Close()
+		}
+		done <- err
+	}()
+	select {
+	case got := <-gotTarget:
+		if got != "subscription.invalid:80" {
+			t.Errorf("SOCKS target=%q, 域名被提前解析或改写", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SOCKS 未收到域名目标")
+	}
+	cancel()
+	<-done
+}
+
+// 代理 egress 不能为求订阅成功而关闭系统 TLS 校验。
+func TestUpstreamHTTPClientKeepsTLSVerification(t *testing.T) {
+	t.Setenv("RUNHOOKS_BYPASS_PROXY", "direct")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	client := NewUpstreamHTTPClient(2*time.Second, nil)
+	resp, err := client.Get(srv.URL)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("不可信测试 CA 必须仍校验失败")
 	}
 }

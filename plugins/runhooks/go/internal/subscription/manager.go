@@ -73,12 +73,14 @@ func NewManager(dataDir string, scope *proxy.ScopeStore, chain *rules.Chain, gal
 		log = slog.Default()
 	}
 	m := &Manager{
-		dataDir:  filepath.Join(dataDir, "subscriptions"),
-		scope:    scope,
-		chain:    chain,
-		gallery:  gallery,
-		log:      log,
-		client:   &http.Client{Timeout: 30 * time.Second},
+		dataDir: filepath.Join(dataDir, "subscriptions"),
+		scope:   scope,
+		chain:   chain,
+		gallery: gallery,
+		log:     log,
+		client: proxy.NewUpstreamHTTPClient(30*time.Second, func(f string, a ...any) {
+			log.Info(fmt.Sprintf(f, a...))
+		}),
 		fetchSem: make(chan struct{}, maxConcurrentFetches),
 		stopCh:   make(chan struct{}),
 	}
@@ -451,6 +453,7 @@ func (m *Manager) Update(id string) error {
 		return err
 	}
 	p := Parse(string(raw), sub.Format)
+	resolveScriptURLs(p, urlStr)
 	// 展开 QX 主配置 [filter_remote]/[rewrite_remote] 引用的远程规则/重写(有界并发)
 	m.expandRemoteRefsCtx(ctx, p, urlStr)
 	// 抓取订阅引用的脚本(相对路径按订阅 URL 所在目录解析, 有界并发)
@@ -786,6 +789,8 @@ func (m *Manager) expandRemoteRefsCtx(ctx context.Context, p *Parsed, subURL str
 				continue
 			}
 			sub := Parse(string(r.raw), FormatAuto)
+			// 二级配置里的相对 script-path 属于它自己的 URL，不是主订阅 URL。
+			resolveScriptURLs(sub, r.task.target)
 			if isRejectPolicy(r.task.ref.ForcePolicy) {
 				for i := range sub.Rules {
 					sub.Rules[i].Policy = "REJECT"
@@ -806,6 +811,37 @@ func (m *Manager) expandRemoteRefsCtx(ctx context.Context, p *Parsed, subURL str
 			break
 		}
 		queue = next
+	}
+}
+
+// resolveScriptURLs 在每次 Parse 后、跨资源合并前，把相对 script-path 按
+// 「声明它的那份配置」解析成绝对 URL。旧快照没有 Ref 时保留 Name 兜底。
+func resolveScriptURLs(p *Parsed, sourceURL string) {
+	base, err := url.Parse(sourceURL)
+	if err != nil {
+		return
+	}
+	for i := range p.Scripts {
+		sc := &p.Scripts[i]
+		if strings.HasPrefix(sc.URL, "http://") || strings.HasPrefix(sc.URL, "https://") {
+			continue
+		}
+		refText := sc.Ref
+		if refText == "" {
+			refText = sc.URL
+		}
+		if refText == "" {
+			refText = sc.Name
+		}
+		if refText == "" {
+			continue
+		}
+		ref, err := url.Parse(refText)
+		if err != nil {
+			sc.FetchErr = "脚本地址无法解析: " + err.Error()
+			continue
+		}
+		sc.URL = base.ResolveReference(ref).String()
 	}
 }
 
@@ -833,8 +869,12 @@ func (m *Manager) fetchScriptsCtx(ctx context.Context, p *Parsed, subURL string)
 		}
 		target := sc.URL
 		if target == "" {
-			// 相对路径: 拼到订阅 conf 所在目录
-			ref, err := url.Parse(sc.Name)
+			// 兼容旧 parsed.json：新版已在每次 Parse 后解析为绝对 URL。
+			refText := sc.Ref
+			if refText == "" {
+				refText = sc.Name
+			}
+			ref, err := url.Parse(refText)
 			if err != nil {
 				sc.FetchErr = "文件名无法解析"
 				continue
