@@ -209,19 +209,21 @@ __engine_paused()
 	return 0
 }
 
-# 把记录层暂停态对齐抓包总开关, 并回读强校验(不静默相信 PUT 的结果)
+# 抓包总开关只负责「关闭时强制暂停记录」；开启时不得覆盖用户的
+# 「只代理 / 记录」选择。后者由引擎 capture_paused.json 独立持久化。
 __align_capture_pause()
 {
-	local want=true cur i on msg
-	[ -f $CAPTURE_FLAG ] && want=false
-	[ "$want" = "false" ] && on=1 || on=0
+	# 抓包开启 ≠ 必须记录：转发、规则与脚本改写和是否保存会话是两个维度。
+	[ -f $CAPTURE_FLAG ] && return 0
+
+	local want=true cur i on=0 msg
 	for i in 1 2 3; do
 		__engine_capture $on
 		cur=$(__engine_paused)
 		[ "$cur" = "$want" ] && return 0
 		sleep 1
 	done
-	msg="警告: 引擎记录层暂停态未对齐总开关(期望 paused=$want, 实际=${cur:-无响应})"
+	msg="警告: 抓包关闭后记录层仍未暂停(期望 paused=$want, 实际=${cur:-无响应})"
 	echo "$msg"
 	echo "$msg" >> $LOGDIR/runhooks.log 2>/dev/null
 	return 1
