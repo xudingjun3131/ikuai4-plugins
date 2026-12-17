@@ -50,6 +50,8 @@ func (a *App) startWatchdogTicker() {
 			if reconcileTicks >= 30 {
 				reconcileTicks = 0
 				// WAN/节点启动慢或自检暂时失败不能永久停用；每分钟对账一次。
+				// LAN 接管仅重试此前自动 apply 失败，人工 remove 不会复活。
+				a.retryTrafficTakeover()
 				// ensureSelfProxy 内部仅在真实 OUTPUT 跳链缺失时重下发。
 				a.ensureSelfProxy()
 			}

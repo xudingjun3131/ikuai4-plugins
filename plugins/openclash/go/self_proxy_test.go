@@ -116,16 +116,24 @@ func TestSelfProxy_StatePathAlignment(t *testing.T) {
 	}
 }
 
-// [v1.0.34] 默认启用、用户关闭跨重启保持、重新开启删除 disabled 标记。
-// 运行态 state 与启用偏好分离：watchdog/停机撤规则不能把用户偏好悄悄改掉。
+// [v1.0.34.2] 默认关闭；只有用户明确授权才可自动恢复，防止升级隐式改变 DDNS 出口。
 func TestSelfProxy_EnablePreference(t *testing.T) {
 	dir := t.TempDir()
 	a := &App{DataDir: dir}
-	if !selfProxyEnabled(a) {
-		t.Fatal("旧版无 disabled 文件时必须默认启用，避免升级后功能仍不激活")
+	if selfProxyEnabled(a) {
+		t.Fatal("无 enabled 授权文件时必须默认关闭，禁止升级自动接管")
 	}
 	if err := os.WriteFile(selfStatePath(a), []byte("mode=fakeip-selective\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if err := setSelfProxyEnabled(a, true); err != nil {
+		t.Fatal(err)
+	}
+	if !selfProxyEnabled(a) {
+		t.Fatal("用户明确授权后才可自动恢复")
+	}
+	if _, err := os.Stat(selfDisabledPath(a)); !os.IsNotExist(err) {
+		t.Fatalf("授权后必须删除 disabled 文件: %v", err)
 	}
 	if err := setSelfProxyEnabled(a, false); err != nil {
 		t.Fatal(err)
@@ -133,16 +141,10 @@ func TestSelfProxy_EnablePreference(t *testing.T) {
 	if selfProxyEnabled(a) {
 		t.Fatal("用户关闭后应持久化为 disabled")
 	}
+	if _, err := os.Stat(selfEnabledPath(a)); !os.IsNotExist(err) {
+		t.Fatalf("关闭必须删除 enabled 授权文件: %v", err)
+	}
 	if _, err := os.Stat(selfStatePath(a)); err != nil {
 		t.Fatalf("切换启用偏好不应擅自删运行态 state: %v", err)
-	}
-	if err := setSelfProxyEnabled(a, true); err != nil {
-		t.Fatal(err)
-	}
-	if !selfProxyEnabled(a) {
-		t.Fatal("重新开启后应恢复 enabled")
-	}
-	if _, err := os.Stat(selfDisabledPath(a)); !os.IsNotExist(err) {
-		t.Fatalf("重新开启必须删除 disabled 文件: %v", err)
 	}
 }

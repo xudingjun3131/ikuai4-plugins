@@ -203,15 +203,15 @@
     </div>
     <div class="card" data-testid="self-proxy-card">
       <h2>设备自身代理（iKuai / NetLoom / 插件源）</h2>
-      <p class="hint">默认开启，让固件软件源刷新、OpenClash/NetLoom 订阅及其远程脚本都经 mihomo 分流。只接管 fake-ip 目标段，国内 DIRECT 与境外代理均可用；不改动上面的 LAN 透明规则。</p>
+      <p class="hint">默认不接管，需手动授权开启。开启后固件软件源、OpenClash/NetLoom 订阅可经 mihomo 分流；只接管 fake-ip 目标段。iKuai 原生 DDNS 的公网 IP 探测与更新域始终直连，避免把代理出口写成 DDNS 记录。</p>
       <div class="grid">
-        <div class="kv"><div class="k">启用偏好</div><div class="v" data-testid="self-proxy-enabled">{{ tp.self && tp.self.enabled===false ? '已关闭（重启保持）' : '已开启（默认）' }}</div></div>
+        <div class="kv"><div class="k">启用偏好</div><div class="v" data-testid="self-proxy-enabled">{{ tp.self && tp.self.enabled===true ? '已授权开启（重启保持）' : '已关闭（默认不接管）' }}</div></div>
         <div class="kv"><div class="k">运行状态</div><div class="v" data-testid="self-proxy-active">{{ tp.self && tp.self.active ? '已生效' : '未生效' }}</div></div>
         <div class="kv"><div class="k">模式</div><div class="v">{{ (tp.self && tp.self.mode) || 'fakeip-selective' }}</div></div>
         <div class="kv"><div class="k">OUTPUT 跳链</div><div class="v">{{ (tp.self && tp.self.output_jumps) || 0 }}</div></div>
       </div>
       <div class="row" style="margin-top:16px">
-        <button class="btn primary" data-testid="self-proxy-apply" :disabled="tpBusy" @click="tpAct('self-apply')">开启并自检</button>
+        <button class="btn primary" data-testid="self-proxy-apply" :disabled="tpBusy" @click="tpAct('self-apply')">授权开启并自检</button>
         <button class="btn danger" data-testid="self-proxy-remove" :disabled="tpBusy" @click="tpAct('self-remove')">关闭并撤除</button>
         <button class="btn" data-testid="self-proxy-refresh" @click="loadTp">刷新自身代理状态</button>
       </div>

@@ -25,23 +25,31 @@ import (
 
 const selfStateName = "transparent.self.state"
 const selfDisabledName = "self-proxy.disabled"
+const selfEnabledName = "self-proxy.enabled"
 
 func selfStatePath(a *App) string    { return filepath.Join(a.DataDir, selfStateName) }
 func selfDisabledPath(a *App) string { return filepath.Join(a.DataDir, selfDisabledName) }
+func selfEnabledPath(a *App) string  { return filepath.Join(a.DataDir, selfEnabledName) }
 
-// 设备自身代理默认开启；只有用户明确点「关闭设备自身代理」才写 disabled 标记。
-// 这样从旧版升级后无需人工再点一次，重启/升级也不会退回「功能存在但未激活」。
+// 设备自身代理默认关闭，必须由用户明确授权。1.0.34.x 曾默认开启，可能在升级
+// 时改变 DDNS 出口，属于不可接受的隐式网络变更；只有 enabled 文件才可自动恢复。
 func selfProxyEnabled(a *App) bool {
-	_, err := os.Stat(selfDisabledPath(a))
-	return os.IsNotExist(err)
+	_, err := os.Stat(selfEnabledPath(a))
+	return err == nil
 }
 
 func setSelfProxyEnabled(a *App, enabled bool) error {
 	if enabled {
+		if err := os.WriteFile(selfEnabledPath(a), []byte("enabled by user\n"), 0o600); err != nil {
+			return err
+		}
 		if err := os.Remove(selfDisabledPath(a)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
+	}
+	if err := os.Remove(selfEnabledPath(a)); err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	return os.WriteFile(selfDisabledPath(a), []byte("disabled by user\n"), 0o600)
 }

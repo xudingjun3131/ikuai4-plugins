@@ -16,6 +16,39 @@ type selfDNSBefore struct {
 	Mode   string `json:"mode"`
 }
 
+// iKuai 原生 ddns.sh 的公网 IP 探测与记录更新端点。它们必须返回真实 IP 并
+// 直接访问，不能经 fake-ip/代理出口，否则会把代理节点 IP 写成 DDNS 记录。
+var selfDDNSHosts = []string{
+	"ns1.dnspod.net",
+	"members.3322.org",
+	"ddns.oray.com",
+	"dnsapi.cn",
+	"dns.aliyuncs.com",
+	"iam.myhuaweicloud.com",
+	"dns.myhuaweicloud.com",
+	"api.cloudflare.com",
+}
+
+func ensureSelfDDNSFilters(d map[string]any) bool {
+	old, _ := d["fake-ip-filter"].([]any)
+	seen := make(map[string]bool, len(old)+len(selfDDNSHosts))
+	for _, v := range old {
+		seen[fmt.Sprint(v)] = true
+	}
+	changed := false
+	for _, host := range selfDDNSHosts {
+		if !seen[host] {
+			old = append(old, host)
+			seen[host] = true
+			changed = true
+		}
+	}
+	if changed {
+		d["fake-ip-filter"] = old
+	}
+	return changed
+}
+
 func selfDNSBeforePath(a *App) string { return filepath.Join(a.DataDir, selfDNSBeforeName) }
 
 // ensureSelfProxyDNS 只在自身代理确实需要时把 redir-host 切为 fake-ip。
@@ -34,20 +67,29 @@ func (a *App) ensureSelfProxyDNS() error {
 	}
 	enable, _ := d["enable"].(bool)
 	mode, _ := d["enhanced-mode"].(string)
-	if enable && mode == "fake-ip" {
+	needModeSwitch := !(enable && mode == "fake-ip")
+	if needModeSwitch {
+		before, _ := json.Marshal(selfDNSBefore{Enable: enable, Mode: mode})
+		tmp := selfDNSBeforePath(a) + ".tmp"
+		if err := os.WriteFile(tmp, before, 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, selfDNSBeforePath(a)); err != nil {
+			return err
+		}
+		d["enable"] = true
+		d["enhanced-mode"] = "fake-ip"
+	}
+	dnsBefore, _ := yaml.Marshal(d)
+	sanitizeDNSMap(d, cfg)
+	dnsAfter, _ := yaml.Marshal(d)
+	changed := string(dnsBefore) != string(dnsAfter)
+	if ensureSelfDDNSFilters(d) {
+		changed = true
+	}
+	if !needModeSwitch && !changed {
 		return nil
 	}
-	before, _ := json.Marshal(selfDNSBefore{Enable: enable, Mode: mode})
-	tmp := selfDNSBeforePath(a) + ".tmp"
-	if err := os.WriteFile(tmp, before, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, selfDNSBeforePath(a)); err != nil {
-		return err
-	}
-	d["enable"] = true
-	d["enhanced-mode"] = "fake-ip"
-	sanitizeDNSMap(d, cfg)
 	out, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err
@@ -56,7 +98,11 @@ func (a *App) ensureSelfProxyDNS() error {
 		return fmt.Errorf("切换 fake-ip 并热重载失败: %w", err)
 	}
 	if a.Log != nil {
-		a.Log.Printf("[self-proxy] DNS 已从 enable=%v mode=%s 切到 fake-ip（关闭/失败可恢复）", enable, mode)
+		if needModeSwitch {
+			a.Log.Printf("[self-proxy] DNS 已从 enable=%v mode=%s 切到 fake-ip（关闭/失败可恢复）", enable, mode)
+		} else {
+			a.Log.Printf("[self-proxy] fake-ip 保持不变，已补齐 DDNS 直连过滤")
+		}
 	}
 	return nil
 }

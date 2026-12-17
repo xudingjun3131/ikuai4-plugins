@@ -1,5 +1,5 @@
 #!/bin/bash
-# OpenClash v1.0.34.0 · 设备自身流量代理（fake-ip 目标选择性 REDIRECT）
+# OpenClash v1.0.34.2 · 设备自身流量代理（fake-ip 目标选择性 REDIRECT）
 # 由 transparent.sh 的 self-* 动作转发调用（Go 引擎 /api/transparent 动作白名单）。
 # stdout 只输出一行 JSON；诊断写 $LOG，不写 stderr。
 #
@@ -25,8 +25,8 @@
 #   3) 运行时自检 + 自动撤除: apply 返回 pending 后由 Go 侧从引擎进程发起
 #      HTTPS 自检(默认境外目标), 失败立即 self-remove; watchdog 失联 3 tick 撤除。
 #   4) 一键回退: self-remove 幂等, 只撤 OUTPUT 跳链/本链/state, 不碰 PREROUTING。
-# v1.0.34 起默认启用并在引擎/内核启动后自动恢复；只有用户显式关闭才写
-# self-proxy.disabled。watchdog/临时停机只撤运行规则，不改这个启用偏好。
+# v1.0.34.2 起默认不接管；只有用户明确授权写 self-proxy.enabled 才自动恢复。
+# DDNS 公网 IP 探测/更新域在 fake-ip-filter 中始终直连，防止代理出口写入域名。
 set -u
 
 OC_DATA_DIR="${OC_DATA_DIR:-${EXT_PLUGIN_CONFIG_DIR:-/tmp}/openclash}"

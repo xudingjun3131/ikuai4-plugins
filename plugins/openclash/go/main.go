@@ -74,6 +74,9 @@ type App struct {
 	writeMu sync.Mutex
 	// [v1.0.34] 自身代理启动恢复 / 手动下发 / 停机清理串行化。
 	selfMu sync.Mutex
+	// [v1.0.34.3] LAN 接管自动下发失败后的有限重试；人工 remove 会清除。
+	takeoverMu    sync.Mutex
+	takeoverRetry bool
 }
 
 func main() {
@@ -158,7 +161,7 @@ func main() {
 				logger.Printf("dns defaults reload: %v", err)
 			}
 			go app.syncTrafficTakeover(tunEnabledFromConfig(dd))
-			// v1.0.34: 默认开启设备自身代理；用户显式关闭时不自动接管。
+			// v1.0.34.2: 自身代理默认关闭；只有用户明确授权后才自动恢复。
 			// 每次启动都重下发，覆盖「state 还在但重启后 iptables 已清空」。
 			go app.ensureSelfProxy()
 		}

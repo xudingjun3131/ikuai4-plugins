@@ -857,7 +857,14 @@ func (a *App) hTransparentPost(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, m)
 		return
 	}
+	if req.Action == "remove" {
+		// 人工关闭具有最终决定权，清掉自动 apply 失败留下的重试。
+		a.clearTrafficTakeoverRetry()
+	}
 	m, err := a.runTransparent(req.Action)
+	if req.Action == "apply" {
+		a.noteTrafficTakeoverResult(false, err)
+	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return

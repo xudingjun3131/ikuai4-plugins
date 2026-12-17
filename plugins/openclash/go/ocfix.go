@@ -238,14 +238,42 @@ func (a *App) syncTrafficTakeover(tunEnabled bool) {
 		action = "remove"
 	}
 	res, err := a.runTransparent(action)
+	a.noteTrafficTakeoverResult(tunEnabled, err)
 	if err != nil {
 		if a.Log != nil {
-			a.Log.Printf("traffic-takeover %s failed: %v", action, err)
+			a.Log.Printf("traffic-takeover %s failed: %v（将在后台重试）", action, err)
 		}
 		return
 	}
 	if a.Log != nil {
 		a.Log.Printf("traffic-takeover %s: %v", action, res)
+	}
+}
+
+// noteTrafficTakeoverResult 只让「期望自动接管但失败」进入重试。
+// TUN 模式、成功下发都清除；人工 remove 另有 clearTrafficTakeoverRetry，
+// 因此周期任务不会把用户主动关闭的接管重新打开。
+func (a *App) noteTrafficTakeoverResult(tunEnabled bool, err error) {
+	a.takeoverMu.Lock()
+	a.takeoverRetry = !tunEnabled && err != nil
+	a.takeoverMu.Unlock()
+}
+
+func (a *App) clearTrafficTakeoverRetry() {
+	a.takeoverMu.Lock()
+	a.takeoverRetry = false
+	a.takeoverMu.Unlock()
+}
+
+func (a *App) trafficTakeoverRetryPending() bool {
+	a.takeoverMu.Lock()
+	defer a.takeoverMu.Unlock()
+	return a.takeoverRetry
+}
+
+func (a *App) retryTrafficTakeover() {
+	if a.trafficTakeoverRetryPending() && a.Core != nil && a.Core.Running() {
+		a.syncTrafficTakeover(false)
 	}
 }
 
