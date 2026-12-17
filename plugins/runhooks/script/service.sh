@@ -252,6 +252,46 @@ __migrate_data_dir()
 
 # ============ 层1: iptables 规则生成(按维度精确匹配, 幂等) ============
 
+# NetLoom 选中设备必须先于 OpenClash/其他全局 TCP 接管进入本链。
+# 本链只 REDIRECT 选中设备，未命中设备会 RETURN 给后续 OpenClash 链，
+# 因此可确定性地实现「选中设备 NetLoom，未选设备 OpenClash」。
+# 仅检查跳链存在不够：OpenClash apply 会把自身跳链插到 PREROUTING 1，
+# 必须把 NetLoom 跳链移回首位；看门狗每轮校正，避免重启/升级后归属漂移。
+iptables_runtime_ok()
+{
+	# rules_on 只是意向标记；跳链、用户链或选中设备 REDIRECT 任一缺失都要重建。
+	iptables -t nat -C PREROUTING -j RUNHOOKS_REDIRECT 2>/dev/null || return 1
+	iptables -t nat -S RUNHOOKS_REDIRECT >/dev/null 2>&1 || return 1
+	iptables -t mangle -C PREROUTING -j RUNHOOKS_QUIC 2>/dev/null || return 1
+	iptables -t mangle -S RUNHOOKS_QUIC >/dev/null 2>&1 || return 1
+	[ ! -s "$DEVICES_FILE" ] && return 0
+	[ "$(cat "$DEVICES_FILE" 2>/dev/null)" = "[]" ] && return 0
+	iptables -t nat -S RUNHOOKS_REDIRECT 2>/dev/null | grep -q -- '-j REDIRECT' || return 1
+	iptables -t mangle -S RUNHOOKS_QUIC 2>/dev/null | grep -q -- '-j DROP'
+}
+iptables_priority()
+{
+	local first
+	first=$(iptables -t nat -S PREROUTING 2>/dev/null | awk '/^-A PREROUTING /{print;exit}')
+	[ "$first" = "-A PREROUTING -j RUNHOOKS_REDIRECT" ] && return 0
+	iptables -t nat -C PREROUTING -j RUNHOOKS_REDIRECT 2>/dev/null || return 1
+	iptables -t nat -D PREROUTING -j RUNHOOKS_REDIRECT 2>/dev/null || return 1
+	iptables -t nat -I PREROUTING 1 -j RUNHOOKS_REDIRECT || return 1
+	echo "NetLoom 引流跳链已校正到 PREROUTING 首位"
+	return 0
+}
+
+quic_priority()
+{
+	local first
+	first=$(iptables -t mangle -S PREROUTING 2>/dev/null | awk '/^-A PREROUTING /{print;exit}')
+	[ "$first" = "-A PREROUTING -j RUNHOOKS_QUIC" ] && return 0
+	iptables -t mangle -C PREROUTING -j RUNHOOKS_QUIC 2>/dev/null || return 1
+	iptables -t mangle -D PREROUTING -j RUNHOOKS_QUIC 2>/dev/null || return 1
+	iptables -t mangle -I PREROUTING 1 -j RUNHOOKS_QUIC || return 1
+	return 0
+}
+
 # 从 devices.json 读设备列表, 生成 nat REDIRECT 规则(每设备一条)
 # 匹配优先级: MAC 优先(DHCP 换 IP 不失效), 无 MAC 用 -s IP
 iptables_add()
@@ -270,9 +310,13 @@ iptables_add()
 	iptables -t nat -N RUNHOOKS_REDIRECT 2>/dev/null
 	iptables -t nat -C PREROUTING -j RUNHOOKS_REDIRECT 2>/dev/null || iptables -t nat -I PREROUTING -j RUNHOOKS_REDIRECT
 	iptables -t nat -F RUNHOOKS_REDIRECT
-	iptables -N RUNHOOKS_QUIC 2>/dev/null
-	iptables -C FORWARD -j RUNHOOKS_QUIC 2>/dev/null || iptables -I FORWARD -j RUNHOOKS_QUIC
-	iptables -F RUNHOOKS_QUIC
+	# QUIC 必须在 mangle/OpenClash TPROXY 之前丢弃；同时清理旧 filter 形态。
+	iptables -t mangle -N RUNHOOKS_QUIC 2>/dev/null
+	iptables -t mangle -C PREROUTING -j RUNHOOKS_QUIC 2>/dev/null || iptables -t mangle -I PREROUTING -j RUNHOOKS_QUIC
+	iptables -t mangle -F RUNHOOKS_QUIC
+	iptables -D FORWARD -j RUNHOOKS_QUIC 2>/dev/null
+	iptables -F RUNHOOKS_QUIC 2>/dev/null
+	iptables -X RUNHOOKS_QUIC 2>/dev/null
 
 	# 排除路由器自身全部 IP(否则 LAN 访问路由器管理页也会被截)。
 	# [bugfix] 原来只排 ip route 第一条 src(实际是默认路由的 WAN IP, 如
@@ -301,9 +345,12 @@ iptables_add()
 		[ -z "$match" ] && continue
 		iptables -t nat -A RUNHOOKS_REDIRECT $ifm -p tcp -m multiport --dports $ports $match -j REDIRECT --to-ports $TRANSPARENT_PORT
 		# QUIC(UDP443) 阻断, 强制浏览器回退 TCP(否则 HTTP/3 绕过 MITM)
-		iptables -A RUNHOOKS_QUIC $ifm -p udp --dport 443 $match -j DROP
+		iptables -t mangle -A RUNHOOKS_QUIC $ifm -p udp --dport 443 $match -j DROP
 		count=$((count+1))
 	done < <(echo "$devs" | jq -c '.[]' 2>/dev/null)
+	# 即便 OpenClash 刚刚插到首位，也要把 NetLoom 选择器放回最前。
+	iptables_priority || return 1
+	quic_priority || return 1
 	touch $RULES_FLAG
 	echo "规则已生效: $count 台设备"
 	return 0
@@ -314,6 +361,9 @@ iptables_del()
 	iptables -t nat -D PREROUTING -j RUNHOOKS_REDIRECT 2>/dev/null
 	iptables -t nat -F RUNHOOKS_REDIRECT 2>/dev/null
 	iptables -t nat -X RUNHOOKS_REDIRECT 2>/dev/null
+	iptables -t mangle -D PREROUTING -j RUNHOOKS_QUIC 2>/dev/null
+	iptables -t mangle -F RUNHOOKS_QUIC 2>/dev/null
+	iptables -t mangle -X RUNHOOKS_QUIC 2>/dev/null
 	iptables -D FORWARD -j RUNHOOKS_QUIC 2>/dev/null
 	iptables -F RUNHOOKS_QUIC 2>/dev/null
 	iptables -X RUNHOOKS_QUIC 2>/dev/null
@@ -391,7 +441,14 @@ watchdog_loop()
 			fi
 		fi
 		if [ -f $CAPTURE_FLAG ] && in_schedule; then
-			[ -f $RULES_FLAG ] || iptables_add >/dev/null 2>&1
+			if [ ! -f $RULES_FLAG ] || ! iptables_runtime_ok; then
+				rm -f $RULES_FLAG
+				iptables_add >/dev/null 2>&1
+			else
+				# 顺序和规则都在时才无需重建；OpenClash 后 apply 会抢到首位。
+				iptables_priority >/dev/null 2>&1
+				quic_priority >/dev/null 2>&1
+			fi
 		else
 			[ -f $RULES_FLAG ] && iptables_del >/dev/null 2>&1
 		fi
@@ -410,8 +467,14 @@ watchdog_loop()
 # 引擎 DiscoverBypassUpstream 会回退直连(历史行为)。
 __discover_bypass_proxy()
 {
-	[ -n "$RUNHOOKS_BYPASS_PROXY" ] && return 0
 	local oc_cfg="$EXT_PLUGIN_CONFIG_DIR/openclash/config.yaml"
+	# fake-ip 范围与 OpenClash 实际配置对齐；拨号器只禁止该网段的直连兜底。
+	if [ -z "$RUNHOOKS_FAKEIP_RANGE" ] && [ -f "$oc_cfg" ]; then
+		local fir
+		fir=$(awk '/^dns[[:space:]]*:/ {d=1;next} d && /^[^[:space:]#]/ {d=0} d && /fake-ip-range/ {sub(/^[^:]*:[[:space:]]*/,"");gsub(/["'"'"']/,"");print;exit}' "$oc_cfg" 2>/dev/null)
+		[ -n "$fir" ] && export RUNHOOKS_FAKEIP_RANGE="$fir"
+	fi
+	[ -n "$RUNHOOKS_BYPASS_PROXY" ] && return 0
 	[ -f "$oc_cfg" ] || return 0
 	local sport auth
 	sport=$(grep -E '^socks-port:' "$oc_cfg" 2>/dev/null | head -1 | awk '{print $2}' | tr -d '[:space:]')
@@ -691,6 +754,7 @@ EOT
 set_ports()
 {
 	echo "$ports" | grep -qE '^[0-9]+(,[0-9]+)*$' || { echo "ports 格式: 80,443"; return 1; }
+	case ",$ports," in *,53,*) echo "NetLoom 不接管 DNS 53，请由唯一 DNS owner 处理"; return 1;; esac
 	echo "$ports" > $DATADIR/ports
 	# [ports-restart] 端口是引擎的**启动参数**, 只落文件不重启的话引擎还在旧端口上听,
 	# 而 iptables REDIRECT 已经按新端口改了 → 透明流量打到一个没人的端口, 页面探活
@@ -1049,8 +1113,8 @@ __show_netdiag()
 	local nat_rules fwd_rules devs scope logtail sched lanip
 	nat_rules=$(iptables -t nat -S RUNHOOKS_REDIRECT 2>&1 | tr '\n' ';' | tr -d '"\\\r	')
 	nat_rules="$nat_rules PREROUTING: $(iptables -t nat -S PREROUTING 2>&1 | grep RUNHOOKS | tr '\n' ',')"
-	fwd_rules=$(iptables -S RUNHOOKS_QUIC 2>&1 | tr '\n' ';' | tr -d '"\\\r	')
-	fwd_rules="$fwd_rules FORWARD: $(iptables -S FORWARD 2>&1 | grep RUNHOOKS | tr '\n' ',')"
+	fwd_rules=$(iptables -t mangle -S RUNHOOKS_QUIC 2>&1 | tr '\n' ';' | tr -d '"\\\r	')
+	fwd_rules="$fwd_rules MANGLE_PREROUTING: $(iptables -t mangle -S PREROUTING 2>&1 | grep RUNHOOKS | tr '\n' ',')"
 	# [netdiag-json] devices/scope 是 JSON 文件原文, 含裸换行 —— 拼进 JSON 字符串后
 	# 整个 /Action/call 响应就是非法 JSON(控制字符), 前端 JSON.parse 直接抛异常,
 	# netdiag 面板整个打不开(2026-11-17 真机实测: requests 报 Invalid control

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -246,6 +247,29 @@ func TestUpstreamHTTPClientLateSocksRecovery(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("OpenClash 后启动但请求仍未经过 SOCKS")
+	}
+}
+
+// fake-ip 在 SOCKS 缺失/失败时必须明确失败，禁止回退 net.Dialer 直连。
+func TestUpstreamHTTPClientFakeIPNoDirectFallback(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := ln.Addr().String()
+	_ = ln.Close()
+	t.Setenv("RUNHOOKS_BYPASS_PROXY", "socks5://"+dead)
+	client := NewUpstreamHTTPClient(3*time.Second, nil)
+	tr := client.Transport.(*http.Transport)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := tr.DialContext(ctx, "tcp", "198.18.0.8:443")
+	if conn != nil {
+		_ = conn.Close()
+		t.Fatal("fake-ip 不应建立直连")
+	}
+	if err == nil || !strings.Contains(err.Error(), "direct fallback forbidden") {
+		t.Fatalf("want explicit fake-ip direct rejection, got %v", err)
 	}
 }
 

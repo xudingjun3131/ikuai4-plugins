@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -90,6 +91,34 @@ func tcpReachable(host string, timeout time.Duration) bool {
 	return true
 }
 
+func fakeIPTarget(addr string) bool {
+	raw := os.Getenv("RUNHOOKS_FAKEIP_RANGE")
+	if raw == "" {
+		raw = "198.18.0.0/16"
+	}
+	_, network, err := net.ParseCIDR(raw)
+	if err != nil {
+		return false
+	}
+	host, _, splitErr := net.SplitHostPort(addr)
+	if splitErr != nil {
+		host = addr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && network.Contains(ip)
+}
+
+// fake-ip 是 mihomo 内部映射标识，不是可路由公网 IP。
+// SOCKS 不可用/失败时绝不能回退直连 fake-ip；域名目标仍允许直连解析。
+func rejectFakeIPDirect(next DialContextFunc) DialContextFunc {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if fakeIPTarget(addr) {
+			return nil, fmt.Errorf("upstream: %s is fake-ip; OpenClash SOCKS required, direct fallback forbidden", addr)
+		}
+		return next(ctx, network, addr)
+	}
+}
+
 // NewUpstreamHTTPClient 给订阅主源、remote ref 与二级脚本共用的 HTTP 出口。
 // 与 DiscoverBypassUpstream 的启动时一次探测不同，这里按短周期重新探测，
 // OpenClash 后启动/重启后会自动恢复 SOCKS，不会永久固定在直连或代理分支。
@@ -100,6 +129,7 @@ func NewUpstreamHTTPClient(timeout time.Duration, logf func(string, ...any)) *ht
 	tr.Proxy = nil
 	raw := os.Getenv("RUNHOOKS_BYPASS_PROXY")
 	if raw == "none" || raw == "direct" {
+		tr.DialContext = rejectFakeIPDirect(tr.DialContext)
 		return &http.Client{Transport: tr, Timeout: timeout}
 	}
 	if raw == "" {
@@ -113,6 +143,7 @@ func NewUpstreamHTTPClient(timeout time.Duration, logf func(string, ...any)) *ht
 		return &http.Client{Transport: tr, Timeout: timeout}
 	}
 	direct := &net.Dialer{Timeout: 10 * time.Second}
+	directDial := rejectFakeIPDirect(direct.DialContext)
 	var mu sync.Mutex
 	var nextProbe time.Time
 	var reachable bool
@@ -151,7 +182,7 @@ func NewUpstreamHTTPClient(timeout time.Duration, logf func(string, ...any)) *ht
 				logf("subscription upstream %s 拨号 %s 失败: %v, 回退直连", host, addr, err)
 			}
 		}
-		return direct.DialContext(ctx, network, addr)
+		return directDial(ctx, network, addr)
 	}
 	return &http.Client{Transport: tr, Timeout: timeout}
 }

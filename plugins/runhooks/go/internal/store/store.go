@@ -23,8 +23,30 @@ type Store struct {
 	subs   map[uint64]EventHandler
 	subSeq atomic.Uint64
 
-	maxBytes  int64 // [perf-opt P0-a] 环缓冲字节预算(0=不限)
+	maxBytes  int64 // [perf-opt P0-a] 环缓冲 body/payload 累计字节预算(0=不限)
 	usedBytes int64
+
+	// 只代理/记录模式持久化回调。置状态前先写盘；写盘失败则不切状态，API 以 500 暴露。
+	pausePersist func(bool) error
+}
+
+// SetCapturePausedPersistence installs the callback used by SetCapturePausedWithError.
+func (s *Store) SetCapturePausedPersistence(fn func(bool) error) {
+	s.pausePersist = fn
+}
+
+// SetCapturePausedWithError persists the requested state before changing the
+// runtime switch. If persistence fails, the old runtime state is preserved.
+func (s *Store) SetCapturePausedWithError(paused bool) error {
+	if s.pausePersist != nil {
+		if err := s.pausePersist(paused); err != nil {
+			return err
+		}
+	}
+	s.paused.Store(paused)
+	p := paused
+	s.publish(Event{Type: EventCapturePaused, Paused: &p})
+	return nil
 }
 
 // [perf-opt P0-a] SetByteBudget 设置环缓冲的 body/payload 累计字节上限。
@@ -205,9 +227,7 @@ func (s *Store) Clear() {
 
 // SetCapturePaused toggles whether Add accepts new flows.
 func (s *Store) SetCapturePaused(paused bool) {
-	s.paused.Store(paused)
-	p := paused
-	s.publish(Event{Type: EventCapturePaused, Paused: &p})
+	_ = s.SetCapturePausedWithError(paused)
 }
 
 // CapturePaused reports whether Add is currently skipped.

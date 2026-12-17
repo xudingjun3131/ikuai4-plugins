@@ -114,8 +114,8 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 	scheme := "http"
 	var appReader *bufio.Reader = br
 	var clientWriter io.Writer = clientConn // HTTPS 时必须是 tlsConn(加密后发出), 不能写裸 conn
-	// TLS ClientHello 的 SNI 是透明路径下唯一能拿到真实域名的位置:
-	// 下面 req.URL.Host 必须保持原始目标 IP 才能正确转发, 域名只能另存。
+	// TLS ClientHello 的 SNI 与 Host 头用于还原真实域名；
+	// 原始目标 IP 另存到 context，不再强迫回源拨 fake-ip。
 	sni := helloSNI
 	if first[0] == 0x16 {
 		scheme = "https"
@@ -157,13 +157,13 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 			return
 		}
 		req.URL.Scheme = scheme
-		req.URL.Host = origAddr
-		req.RequestURI = "" // 绝对 URL 模式要求
-		req.RemoteAddr = clientConn.RemoteAddr().String()
-		// [transparent-domain] 记下这个裸 IP 上真实访问域名, 后续握手把它写进证书 SAN。
+		req.URL.Host = transparentRequestHost(req, sni, origHost, origPort)
+		// 原始目标 IP 保留在 ctxKeyDstIP；域名用于回源，fake-ip 不当公网 IP 直连。
 		if d := domainOf(req, sni); d != "" {
 			e.noteCertDomain(origHost, d)
 		}
+		req.RequestURI = "" // 绝对 URL 模式要求
+		req.RemoteAddr = clientConn.RemoteAddr().String()
 		rctx := context.WithValue(req.Context(), ctxKeyJA3, ja3)
 		rctx = context.WithValue(rctx, ctxKeyDstIP, origHost)
 		rctx = context.WithValue(rctx, ctxKeySNI, sni)
@@ -177,6 +177,13 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 			return
 		}
 	}
+}
+
+func transparentRequestHost(req *http.Request, sni, origHost string, origPort int) string {
+	if d := domainOf(req, sni); d != "" {
+		return net.JoinHostPort(d, strconv.Itoa(origPort))
+	}
+	return net.JoinHostPort(origHost, strconv.Itoa(origPort))
 }
 
 // tunnelRaw 原始 TCP 隧道（域名绕过时用：不解密、不记录）。
@@ -205,9 +212,14 @@ func (e *Engine) dialBypass(origAddr string) (net.Conn, error) {
 		if err == nil {
 			return origin, nil
 		}
-		e.logf("transparent: bypass upstream dial %s: %v, 回退直连", origAddr, err)
+		e.logf("transparent: bypass upstream dial %s: %v, 回退动态上游/直连", origAddr, err)
 	}
-	return net.DialTimeout("tcp", origAddr, 10*time.Second)
+	if e.originDial != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		return e.originDial(ctx, "tcp", origAddr)
+	}
+	return rejectFakeIPDirect((&net.Dialer{Timeout: 10 * time.Second}).DialContext)(context.Background(), "tcp", origAddr)
 }
 
 // bufConn 让 TLS 握手复用已被 Peek 填充的 bufio 缓冲。

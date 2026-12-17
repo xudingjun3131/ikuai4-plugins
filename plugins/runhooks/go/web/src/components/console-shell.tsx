@@ -125,7 +125,7 @@ export function ConsoleHeader({
 
       <span className={`nl-state${capturePaused ? " nl-state--paused" : ""}`}>
         {capturePaused ? <span className="nl-dot" style={{ background: "#e0a23c" }} /> : <span className="live-dot" />}
-        {capturePaused ? "记录已暂停" : "实时观测中"}
+        {capturePaused ? "只代理 · 不记录" : "记录中 · 代理观测"}
       </span>
       <span className="nl-ribbon-count">
         {flowCount.toLocaleString()} 会话 / {deviceCount} 设备
@@ -158,12 +158,15 @@ export function ConsoleHeader({
         <button
           type="button"
           className={`nl-btn${capturePaused ? " nl-btn--primary" : ""}`}
+          title={capturePaused
+            ? "开启记录用于流量分析；规则与脚本改写始终保持"
+            : "切到只代理：转发与规则/脚本改写继续，新增会话不落库"}
           onClick={onTogglePause}
           disabled={busy}
           data-testid="toggle-pause"
         >
           {capturePaused ? <Play size={14} /> : <Pause size={14} />}
-          {capturePaused ? "继续记录" : "暂停记录"}
+          {capturePaused ? "开启记录" : "只代理"}
         </button>
         <button
           type="button"

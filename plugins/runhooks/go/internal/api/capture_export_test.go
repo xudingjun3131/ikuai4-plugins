@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -68,6 +69,21 @@ func Test_Capture_PUT_invalid_json_400(t *testing.T) {
 	mux.ServeHTTP(rr, req)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rr.Code)
+	}
+}
+
+func Test_Capture_PUT_persist_failure_keeps_old_state(t *testing.T) {
+	sink := store.New(1)
+	sink.SetCapturePausedPersistence(func(bool) error { return fmt.Errorf("disk full") })
+	mux := NewMux(Deps{Version: "t", Store: sink})
+	req := httptest.NewRequest(http.MethodPut, "/api/capture", strings.NewReader(`{"paused":true}`))
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rr.Code)
+	}
+	if sink.CapturePaused() {
+		t.Fatal("写盘失败后运行态被错误切换")
 	}
 }
 

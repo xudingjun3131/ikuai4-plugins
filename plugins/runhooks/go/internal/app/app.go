@@ -72,6 +72,14 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		return nil, fmt.Errorf("app: ca: %w", err)
 	}
 	sink := store.New(cfg.MaxFlows)
+	// 「只代理 / 记录」持久化：缺省只代理，转发与规则/脚本改写继续，
+	// 只有用户为流量分析显式开启记录时才保留新增会话。
+	pauseStore, err := capture.NewPauseStore(cfg.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("app: capture mode: %w", err)
+	}
+	sink.SetCapturePausedPersistence(pauseStore.Set)
+	sink.SetCapturePaused(pauseStore.Paused())
 	// [perf-opt P0-a] 稳态内存封顶，覆盖默认 5000×2MiB 的 OOM 风险。
 	sink.SetByteBudget(cfg.MaxStoreBytes)
 	hist, err := store.NewHistory(cfg.DataDir)

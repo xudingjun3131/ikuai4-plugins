@@ -27,7 +27,10 @@ func captureHandler(sink *store.Store) http.HandlerFunc {
 				return
 			}
 			if sink != nil {
-				sink.SetCapturePaused(body.Paused)
+				if err := sink.SetCapturePausedWithError(body.Paused); err != nil {
+					http.Error(w, "save capture mode: "+err.Error(), http.StatusInternalServerError)
+					return
+				}
 			}
 			writeJSON(w, http.StatusOK, capturePausedBody{Paused: body.Paused})
 		default:

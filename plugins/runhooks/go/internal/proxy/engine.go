@@ -61,6 +61,7 @@ type Engine struct {
 	// nil=引擎直连(历史行为); 非 nil 时 bypass 经它出站(如本机 OpenClash socks5),
 	// 由上游按 GeoIP/域名分流, 解决本机直连境外超时。见 upstream_dial.go。
 	bypassDial DialContextFunc
+	originDial DialContextFunc
 }
 
 // logf 透明模式等新增路径的诊断日志(不传 logger 时静默)。
@@ -119,9 +120,13 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	// 能匹配明文)会被这俩联手干掉, 上游永远回压缩流。打开此开关让请求头规则说了算:
 	// 没规则时客户端原始值直传(行为与之前等价, 都是压缩流), 有规则时 identity 生效。
 	e.px.KeepAcceptEncoding = true
+	// 所有普通 HTTP/MITM 回源与订阅/bypass 共用动态 OpenClash SOCKS。
+	// fake-ip 目标在 SOCKS 失败时由该拨号器明确拒绝，绝不回退直连 fake-ip。
+	upstreamClient := NewUpstreamHTTPClient(30*time.Second, e.logf)
+	e.originDial = upstreamClient.Transport.(*http.Transport).DialContext
 	e.px.Tr = &http.Transport{
 		Proxy:                 e.upstreamProxy,
-		DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
+		DialContext:           upstreamClient.Transport.(*http.Transport).DialContext,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
@@ -333,8 +338,18 @@ func (e *Engine) onRequest(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Requ
 
 	req, early := e.slots().runRequest(req)
 	if early != nil {
+		if e.sink.CapturePaused() {
+			// 只代理：map_local/block 等动作照常执行，但不构造会话快照。
+			ctx.UserData = nil
+			return req, early
+		}
 		e.captureShortCircuit(req, early, ctx)
 		return req, early
+	}
+	if e.sink.CapturePaused() {
+		// 只代理不是停用规则/脚本，而是跳过请求体快照与后续记录；转发继续。
+		ctx.UserData = nil
+		return req, nil
 	}
 
 	// [perf-defect P0-1] 大 body 走流式: 只预读 max+1 前缀, 其余从上游按需读,
@@ -558,6 +573,11 @@ func (e *Engine) onResponse(resp *http.Response, ctx *goproxy.ProxyCtx) *http.Re
 		return nil
 	}
 	resp = e.slots().runResponse(resp)
+	if e.sink.CapturePaused() {
+		// 只代理：响应规则/脚本已照常执行，但不再为记录预读响应体。
+		ctx.UserData = nil
+		return resp
+	}
 
 	// WebSocket: do not snapshot body (it is a live ReadWriter). Capture handshake + wrap for frames.
 	if resp.StatusCode == http.StatusSwitchingProtocols && isWSUpgrade(resp.Header) {

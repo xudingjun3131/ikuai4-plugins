@@ -86,6 +86,11 @@ func Test_App_capture_HTTP_and_HTTPS_via_List(t *testing.T) {
 	}
 	a.Start()
 	t.Cleanup(func() { a.Shutdown(5 * time.Second) })
+	if !a.Store().CapturePaused() {
+		t.Fatal("新配置缺省应为只代理(paused=true)")
+	}
+	// 本用例验证的是抓包落库，显式切到分析/记录模式。
+	a.Store().SetCapturePaused(false)
 
 	// wait for listeners
 	deadline := time.Now().Add(2 * time.Second)

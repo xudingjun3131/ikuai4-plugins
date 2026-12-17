@@ -206,6 +206,11 @@ func (r *Runner) OnResponse(resp *http.Response) (*http.Response, proxy.Response
 			continue
 		}
 	}
+	if fs.bodyErr != nil {
+		// 懒加载读取失败保持旧语义：不回写脚本快照，已读取的字节仍可由
+		// readAllBody 重建的 reader 继续转发。
+		return resp, proxy.ResponseContinue
+	}
 	if flowRespChanged(original, fs) {
 		applyResponse(resp, fs)
 	}
@@ -285,6 +290,34 @@ type flowResp struct {
 	Status  int
 	Headers map[string]string
 	Body    string
+
+	// body 是按需加载的：脚本只读 URL/headers 时，转发体必须继续流式下发，
+	// 不能在 JS 执行前先 io.ReadAll。bodyLoaded 表示 JS 已读或已写 body；
+	// originalBody 只在真正读取原响应时保存，用于区分「读过」与「改过」。
+	bodyLoaded   bool
+	bodyReplaced bool
+	originalBody string
+	bodyErr      error
+	loadBody     func() error
+}
+
+func (f *flowResp) ensureBody() error {
+	if f == nil {
+		return nil
+	}
+	if f.bodyLoaded {
+		return f.bodyErr
+	}
+	f.bodyLoaded = true
+	if f.loadBody == nil {
+		f.originalBody = f.Body
+		return nil
+	}
+	if err := f.loadBody(); err != nil {
+		f.bodyErr = err
+		return err
+	}
+	return nil
 }
 
 func cloneFlowReq(f *flowReq) *flowReq {
@@ -302,6 +335,7 @@ func cloneFlowResp(f *flowResp) *flowResp {
 	}
 	out := *f
 	out.Headers = cloneHeaders(f.Headers)
+	out.loadBody = nil // 比较快照不能再次消费原响应流
 	return &out
 }
 
@@ -336,7 +370,17 @@ func flowRespChanged(a, b *flowResp) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	return a.Status != b.Status || a.Body != b.Body || !sameHeaders(a.Headers, b.Headers)
+	if a.Status != b.Status || !sameHeaders(a.Headers, b.Headers) {
+		return true
+	}
+	if b.bodyReplaced {
+		return true
+	}
+	if b.bodyLoaded {
+		return b.originalBody != b.Body
+	}
+	// 兼容直接构造 flowResp 的旧测试/调用；真正的懒加载快照在这里 Body 为空。
+	return a.Body != b.Body
 }
 
 func snapshotRequest(req *http.Request) (*flowReq, error) {
@@ -357,15 +401,19 @@ func snapshotRequest(req *http.Request) (*flowReq, error) {
 }
 
 func snapshotResponse(resp *http.Response) (*flowResp, error) {
-	body, err := readAllBody(&resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	return &flowResp{
+	fs := &flowResp{
 		Status:  resp.StatusCode,
 		Headers: flatHeaders(resp.Header),
-		Body:    string(body),
-	}, nil
+	}
+	// 脚本拿到的 response.body 是按需属性。只有 JS 实际读取/改写 body 时，
+	// 才将完整响应读入内存；只检查 URL/headers 的脚本不得阻断流式转发。
+	fs.loadBody = func() error {
+		b, err := readAllBody(&resp.Body)
+		fs.Body = string(b)
+		fs.originalBody = fs.Body
+		return err
+	}
+	return fs, nil
 }
 
 func readAllBody(body *io.ReadCloser) ([]byte, error) {
@@ -440,6 +488,11 @@ func applyResponse(resp *http.Response, fs *flowResp) {
 	for k, v := range fs.Headers {
 		resp.Header.Set(k, v)
 	}
+	// 未读取/改写 body 时保留原转发流与原编码头，不能因为脚本只是改了 headers
+	// 就把 gzip body 当作明文重算 Content-Length，否则客户端会按错误编码解析。
+	if !fs.bodyLoaded {
+		return
+	}
 	b := []byte(fs.Body)
 	resp.Body = io.NopCloser(bytes.NewReader(b))
 	resp.ContentLength = int64(len(b))
@@ -464,7 +517,22 @@ func reqToJS(vm *goja.Runtime, fr *flowReq) *goja.Object {
 func respToJS(vm *goja.Runtime, fs *flowResp) *goja.Object {
 	o := vm.NewObject()
 	_ = o.Set("status", fs.Status)
-	_ = o.Set("body", fs.Body)
+	// getter 只有在 JS 真正读取 body 时才消费响应流；setter 只写新值，
+	// 不为「覆盖写」额外读取旧 body。两种路径都保留 resp.body 的字符串 API。
+	_ = o.DefineAccessorProperty("body",
+		vm.ToValue(func(goja.FunctionCall) goja.Value {
+			if err := fs.ensureBody(); err != nil {
+				panic(vm.ToValue(err.Error()))
+			}
+			return vm.ToValue(fs.Body)
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			fs.Body = call.Argument(0).String()
+			fs.bodyLoaded = true
+			fs.bodyReplaced = true
+			return goja.Undefined()
+		}),
+		goja.FLAG_TRUE, goja.FLAG_TRUE)
 	h := vm.NewObject()
 	for k, v := range fs.Headers {
 		_ = h.Set(k, v)
@@ -492,14 +560,22 @@ func jsToReq(vm *goja.Runtime, o *goja.Object, fr *flowReq) {
 }
 
 func jsToResp(vm *goja.Runtime, o *goja.Object, fs *flowResp) {
-	if o == nil {
+	if o == nil || fs == nil {
 		return
 	}
 	if v := o.Get("status"); v != nil && !goja.IsUndefined(v) {
 		fs.Status = int(v.ToInteger())
 	}
-	if v := o.Get("body"); v != nil && !goja.IsUndefined(v) {
-		fs.Body = v.String()
+	// 脚本没触碰 body 时不能通过属性 getter 把它加载回来；读取/改写后
+	// 再回拉最终值，保留兼容的 resp.body 字符串语义。
+	if fs.bodyLoaded {
+		if v := o.Get("body"); v != nil && !goja.IsUndefined(v) {
+			next := v.String()
+			if next != fs.Body {
+				fs.Body = next
+				fs.bodyReplaced = true
+			}
+		}
 	}
 	if v := o.Get("headers"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
 		fs.Headers = jsHeaders(v.ToObject(vm))
