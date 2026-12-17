@@ -100,6 +100,15 @@ func (s *groupsSources) Apply(cfg capture.Config) error {
 	return s.chain.SetActiveRules(cfg.RuleIDs)
 }
 
+// ApplySubscriptions 同步订阅产物的激活集合。订阅 Enabled 只控制更新，
+// 不能让已被关闭需求组的域名/脚本继续留在连接层。
+func (s *groupsSources) ApplySubscriptions(ids []string) error {
+	if s.subs == nil {
+		return nil
+	}
+	return s.subs.SetActiveSubscriptions(ids)
+}
+
 // [v1.7.2.2] ApplyScope 把启用组显式点名的域名并入连接层解密白名单。
 // 只收集 domain_mode=only 的组: 选「全部域名」的组不追加域名(否则会把
 // 白名单意外收窄成那几个域名, 反而漏抓)。组保存失败时整条回滚。

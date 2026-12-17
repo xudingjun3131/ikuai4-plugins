@@ -163,6 +163,10 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: subscription: %w", err)
 	}
+	// 订阅产物默认不进入流量路径；groups.NewStore 启动重放后再激活被启用组引用的订阅。
+	if err := subs.SetActiveSubscriptions(nil); err != nil {
+		return nil, fmt.Errorf("app: subscription activation: %w", err)
+	}
 	capturePolicy.SetSubscriptionMatcher(subs)
 	// 前置声明: reloadScripts 定义在 mcpSrv 之后, 闭包经变量解环。
 	var reloadScriptsFn func()

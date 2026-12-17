@@ -48,12 +48,12 @@ type Scope struct {
 
 // ScopeStore 持有范围配置 + GEOIP 数据，支持热重载。
 type ScopeStore struct {
-	mu       sync.RWMutex
-	path     string
-	subPath  string // [sub-scope] 订阅适配层范围文件(scope.sub.json), 与主配置合并
+	mu        sync.RWMutex
+	path      string
+	subPath   string // [sub-scope] 订阅适配层范围文件(scope.sub.json), 与主配置合并
 	groupPath string // [v1.7.2.2] 需求组层范围文件(scope.groups.json), 同样并入
-	geoPath  string
-	cur      Scope
+	geoPath   string
+	cur       Scope
 
 	// 编译缓存(Reload 时重建)
 	dstNets []*net.IPNet
@@ -209,7 +209,9 @@ func normalizeScope(d *Scope) {
 // 对应维度切白名单(only)——这正是代理规则订阅的直觉(名单内才处理)。
 func mergeScope(user, sub Scope) Scope {
 	out := user
-	if len(sub.Domains) > 0 {
+	// 订阅层显式 only 即使 domains 为空也要保留白名单语义：需求组全部关闭时
+	// 是「什么都不解密」，不能回落成 all_except 把全网站都代理进 MITM。
+	if sub.DomainMode == "only" || len(sub.Domains) > 0 {
 		base := []string(nil)
 		if user.DomainMode == "only" {
 			base = user.Domains

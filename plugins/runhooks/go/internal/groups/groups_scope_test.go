@@ -81,3 +81,39 @@ func TestApplyScopeRunsOnEveryMutation(t *testing.T) {
 		t.Fatalf("删除组后白名单应清空: %v", f.scopes)
 	}
 }
+
+type fakeSubscriptionSources struct {
+	*fakeSources
+	active [][]string
+}
+
+func (f *fakeSubscriptionSources) ApplySubscriptions(ids []string) error {
+	f.active = append(f.active, append([]string(nil), ids...))
+	return nil
+}
+
+func TestApplySubscriptionsTracksEnabledGroupReferences(t *testing.T) {
+	base := &fakeSources{rules: map[string]bool{}, scripts: map[string]bool{
+		"sub-sub-47976438-1.js": true, "sub-sub-111-0.js": true,
+	}, subs: map[string][]string{}}
+	f := &fakeSubscriptionSources{fakeSources: base}
+	s, err := NewStore(t.TempDir(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := s.Create(Group{Name: "百度", Enabled: true,
+		Scripts: []string{"sub-sub-47976438-1.js"}, DomainMode: "only", Domains: []string{"*.baidu.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.active[len(f.active)-1]; !reflect.DeepEqual(got, []string{"sub-47976438"}) {
+		t.Fatalf("启用组脚本未映射到订阅: %v", got)
+	}
+	g.Enabled = false
+	if _, err := s.Update(g.ID, g); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.active[len(f.active)-1]; len(got) != 0 {
+		t.Fatalf("关闭组后订阅仍激活: %v", got)
+	}
+}

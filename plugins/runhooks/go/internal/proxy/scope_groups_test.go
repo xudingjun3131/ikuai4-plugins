@@ -82,3 +82,29 @@ func TestScopeGroupEmptyClearsOnlyGroupLayer(t *testing.T) {
 		t.Errorf("清空组层后 Domains = %v, want [sub.com]", got.Domains)
 	}
 }
+
+func TestScopeSubscriptionExplicitOnlyEmptyMeansBypassAll(t *testing.T) {
+	dir := t.TempDir()
+	main := filepath.Join(dir, "scope.json")
+	if err := os.WriteFile(main, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub := SubScopePath(main)
+	if err := os.WriteFile(sub, []byte(`{"domain_mode":"only","domains":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewScopeStore(main, "")
+	if got := s.Get().DomainMode; got != "only" {
+		t.Fatalf("DomainMode=%q want only（空激活集合）", got)
+	}
+	if !s.BypassConn("pan.baidu.com", "1.1.1.1") {
+		t.Fatal("需求组全关后仍解密百度")
+	}
+	if err := os.WriteFile(sub, []byte(`{"domain_mode":"only","domains":["pan.baidu.com"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.Reload()
+	if s.BypassConn("pan.baidu.com", "1.1.1.1") {
+		t.Fatal("启用组选中订阅后未进入解密范围")
+	}
+}

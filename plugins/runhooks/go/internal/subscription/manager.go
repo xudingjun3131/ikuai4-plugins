@@ -49,6 +49,11 @@ type Manager struct {
 	mu   sync.Mutex
 	subs []Sub
 
+	// 生产环境由需求组统一下发激活集合：订阅 Enabled 只表示允许更新，
+	// 不再单独授权域名解密、生成规则或脚本进入流量路径。
+	activationManaged bool
+	activeSubIDs      map[string]bool
+
 	// matcher 是 applyAll 发布的只读归属匹配快照，流路径无锁读取。
 	matcher atomic.Pointer[flowMatcher]
 
@@ -191,12 +196,30 @@ func (m *Manager) RawOf(id string) (string, error) {
 	return string(b), nil
 }
 
+// SetActiveSubscriptions 下发「被启用需求组引用的订阅 ID」。
+// 整体替换保证关闭最后一个引用组后，scope.sub.json 与 sub-*.js 同步撤空；
+// 后续订阅 Update/SetEnabled 也只能在这份集合内生成产物。
+func (m *Manager) SetActiveSubscriptions(ids []string) error {
+	active := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			active[id] = true
+		}
+	}
+	m.mu.Lock()
+	m.activationManaged = true
+	m.activeSubIDs = active
+	m.mu.Unlock()
+	m.applyAll()
+	return nil
+}
+
 // Effective 返回当前生效的订阅层合并结果(页面"生效范围"展示)。
 func (m *Manager) Effective() (ScopePatch, int, int) {
 	m.mu.Lock()
 	ids := make([]string, 0, len(m.subs))
 	for _, s := range m.subs {
-		if s.Enabled {
+		if s.Enabled && (!m.activationManaged || m.activeSubIDs[s.ID]) {
 			ids = append(ids, s.ID)
 		}
 	}
@@ -913,7 +936,7 @@ func (m *Manager) fetchScriptsCtx(ctx context.Context, p *Parsed, subURL string)
 
 // ---- 应用(合并订阅层) ----
 
-// applyAll 按当前启用的订阅重算三个订阅层文件并热生效。
+// applyAll 按当前启用且被需求组激活的订阅重算三个订阅层文件并热生效。
 func (m *Manager) applyAll() {
 	m.mu.Lock()
 	type item struct {
@@ -922,7 +945,7 @@ func (m *Manager) applyAll() {
 	}
 	var items []item
 	for _, s := range m.subs {
-		if !s.Enabled {
+		if !s.Enabled || (m.activationManaged && !m.activeSubIDs[s.ID]) {
 			continue
 		}
 		p, err := m.ParsedOf(s.ID)
@@ -1058,6 +1081,13 @@ func (m *Manager) writeSubScope(patch ScopePatch) error {
 		Countries:  patch.Countries,
 		Paths:      patch.Paths,
 		UserAgents: patch.UserAgents,
+	}
+	m.mu.Lock()
+	managed := m.activationManaged
+	m.mu.Unlock()
+	if managed {
+		// 空激活集合必须是 only+空名单（全绕过），不是缺省 all_except（全解密）。
+		sp.DomainMode = "only"
 	}
 	b, err := json.MarshalIndent(sp, "", "  ")
 	if err != nil {

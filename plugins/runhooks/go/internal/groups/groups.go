@@ -263,6 +263,13 @@ func (s *Store) applyLocked() error {
 	// 流量才会进引擎、才会被解密、才会产生 flow; 最后才下发记录层条件。
 	// 少任何一步, 记录层修得再对都是 0 会话。
 	eff := effectiveFrom(s.groups)
+	// 可选扩展：生产 groupsSources 同时门控订阅层域名/规则/脚本。
+	// 老 fake/独立工具不实现此接口时保持原行为，避免破坏旧集成。
+	if src, ok := s.src.(interface{ ApplySubscriptions([]string) error }); ok {
+		if err := src.ApplySubscriptions(effectiveSubscriptionIDs(s.groups)); err != nil {
+			return err
+		}
+	}
 	if err := s.src.ApplyScope(effectiveScopeDomains(s.groups)); err != nil {
 		return err
 	}
@@ -270,6 +277,27 @@ func (s *Store) applyLocked() error {
 		return err
 	}
 	return s.src.Apply(eff)
+}
+
+// effectiveSubscriptionIDs 收集启用组引用的订阅。引用既可能来自生成的
+// sub-* 规则，也可能只选择了 sub-*.js 脚本（百度订阅就是后者）。
+func effectiveSubscriptionIDs(list []Group) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, g := range list {
+		if !g.Enabled {
+			continue
+		}
+		refs := append(append([]string(nil), g.RuleIDs...), g.Scripts...)
+		for _, id := range subscriptionIDsOf(refs) {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // [v1.7.2.2] effectiveScopeDomains 收集启用组里 domain_mode=only 的域名并集。
