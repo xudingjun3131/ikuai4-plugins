@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tailcat</title>
+<script src="../../static/js/vue.js"></script>
+<script src="../../static/js/plugin.js"></script>
+<script src="../../static/js/element.js"></script>
+<link rel="stylesheet" href="../../static/css/plugin.css">
+<link rel="stylesheet" href="../../static/css/element.css">
+<style>
+body{margin:0;padding:20px;background:#f5f7fa;color:#1f2937;font-family:Arial,"Microsoft YaHei",sans-serif}#app{max-width:1080px;margin:auto}.head{display:flex;align-items:center;gap:14px;margin-bottom:16px}.head img{width:48px;height:58px}.head h2{margin:0}.muted{color:#6b7280;font-size:13px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:18px;margin-bottom:16px;box-shadow:0 1px 2px #0001}.card h3{margin:0 0 14px;font-size:17px}.wide{grid-column:1/-1}.row{margin:10px 0}.row label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}.row input[type=text],.row select,.secret{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:5px;padding:9px;background:#fff;font:inherit}.secret{font-family:monospace;font-size:12px;resize:vertical;word-break:break-all}.check{margin-right:12px;font-size:13px}.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.btn{border:0;border-radius:5px;padding:8px 14px;cursor:pointer;background:#2563eb;color:#fff}.btn.secondary{background:#64748b}.btn.danger{background:#dc2626}.btn.light{background:#e2e8f0;color:#1e293b}.btn:disabled{opacity:.55;cursor:wait}.badge{display:inline-block;border-radius:12px;padding:3px 10px;font-size:12px;background:#e5e7eb}.badge.on{background:#dcfce7;color:#166534}.badge.off{background:#fee2e2;color:#991b1b}.notice{border-left:4px solid #f59e0b;background:#fffbeb;padding:10px 12px;font-size:13px;line-height:1.6}.log{white-space:pre-wrap;word-break:break-all;background:#0f172a;color:#d1e7ff;padding:10px;border-radius:5px;max-height:170px;overflow:auto;font-size:12px}.result{font-size:13px;margin-top:8px}.footer{font-size:12px;color:#64748b;margin:16px 0}.footer a{color:#2563eb}@media(max-width:760px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}body{padding:10px}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="head"><img src="logo.png" alt="Tailcat"><div><h2>Tailcat</h2><div class="muted">无账号、无控制面的 WireGuard 加密连接 · 插件 {{version}} / 上游 {{upstreamVersion}}</div></div></div>
+  <div class="notice">Tailcat 地址包含连接凭据，只通过受信渠道分享。本页不提供 no-auth-ssh、exec 和文件服务；转发仅监听 127.0.0.1，不改系统路由或 DNS，也不依赖 tailscaled。</div>
+  <div style="height:14px"></div>
+  <div class="grid">
+    <section class="card wide" data-testid="server-card">
+      <h3>服务端 <span :class="['badge',serverStatus?'on':'off']">{{serverStatus?'运行中':'已停止'}}</span></h3>
+      <div class="grid">
+        <div class="row"><label>服务列表（逗号分隔）</label><input data-testid="services" type="text" v-model="form.services" placeholder="18080 或 18080,perf 或 exit-node"></div>
+        <div class="row"><label>服务端密钥名（new 为每次随机）</label><input data-testid="server-key" type="text" v-model="form.keyName" placeholder="new 或 default"></div>
+      </div>
+      <div class="row"><label>客户端公钥白名单（可空；多个 nodekey 用逗号分隔）</label><input data-testid="allow" type="text" v-model="form.allow" placeholder="nodekey:..."></div>
+      <label class="check"><input type="checkbox" v-model="form.fullAddress"> 输出内嵌 DERP 信息的长地址</label>
+      <div class="btns"><button data-testid="server-apply" class="btn" :disabled="busy.server" @click="serverApply">{{busy.server?'启动中…':'保存并启动'}}</button><button data-testid="server-stop" class="btn danger" :disabled="busy.server" @click="stopServer">停止并关闭自启</button></div>
+      <div class="row"><label>当前服务端地址（仅在本管理页显示）</label><textarea data-testid="server-address" class="secret" rows="3" readonly :value="serverAddress||'尚未启动'"></textarea></div>
+      <div class="btns"><button class="btn light" :disabled="!serverAddress" @click="copy(serverAddress)">复制地址</button><button data-testid="ping-server" class="btn light" :disabled="!serverAddress||busy.ping" @click="ping(serverAddress)">Ping 当前服务端</button></div>
+      <details v-if="serverLog"><summary>服务端日志</summary><pre class="log">{{serverLog}}</pre></details>
+    </section>
+
+    <section class="card" data-testid="identity-card">
+      <h3>身份密钥</h3>
+      <div class="row"><label>密钥名称</label><input data-testid="gen-key-name" type="text" v-model="identity.name" placeholder="default 或 client-default"></div>
+      <div class="row"><label>类型</label><select data-testid="key-type" v-model="identity.type"><option value="server">服务端密钥（生成 tc 地址）</option><option value="client">客户端密钥（生成 nodekey 公钥）</option></select></div>
+      <label class="check" v-if="identity.type==='server'"><input type="checkbox" v-model="identity.fixed"> 固定最近 DERP 区域</label>
+      <div class="btns"><button data-testid="genkey" class="btn" :disabled="busy.key" @click="genkey">{{busy.key?'生成中…':'生成密钥'}}</button></div>
+      <div class="result muted">已保存：{{keys||'无'}}</div>
+      <div class="row" v-if="identity.value"><label>公开地址 / 公钥</label><textarea data-testid="key-value" class="secret" rows="3" readonly :value="identity.value"></textarea><div class="btns"><button class="btn light" @click="copy(identity.value)">复制</button></div></div>
+    </section>
+
+    <section class="card" data-testid="ping-card">
+      <h3>连通性测试</h3>
+      <div class="row"><label>服务端 tc 地址</label><textarea data-testid="ping-address" class="secret" rows="3" v-model="pingAddress" placeholder="tc..."></textarea></div>
+      <div class="btns"><button data-testid="ping" class="btn" :disabled="busy.ping" @click="ping(pingAddress)">{{busy.ping?'测试中…':'Ping'}}</button></div>
+      <div class="result" data-testid="ping-result">{{pingOutput}}</div>
+    </section>
+
+    <section class="card wide" data-testid="forward-card">
+      <h3>客户端端口转发 <span :class="['badge',forwardStatus?'on':'off']">{{forwardStatus?'运行中':'已停止'}}</span></h3>
+      <div class="row"><label>服务端 tc 地址</label><textarea data-testid="forward-address" class="secret" rows="3" v-model="forward.address" placeholder="tc..."></textarea></div>
+      <div class="grid">
+        <div class="row"><label>映射（本地:远端，逗号分隔）</label><input data-testid="mappings" type="text" v-model="forward.mappings" placeholder="18081:18080 或 13306:192.168.1.10:3306"></div>
+        <div class="row"><label>客户端密钥名（可空，自动使用 client-default）</label><input data-testid="forward-key" type="text" v-model="forward.keyName" placeholder="client-default"></div>
+      </div>
+      <div class="btns"><button data-testid="forward-apply" class="btn" :disabled="busy.forward" @click="forwardApply">{{busy.forward?'启动中…':'保存并启动'}}</button><button data-testid="forward-stop" class="btn danger" :disabled="busy.forward" @click="stopForward">停止并关闭自启</button><button class="btn light" v-if="serverAddress" @click="forward.address=serverAddress">使用当前服务端地址</button></div>
+      <div class="result muted">本地绑定固定为 127.0.0.1；远程 IP:端口映射要求服务端启用 exit-node。</div>
+      <details v-if="forwardLog"><summary>转发日志</summary><pre class="log">{{forwardLog}}</pre></details>
+    </section>
+  </div>
+  <div class="footer">上游 Tailscale Tailcat · BSD 3-Clause · <a href="https://github.com/tailscale/tailcat" target="_blank" rel="noreferrer">官方文档</a>。手动停止会撤销对应自启；卸载保留配置和密钥。</div>
+</div>
+<script type="module">
+var app=new Vue({
+  el:'#app',
+  data:{
+    version:'0.8.0.1',upstreamVersion:'0.8.0',serverStatus:0,forwardStatus:0,serverAddress:'',serverLog:'',forwardLog:'',keys:'',loaded:false,
+    form:{services:'18080',keyName:'new',allow:'',fullAddress:false},
+    identity:{name:'default',type:'server',fixed:false,value:''},forward:{address:'',mappings:'18081:18080',keyName:''},pingAddress:'',pingOutput:'',busy:{server:false,forward:false,key:false,ping:false}
+  },
+  mounted(){this.refresh(true);setInterval(()=>this.refresh(false),5000)},
+  methods:{
+    rpc(action,param,cb,kind){AjaxPost('/Action/call',{func_name:'plugin_tailcat',action:action,param:param||{}},cb,()=>{if(kind){this.busy[kind]=false;if(kind==='ping')this.pingOutput='请求失败，请检查会话或网络';alert('请求失败，请检查登录会话或网络后重试')}})},
+    op(type,param,cb,kind){this.rpc('show',Object.assign({},param||{},{TYPE:type}),cb,kind)},
+    refresh(fill){
+      this.rpc('show',{TYPE:'status'},r=>{
+        if(!r||r.code!==0||!r.results)return;let d=r.results;
+        this.serverStatus=Number(d.serverStatus)||0;this.forwardStatus=Number(d.forwardStatus)||0;this.serverAddress=d.serverAddress||'';this.serverLog=d.serverLog||'';this.forwardLog=d.forwardLog||'';this.keys=d.keys||'';this.version=d.version||this.version;this.upstreamVersion=d.upstreamVersion||this.upstreamVersion;
+        if(fill&&!this.loaded){this.form.services=d.services||'18080';this.form.keyName=d.keyName||'new';this.form.allow=d.allow||'';this.form.fullAddress=String(d.fullAddress)==='1';this.forward.address=d.forwardAddress||'';this.forward.mappings=d.mappings||'18081:18080';this.loaded=true}
+      })
+    },
+    done(r,okText,kind){
+      this.busy[kind]=false;let d=r&&r.results?r.results:{};
+      if(r&&r.code===0&&Number(d.ok)===1){if(typeof MessageTip==='function')MessageTip(okText,'green');this.refresh(false);return true}
+      let msg=(d&&d.message)||(r&&r.message)||'操作失败';alert(msg);this.refresh(false);return false
+    },
+    serverApply(){this.busy.server=true;this.op('server_apply',{services:this.form.services,key_name:this.form.keyName,allow:this.form.allow,full_address:this.form.fullAddress?1:0},r=>this.done(r,'服务端已启动','server'),'server')},
+    stopServer(){this.busy.server=true;this.op('server_stop',{},r=>this.done(r,'服务端已停止','server'),'server')},
+    forwardApply(){this.busy.forward=true;this.op('forward_apply',{address:this.forward.address,mappings:this.forward.mappings,key_name:this.forward.keyName},r=>this.done(r,'端口转发已启动','forward'),'forward')},
+    stopForward(){this.busy.forward=true;this.op('forward_stop',{},r=>this.done(r,'端口转发已停止','forward'),'forward')},
+    genkey(){this.busy.key=true;this.op('genkey',{key_name:this.identity.name,client:this.identity.type==='client'?1:0,fixed_region:this.identity.fixed?1:0},r=>{let ok=this.done(r,'密钥已生成','key');if(ok&&r.results.keyValue)this.identity.value=r.results.keyValue},'key')},
+    ping(addr){if(!addr){alert('请输入服务端地址');return}this.busy.ping=true;this.pingOutput='正在通过 Tailcat 隧道测试…';this.op('ping',{address:addr},r=>{let ok=this.done(r,'ping 完成','ping');this.pingOutput=r&&r.results?(r.results.pingOutput||r.results.message||''):'请求失败';if(!ok&&r&&r.results&&r.results.pingOutput)this.pingOutput=r.results.pingOutput},'ping')},
+    copy(text){if(!text)return;let ok=()=>{if(typeof MessageTip==='function')MessageTip('已复制','green')};if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(text).then(ok)}else{let t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove();ok()}}
+  }
+})
+</script>
+</body>
+</html>
