@@ -35,6 +35,9 @@ type Group struct {
 	Devices       []Device `json:"devices"`
 	DomainMode    string   `json:"domain_mode"` // all|only
 	Domains       []string `json:"domains"`
+	// CaptureMode 本组代理/记录三态: proxy_record(默认,又代理又记录)、
+	// proxy_only(只代理不记录)、off(不代理不记录)。
+	CaptureMode string `json:"capture_mode"`
 }
 
 // Issue 是组内一个可修正的问题; Source 指明去哪里修。
@@ -122,6 +125,14 @@ func normalize(in Group) Group {
 		out.DomainMode = "only"
 	default:
 		out.DomainMode = "all"
+	}
+	switch strings.ToLower(strings.TrimSpace(in.CaptureMode)) {
+	case "proxy_only":
+		out.CaptureMode = "proxy_only"
+	case "off":
+		out.CaptureMode = "off"
+	default:
+		out.CaptureMode = "proxy_record"
 	}
 	out.RuleIDs = cleanList(in.RuleIDs)
 	out.Scripts = cleanList(in.Scripts)
@@ -216,10 +227,11 @@ func effectiveFrom(list []Group) capture.Config {
 		// [v1.7.2.2] 每个启用组保留一份独立条件(组内 AND, 组间 OR)。
 		// 设备不跨组去重 —— 同一台设备属于多个组是合法且常见的。
 		cfg.Groups = append(cfg.Groups, capture.GroupCondition{
-			Devices:    append([]Device(nil), g.Devices...),
-			RuleIDs:    append([]string(nil), g.RuleIDs...),
-			DomainMode: g.DomainMode,
-			Domains:    append([]string(nil), g.Domains...),
+			Devices:     append([]Device(nil), g.Devices...),
+			RuleIDs:     append([]string(nil), g.RuleIDs...),
+			DomainMode:  g.DomainMode,
+			Domains:     append([]string(nil), g.Domains...),
+			CaptureMode: g.CaptureMode,
 		})
 		for _, d := range g.Devices {
 			key := d.IP + "|" + d.MAC + "|" + d.Name
@@ -307,7 +319,8 @@ func effectiveScopeDomains(list []Group) []string {
 	out := []string{}
 	seen := map[string]bool{}
 	for _, g := range list {
-		if !g.Enabled || g.DomainMode != "only" {
+		// off(不代理不记录)组的域名不进解密白名单 —— 该组流量直接 bypass。
+		if !g.Enabled || g.DomainMode != "only" || g.CaptureMode == "off" {
 			continue
 		}
 		for _, d := range g.Domains {

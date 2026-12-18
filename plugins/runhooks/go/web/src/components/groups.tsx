@@ -22,6 +22,7 @@ type Group = {
   devices: Device[]
   domain_mode: string
   domains: string[]
+  capture_mode?: "proxy_record" | "proxy_only" | "off"
   errors?: Issue[]
 }
 type Rule = {
@@ -49,13 +50,14 @@ type Draft = {
   devices: Device[]
   domain_mode: "all" | "only"
   domains: string
+  capture_mode: "proxy_record" | "proxy_only" | "off"
 }
 type CustomEdit =
   | { kind: "rule"; id?: string; json: string; descr: string }
   | { kind: "script"; name: string; content: string }
   | null
 
-const EMPTY_DRAFT: Draft = { name: "", rule_ids: [], scripts: [], custom_rule_ids: [], custom_scripts: [], devices: [], domain_mode: "only", domains: "" }
+const EMPTY_DRAFT: Draft = { name: "", rule_ids: [], scripts: [], custom_rule_ids: [], custom_scripts: [], devices: [], domain_mode: "only", domains: "", capture_mode: "proxy_record" }
 
 const SOURCE_LABEL: Record<string, string> = {
   config: "配置", rule: "规则", script: "脚本", runtime: "运行", subscription: "订阅",
@@ -191,6 +193,7 @@ export function GroupsPanel() {
       devices: (g.devices ?? []).map((d) => ({ ...d })),
       domain_mode: g.domain_mode === "only" ? "only" : "all",
       domains: (g.domains ?? []).join("\n"),
+      capture_mode: g.capture_mode === "proxy_only" || g.capture_mode === "off" ? g.capture_mode : "proxy_record",
     })
     setEditing(g.id)
     setError(null); setMsg(null)
@@ -218,6 +221,7 @@ export function GroupsPanel() {
       devices: draft.devices,
       domain_mode: draft.domain_mode,
       domains: draft.domains.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean),
+      capture_mode: draft.capture_mode,
     }
     setBusy(true); setError(null)
     try {
@@ -438,6 +442,9 @@ export function GroupsPanel() {
                 设备 {g.devices?.length ?? 0}{(g.devices?.length ?? 0) > 0 ? `：${(g.devices ?? []).map((d) => d.ip || d.mac || d.name).join("、")}` : "（空=全部）"}
               </span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">域名 {g.domain_mode === "only" ? `仅 ${g.domains?.length ?? 0} 个` : "全部"}</span>
+              <span className={`rounded px-1.5 py-0.5 text-[10px] ${g.capture_mode === "off" ? "bg-muted text-muted-foreground" : g.capture_mode === "proxy_only" ? "bg-amber-500/10 text-amber-700 dark:text-amber-300" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"}`} data-testid={`groups-capturemode-${g.id}`}>
+                {g.capture_mode === "off" ? "不代理不记录" : g.capture_mode === "proxy_only" ? "只代理不记录" : "又代理又记录"}
+              </span>
               <div className="ml-auto flex items-center gap-1">
                 <Button size="xs" variant="ghost" onClick={() => startEdit(g)} data-testid={`groups-edit-${g.id}`}><Pencil className="h-3 w-3" /> 编辑</Button>
                 <Button size="icon-xs" variant="ghost" onClick={() => void remove(g)} data-testid={`groups-del-${g.id}`}><Trash2 className="h-3 w-3" /></Button>
@@ -731,7 +738,18 @@ function Editor(p: EditorProps) {
         </div>
       </div>
 
-      {/* ⑤ 域名范围 */}
+      {/* ⑤ 代理 / 记录模式 */}
+      <div>
+        <div className="mb-1 flex items-center gap-3">
+          <span className="w-20 text-[11px] text-muted-foreground">代理 · 记录</span>
+          <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.capture_mode === "proxy_record"} onChange={() => setDraft({ ...draft, capture_mode: "proxy_record" })} data-testid="groups-capture-record" /> 又代理又记录</label>
+          <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.capture_mode === "proxy_only"} onChange={() => setDraft({ ...draft, capture_mode: "proxy_only" })} data-testid="groups-capture-proxy-only" /> 只代理不记录</label>
+          <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.capture_mode === "off"} onChange={() => setDraft({ ...draft, capture_mode: "off" })} data-testid="groups-capture-off" /> 不代理不记录</label>
+        </div>
+        <p className="text-[10px] text-muted-foreground">只代理不记录：照常解密与规则/脚本改写，但不保存会话；不代理不记录：本组流量直接放行，不解密也不保存。</p>
+      </div>
+
+      {/* ⑥ 域名范围 */}
       <div>
         <div className="mb-1 flex items-center gap-3">
           <span className="w-20 text-[11px] text-muted-foreground">条件 · 域名范围</span>

@@ -515,6 +515,16 @@ func (e *Engine) record(f store.Flow) (store.FlowID, bool) {
 			return "", false
 		}
 		if groupMatched {
+			// [capture-mode] 命中需求组后按该组三态决定记录:
+			// proxy_only(只代理不记录) / off(不代理不记录) 跳过落库,
+			// proxy_record(默认) 才落库。全局 capture.paused 由 store.Add 独立短路。
+			if gm, ok2 := e.attributor.(interface {
+				GroupCaptureMode(*store.Flow) (string, bool)
+			}); ok2 {
+				if mode, _ := gm.GroupCaptureMode(&f); mode == "proxy_only" || mode == "off" {
+					return "", false
+				}
+			}
 			return e.sink.Add(f)
 		}
 		if e.scope != nil && !e.scope.ShouldRecord(

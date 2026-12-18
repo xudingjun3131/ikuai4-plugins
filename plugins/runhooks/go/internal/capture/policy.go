@@ -45,6 +45,9 @@ type GroupCondition struct {
 	SubscriptionIDs []string `json:"subscription_ids,omitempty"`
 	DomainMode      string   `json:"domain_mode,omitempty"`
 	Domains         []string `json:"domains,omitempty"`
+	// CaptureMode 是本组的代理/记录三态: proxy_record(默认,又代理又记录)、
+	// proxy_only(只代理不记录)、off(不代理不记录)。off 组域名不进解密白名单。
+	CaptureMode string `json:"capture_mode,omitempty"`
 }
 
 type RuleMatcher interface {
@@ -194,6 +197,7 @@ func normalizeGroups(in []GroupCondition) ([]GroupCondition, error) {
 			Devices: c.Devices, RuleIDs: c.RuleIDs,
 			SubscriptionIDs: c.SubscriptionIDs,
 			DomainMode:      c.DomainMode, Domains: c.Domains,
+			CaptureMode:     g.CaptureMode,
 		})
 	}
 	return out, nil
@@ -580,6 +584,28 @@ func (p *Policy) AttributWithGroup(f *store.Flow) (bool, bool) {
 		}
 	}
 	return keep, false
+}
+
+// GroupCaptureMode 返回完整命中本条流的需求组的代理/记录三态。
+// 命中返回该组 capture_mode(proxy_record/proxy_only/off)与 true; 未命中返回空串与 false。
+// 用于 Engine.record 按组决定记录行为: proxy_only/off 组只代理(或不代理)但不落库。
+func (p *Policy) GroupCaptureMode(f *store.Flow) (string, bool) {
+	cfg := p.Get()
+	if !cfg.Enabled || len(cfg.Groups) == 0 {
+		return "", false
+	}
+	known := p.knownDevices()
+	host := hostOf(f)
+	for _, g := range cfg.Groups {
+		if groupMatches(g, f, known, host) {
+			mode := g.CaptureMode
+			if mode == "" {
+				mode = "proxy_record"
+			}
+			return mode, true
+		}
+	}
+	return "", false
 }
 
 // groupMatches 判定一条流是否满足某个需求组(组内 AND)。空维度不过滤;
