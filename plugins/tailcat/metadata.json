@@ -2,11 +2,13 @@
   "name": "tailcat",
   "alias": "Tailcat",
   "manufacturer": "Tailscale",
-  "version": "0.8.0.1",
+  "version": "0.8.0.2",
   "type": "external",
   "description": "Tailcat 无账号、无控制面的点对点 WireGuard 加密连接工具，支持端口映射、exit-node、客户端转发与连通性测试。",
-  "arch": ["x86_64"],
-  "releasenotes": "首个独立插件版本，内置官方 v0.8.0 静态二进制。提供服务端、密钥、客户端端口转发和 ping 管理页，配置与密钥落数据卷，首次安装不启动。",
+  "arch": [
+    "x86_64"
+  ],
+  "releasenotes": "v0.8.0.2 修复插件页被设备全局 overflow:hidden 裁切: #app 增加 tc-wrap 全屏滚动容器(100vh+overflow-y auto), 长页面可正常滚动查看底部内容。｜首个独立插件版本，内置官方 v0.8.0 静态二进制。提供服务端、密钥、客户端端口转发和 ping 管理页，配置与密钥落数据卷，首次安装不启动。",
   "upgradetype": "upgrade",
   "bin": {
     "x86_64": {
