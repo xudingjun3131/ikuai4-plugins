@@ -327,12 +327,23 @@
       </div>
       <p class="hint">测的是每个节点实际访问该地址的握手+首字节耗时；失败原因可能是节点不可用、地址被墙或超时。结果按延迟从低到高排序，失败节点排在最后。</p>
       <p v-if="probeSummary" class="hint">共 {{ probeSummary.total }} 个节点：成功 {{ probeSummary.success }} / 失败 {{ probeSummary.failed }}，用时 {{ (probeSummary.elapsed_ms/1000).toFixed(1) }} 秒（{{ probeSummary.url }}）</p>
+      <!-- v1.0.34.7 目标域名 DNS 解析 + IP/位置 -->
+      <div v-if="probeSummary && probeSummary.host" class="hint" style="margin:6px 0;line-height:1.7">
+        <div>目标 <b>{{ probeSummary.host }}</b>：</div>
+        <div v-if="probeSummary.target_geo && probeSummary.target_geo.length">
+          解析 IP/位置：<span v-for="(g,gi) in probeSummary.target_geo" :key="g.ip">{{ gi?'；':'' }}{{ g.ip }}<span v-if="g.location">（{{ g.location }}）</span></span>
+        </div>
+        <div v-if="probeSummary.target_resolve && probeSummary.target_resolve.system_ips && probeSummary.target_resolve.system_ips.length">系统 DNS：{{ probeSummary.target_resolve.system_ips.join('、') }}</div>
+        <div v-if="probeSummary.target_resolve && probeSummary.target_resolve.core_ips && probeSummary.target_resolve.core_ips.length">内核 DNS：{{ probeSummary.target_resolve.core_ips.join('、') }}</div>
+        <div v-if="probeSummary.target_resolve && probeSummary.target_resolve.core_error" style="color:#d97706">{{ probeSummary.target_resolve.core_error }}</div>
+      </div>
       <table v-if="probeResults.length">
-        <thead><tr><th>节点</th><th>延迟</th><th>状态 / 失败原因</th></tr></thead>
+        <thead><tr><th>节点</th><th>延迟</th><th>状态 / 失败原因</th><th>对端位置</th></tr></thead>
         <tbody><tr v-for="r in probeResults" :key="r.name">
           <td>{{ r.name }}</td>
           <td :style="{color:r.ok?(r.delay<300?'#16a34a':(r.delay<800?'#d97706':'#dc2626')):'#9ca3af'}">{{ r.ok ? r.delay+' ms' : '—' }}</td>
           <td :style="{color:r.ok?'#16a34a':'#dc2626'}">{{ r.ok ? '可用' : r.error }}</td>
+          <td class="hint"><div v-if="r.server_ip">{{ r.server_ip }}<span v-if="r.location">（{{ r.location }}）</span></div><div v-if="r.server" style="color:#9ca3af">{{ r.server }}</div><span v-if="!r.server_ip && !r.server">—</span></td>
         </tr></tbody>
       </table>
       <p v-else-if="!probeBusy && probeSummary" class="hint">没有可拨测的节点（当前订阅没有节点）。</p>

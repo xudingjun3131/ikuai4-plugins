@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -54,6 +56,10 @@ func TestProbeEndToEnd(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer srv.Close()
+
+	oldGeo := probeGeoBase
+	probeGeoBase = "http://127.0.0.1:0" // 单测不外呼真实 GeoIP
+	defer func() { probeGeoBase = oldGeo }()
 
 	a := &App{Core: &Core{CtrlAddr: strings.TrimPrefix(srv.URL, "http://")}}
 	body := strings.NewReader(`{"url":"https://example.com/health","timeout":2000,"concurrency":2}`)
@@ -113,5 +119,108 @@ func TestProbeNormalize(t *testing.T) {
 	probeNormalize(&in2)
 	if in2.TimeoutMs != 500 || in2.Concurrency != 16 {
 		t.Fatalf("边界收敛错误: %+v", in2)
+	}
+}
+
+// v1.0.34.7: 目标域名 DNS 解析(系统+内核) + 节点对端位置(server IP + GeoIP)。
+func TestProbeResolveTargetCoreDNS(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/dns/query" {
+			if r.URL.Query().Get("name") != "unit.test" || r.URL.Query().Get("type") != "A" {
+				t.Fatalf("dns/query 参数错误: %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"Answer":[{"name":"unit.test","type":1,"TTL":60,"data":"203.0.113.50"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	a := &App{Core: &Core{CtrlAddr: strings.TrimPrefix(srv.URL, "http://")}}
+	out := a.probeResolveTarget("unit.test") // 系统 DNS 对测试域失败, 内核 DNS 走伪造控制面
+	if len(out.CoreIPs) != 1 || out.CoreIPs[0] != "203.0.113.50" {
+		t.Fatalf("内核 DNS 解析错误: %+v", out)
+	}
+	if out.CoreError != "" {
+		t.Fatalf("不应有 core_error: %+v", out)
+	}
+}
+
+func TestProbeWithGeoAndNodeLocation(t *testing.T) {
+	// 伪造 GeoIP 服务
+	geoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/batch" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`[
+			{"status":"success","country":"美国","regionName":"加州","city":"洛杉矶","org":"TestOrg","query":"203.0.113.10"},
+			{"status":"success","country":"日本","regionName":"东京","city":"东京","org":"TestISP","query":"203.0.113.1"}
+		]`))
+	}))
+	defer geoSrv.Close()
+	oldGeo := probeGeoBase
+	probeGeoBase = geoSrv.URL
+	defer func() { probeGeoBase = oldGeo }()
+
+	// 伪造 mihomo: 节点 + 延迟
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/proxies" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"proxies":{"node-a":{"type":"Vmess"},"node-b":{"type":"Trojan"},"节点选择":{"type":"Selector"}}}`))
+			return
+		case strings.HasPrefix(r.URL.Path, "/proxies/") && strings.HasSuffix(r.URL.Path, "/delay"):
+			_, _ = w.Write([]byte(`{"delay":120}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer core.Close()
+
+	// 临时 config.yaml 提供节点服务器地址(对端)。
+	dir := t.TempDir()
+	cfg := "proxies:\n  - name: node-a\n    server: 203.0.113.10\n  - name: node-b\n    server: 198.51.100.20\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{Core: &Core{CtrlAddr: strings.TrimPrefix(core.URL, "http://"), DataDir: dir, ConfigPath: filepath.Join(dir, "config.yaml")}}
+
+	// 目标用 IP 字面量, 避免测试环境依赖公网 DNS。
+	req := httptest.NewRequest(http.MethodPost, "/api/probe", strings.NewReader(`{"url":"https://203.0.113.1/health","timeout":2000}`))
+	rec := httptest.NewRecorder()
+	a.hProbe(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Host         string `json:"host"`
+		TargetGeo    []struct {
+			IP       string `json:"ip"`
+			Location string `json:"location"`
+		} `json:"target_geo"`
+		Results []struct {
+			Name     string `json:"name"`
+			Server   string `json:"server"`
+			ServerIP string `json:"server_ip"`
+			Location string `json:"location"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Host != "203.0.113.1" {
+		t.Fatalf("host 解析错误: %q", out.Host)
+	}
+	if len(out.TargetGeo) != 1 || out.TargetGeo[0].IP != "203.0.113.1" || !strings.Contains(out.TargetGeo[0].Location, "日本") {
+		t.Fatalf("目标对端位置错误: %+v", out.TargetGeo)
+	}
+	for _, r := range out.Results {
+		if r.Name == "node-a" {
+			if r.ServerIP != "203.0.113.10" || !strings.Contains(r.Location, "美国") || !strings.Contains(r.Location, "TestOrg") {
+				t.Fatalf("node-a 对端位置错误: %+v", r)
+			}
+		}
+		if r.Name == "node-b" && r.Server != "198.51.100.20" {
+			t.Fatalf("node-b server 未填充: %+v", r)
+		}
 	}
 }

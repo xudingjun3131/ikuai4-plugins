@@ -1,15 +1,21 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // 节点拨测: 对全部代理节点按指定网站测延迟。
@@ -27,6 +33,168 @@ type probeNodeResult struct {
 	Delay int    `json:"delay"`
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
+	// 对端位置: 该拨测节点(代理服务器)的地址与地理位置。
+	Server   string `json:"server,omitempty"`
+	ServerIP string `json:"server_ip,omitempty"`
+	Location string `json:"location,omitempty"`
+}
+
+// 目标域名的 DNS 解析结果(系统 DNS + 内核 DNS 两路)。
+type probeTargetResolve struct {
+	SystemIPs []string `json:"system_ips"`
+	CoreIPs   []string `json:"core_ips"`
+	CoreError string   `json:"core_error,omitempty"`
+}
+
+type probeGeoEntry struct {
+	IP       string `json:"ip"`
+	Location string `json:"location"`
+}
+
+// GeoIP 服务地址做成包级变量, 单测可指向伪造服务。
+var probeGeoBase = "http://ip-api.com"
+
+// probeResolveTarget 解析拨测目标域名: 系统 DNS(路由器本机) + 内核 DNS(mihomo)。
+func (a *App) probeResolveTarget(host string) probeTargetResolve {
+	out := probeTargetResolve{SystemIPs: []string{}, CoreIPs: []string{}}
+	if host == "" || net.ParseIP(host) != nil {
+		if net.ParseIP(host) != nil {
+			out.SystemIPs = []string{host}
+			out.CoreIPs = []string{host}
+		}
+		return out
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+	if err == nil {
+		for _, ip := range ips {
+			out.SystemIPs = append(out.SystemIPs, ip.String())
+		}
+	}
+	// 内核 DNS: mihomo /dns/query, 不支持/失败时只记原因不影响拨测。
+	body, code, err := a.Core.clashReq("GET", "/dns/query?name="+url.QueryEscape(host)+"&type=A", nil, 4*time.Second)
+	if err != nil || code != http.StatusOK {
+		out.CoreError = fmt.Sprintf("内核 DNS 不可用(%v/HTTP %d)", err, code)
+		return out
+	}
+	var dq struct {
+		Answer []struct {
+			Type int    `json:"type"`
+			Data string `json:"data"`
+		} `json:"Answer"`
+	}
+	if json.Unmarshal(body, &dq) == nil {
+		for _, ans := range dq.Answer {
+			if (ans.Type == 1 || ans.Type == 28) && net.ParseIP(ans.Data) != nil {
+				out.CoreIPs = append(out.CoreIPs, ans.Data)
+			}
+		}
+	}
+	return out
+}
+
+// probeNodeServers 从当前 mihomo 配置取每个节点的服务器地址(name→server)。
+func (a *App) probeNodeServers() map[string]string {
+	out := map[string]string{}
+	path := a.Core.ConfigPath
+	if path == "" && a.Core.DataDir != "" {
+		path = a.Core.DataDir + "/config.yaml"
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	var cfg struct {
+		Proxies []struct {
+			Name   string `yaml:"name"`
+			Server string `yaml:"server"`
+		} `yaml:"proxies"`
+	}
+	if yaml.Unmarshal(b, &cfg) != nil {
+		return out
+	}
+	for _, p := range cfg.Proxies {
+		if p.Name != "" && p.Server != "" {
+			out[p.Name] = p.Server
+		}
+	}
+	return out
+}
+
+// probeGeoLocate 批量查 IP 地理位置(ip-api.com/batch), 失败降级为空, 不阻塞拨测。
+func probeGeoLocate(ips []string) map[string]string {
+	out := map[string]string{}
+	if len(ips) == 0 {
+		return out
+	}
+	uniq := make([]string, 0, len(ips))
+	seen := map[string]bool{}
+	for _, ip := range ips {
+		if ip == "" || seen[ip] {
+			continue
+		}
+		seen[ip] = true
+		uniq = append(uniq, ip)
+	}
+	for start := 0; start < len(uniq); start += 100 {
+		end := start + 100
+		if end > len(uniq) {
+			end = len(uniq)
+		}
+		arr, _ := json.Marshal(uniq[start:end])
+		req, err := http.NewRequest(http.MethodPost, probeGeoBase+"/batch?fields=status,country,regionName,city,org,query", bytes.NewReader(arr))
+		if err != nil {
+			return out
+		}
+		req.Header.Set("Content-Type", "application/json")
+		cl := &http.Client{Timeout: 5 * time.Second}
+		resp, err := cl.Do(req)
+		if err != nil {
+			continue
+		}
+		var rows []struct {
+			Status     string `json:"status"`
+			Country    string `json:"country"`
+			RegionName string `json:"regionName"`
+			City       string `json:"city"`
+			Org        string `json:"org"`
+			Query      string `json:"query"`
+		}
+		err = json.NewDecoder(resp.Body).Decode(&rows)
+		resp.Body.Close()
+		if err != nil {
+			continue
+		}
+		for _, row := range rows {
+			if row.Status != "success" || row.Query == "" {
+				continue
+			}
+			loc := strings.TrimSpace(strings.Join([]string{row.Country, row.RegionName, row.City}, " "))
+			if row.Org != "" {
+				loc += " · " + row.Org
+			}
+			out[row.Query] = strings.TrimSpace(loc)
+		}
+	}
+	return out
+}
+
+// probeResolveIP 服务器地址可能是域名也可能是 IP, 统一解析成 IP。
+func probeResolveIP(host string) string {
+	if host == "" {
+		return ""
+	}
+	if net.ParseIP(host) != nil {
+		return host
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+	if err != nil || len(ips) == 0 {
+		return ""
+	}
+	return ips[0].String()
 }
 
 // 非真实出站节点的条目类型: 策略组/内置出站不参与拨测。
@@ -155,6 +323,44 @@ func (a *App) hProbe(w http.ResponseWriter, r *http.Request) {
 		}(i, name)
 	}
 	wg.Wait()
+
+	// 目标域名 DNS 解析 + 对端(节点服务器)定位, 与拨测结果合并。
+	host := ""
+	if u, err := url.Parse(in.URL); err == nil {
+		host = u.Hostname()
+	}
+	resolve := a.probeResolveTarget(host)
+	servers := a.probeNodeServers()
+	geoIPs := append([]string{}, resolve.SystemIPs...)
+	geoIPs = append(geoIPs, resolve.CoreIPs...)
+	for i := range results {
+		srv := servers[results[i].Name]
+		if srv == "" {
+			continue
+		}
+		results[i].Server = srv
+		ip := probeResolveIP(srv)
+		results[i].ServerIP = ip
+		if ip != "" {
+			geoIPs = append(geoIPs, ip)
+		}
+	}
+	geo := probeGeoLocate(geoIPs)
+	targetGeo := make([]probeGeoEntry, 0)
+	seenT := map[string]bool{}
+	for _, ip := range append(append([]string{}, resolve.SystemIPs...), resolve.CoreIPs...) {
+		if seenT[ip] {
+			continue
+		}
+		seenT[ip] = true
+		targetGeo = append(targetGeo, probeGeoEntry{IP: ip, Location: geo[ip]})
+	}
+	for i := range results {
+		if results[i].ServerIP != "" {
+			results[i].Location = geo[results[i].ServerIP]
+		}
+	}
+
 	sortProbeResults(results)
 	success := 0
 	for _, r := range results {
@@ -163,9 +369,11 @@ func (a *App) hProbe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{
-		"ok": true, "url": in.URL, "total": len(results),
+		"ok": true, "url": in.URL, "host": host, "total": len(results),
 		"success": success, "failed": len(results) - success,
-		"elapsed_ms": time.Since(started).Milliseconds(),
-		"results":    results,
+		"elapsed_ms":     time.Since(started).Milliseconds(),
+		"target_resolve": resolve,
+		"target_geo":     targetGeo,
+		"results":        results,
 	})
 }
