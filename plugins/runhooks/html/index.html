@@ -494,6 +494,20 @@ var app = new Vue({
         b64enc(str) { return btoa(unescape(encodeURIComponent(str))); },
         callPlugin(action, param, cb) {
             AjaxPost('/Action/call', {func_name: 'plugin_runhooks', action: action, param: param}, (response) => {
+                // [rpc-compat] iKuai /Action/call 有两种返回结构:
+                //   旧: {Result, Data, ErrMsg}   新: {code, message, results}
+                // 外壳页所有回调都按 {Result, Data} 解析, 若实际返回 {code, results}
+                // 则 Data 为 undefined → status 恒为 0 → 误判「引擎已停止」、iframe 不渲染。
+                // 这里统一把新结构归一化为旧结构, 全回调兼容。
+                if (response && response.Data === undefined && response.results !== undefined) {
+                    response.Data = response.results;
+                }
+                if (response && response.Result === undefined && response.code !== undefined) {
+                    response.Result = response.code; // code 0 = 成功, Result%10000==0 判定兼容
+                }
+                if (response && response.ErrMsg === undefined && response.message !== undefined) {
+                    response.ErrMsg = response.message;
+                }
                 cb(response);
             });
         },
