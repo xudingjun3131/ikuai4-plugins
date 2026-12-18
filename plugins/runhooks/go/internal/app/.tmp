@@ -1,5 +1,5 @@
 {
-  "domain_mode": "",
+  "domain_mode": "only",
   "domains": null,
   "dst_ip_mode": "",
   "dst_ips": null,

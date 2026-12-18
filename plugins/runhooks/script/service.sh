@@ -563,6 +563,7 @@ __spawn_engine()
 	$BIN -proxy-addr $__proxy_bind:$PROXY_PORT -transparent-addr 0.0.0.0:$TRANSPARENT_PORT \
 		-api-addr $__web_bind:$API_PORT ${__api_lan_args:+$__api_lan_args} \
 		-data-dir $DATA_DIR -transparent -scope-file $SCOPE_FILE -devices-file $DEVICES_FILE \
+		-script-timeout 1s \
 		>>$LOGDIR/runhooks.log 2>&1 </dev/null &
 	echo $! > $PIDFILE
 	# [plugin-proxy] 落端口文件: OpenResty 代理按插件名查此文件找本地端口
