@@ -52,15 +52,12 @@ cat > "$TMP/bin/iptables" <<'SH'
 [ -n "${IPT_CALLS:-}" ] && printf '%s\n' "$*" >> "$IPT_CALLS"
 exit 0
 SH
-cat > "$TMP/bin/iptables-restore" <<'SH'
-#!/bin/sh
-[ -n "${IPT_CALLS:-}" ] && printf 'RESTORE %s\n' "$*" >> "$IPT_CALLS"
-exit 0
-SH
-chmod +x "$TMP/bin/ip" "$TMP/bin/iptables" "$TMP/bin/iptables-restore"
+cp "$ROOT/tests/transparent_save_stub.sh" "$TMP/bin/iptables-save"
+cp "$ROOT/tests/transparent_restore_stub.sh" "$TMP/bin/iptables-restore"
+chmod +x "$TMP/bin/ip" "$TMP/bin/iptables" "$TMP/bin/iptables-save" "$TMP/bin/iptables-restore"
 
 export OC_DATA_DIR="$TMP/data" OC_INSTALL_DIR="$TMP/inst"
-export OC_IP="$TMP/bin/ip" OC_IPT="$TMP/bin/iptables" OC_IPTRESTORE="$TMP/bin/iptables-restore"
+export OC_IP="$TMP/bin/ip" OC_IPT="$TMP/bin/iptables" OC_IPTSAVE="$TMP/bin/iptables-save" OC_IPTRESTORE="$TMP/bin/iptables-restore"
 export IPT_CALLS="$TMP/iptables.calls"
 : > "$IPT_CALLS"
 

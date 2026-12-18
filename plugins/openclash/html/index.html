@@ -313,6 +313,32 @@
     </div>
   </div>
 
+  <!-- 节点拨测（v1.0.34.6）：全部代理节点按指定网站测延迟 -->
+  <div v-show="tab==='probe'">
+    <div class="card">
+      <h2>节点拨测 <span class="hint" style="font-weight:400">（全部代理节点访问指定网站，按延迟排序）</span></h2>
+      <div class="row"><label class="lb">拨测地址</label>
+        <input class="in" style="width:520px" v-model.trim="probeUrl" placeholder="http://www.gstatic.com/generate_204"></div>
+      <div class="row">
+        <label class="lb">超时(ms)</label><input class="in" style="width:90px" v-model.number="probeTimeout">
+        <label class="lb">并发</label><input class="in" style="width:70px" v-model.number="probeConc">
+        <button class="btn primary" :disabled="probeBusy" @click="runProbe">{{ probeBusy ? '拨测中…' : '开始拨测' }}</button>
+        <button class="btn" :disabled="probeBusy" @click="probeResults=[];probeSummary=null">清空结果</button>
+      </div>
+      <p class="hint">测的是每个节点实际访问该地址的握手+首字节耗时；失败原因可能是节点不可用、地址被墙或超时。结果按延迟从低到高排序，失败节点排在最后。</p>
+      <p v-if="probeSummary" class="hint">共 {{ probeSummary.total }} 个节点：成功 {{ probeSummary.success }} / 失败 {{ probeSummary.failed }}，用时 {{ (probeSummary.elapsed_ms/1000).toFixed(1) }} 秒（{{ probeSummary.url }}）</p>
+      <table v-if="probeResults.length">
+        <thead><tr><th>节点</th><th>延迟</th><th>状态 / 失败原因</th></tr></thead>
+        <tbody><tr v-for="r in probeResults" :key="r.name">
+          <td>{{ r.name }}</td>
+          <td :style="{color:r.ok?(r.delay<300?'#16a34a':(r.delay<800?'#d97706':'#dc2626')):'#9ca3af'}">{{ r.ok ? r.delay+' ms' : '—' }}</td>
+          <td :style="{color:r.ok?'#16a34a':'#dc2626'}">{{ r.ok ? '可用' : r.error }}</td>
+        </tr></tbody>
+      </table>
+      <p v-else-if="!probeBusy && probeSummary" class="hint">没有可拨测的节点（当前订阅没有节点）。</p>
+    </div>
+  </div>
+
   <!-- 日志 -->
   <div v-show="tab==='logs'">
     <div class="card">
@@ -464,10 +490,12 @@ new Vue({
   el:'#app',
   data(){
     return {
-      tabs:[{id:'home',name:'概览'},{id:'subs',name:'订阅'},{id:'rules',name:'规则'},
+      tabs:[{id:'home',name:'概览'},{id:'subs',name:'订阅'},{id:'rules',name:'规则'},{id:'probe',name:'拨测'},
             {id:'tp',name:'流量接管'},{id:'logs',name:'日志'},{id:'backup',name:'备份'},{id:'adv',name:'高级'}],
       tab:'home', msg:'', msgOk:true,
       dashInfo:{}, dashBusy:false, customRulesText:'', customRulesCount:0, customRulesSubCount:0, customRulesBusy:false,
+      probeUrl:'http://www.gstatic.com/generate_204', probeTimeout:5000, probeConc:6,
+      probeBusy:false, probeResults:[], probeSummary:null,
       auth:{user:'',pass:''}, authNote:'',
       ruleRawMode:false, ruleItems:[], ruleDlg:false, ruleEditIdx:-1, ruleGroups:[],
       ruleForm:{type:'DOMAIN-SUFFIX',value:'',action:'DIRECT',kind:'DIRECT',group:''},
@@ -512,6 +540,14 @@ new Vue({
       }).catch(function(){});
     },
     loadDashInfo(){ var self=this; this.jget('/api/dashboard').then(function(d){ self.dashInfo=d||{}; }).catch(function(e){ self.note('面板版本查询失败: '+e,false); }); },
+    // [v1.0.34.6] 一键拨测: 后端并发测全部真实节点, 返回已排序结果。
+    runProbe(){ var self=this; if(self.probeBusy)return;
+      self.probeBusy=true; self.probeResults=[]; self.probeSummary=null;
+      self.jpost('/api/probe',{url:self.probeUrl,timeout:self.probeTimeout,concurrency:self.probeConc})
+        .then(function(d){ self.probeResults=(d&&d.results)||[]; self.probeSummary=d||{}; })
+        .catch(function(e){ self.note('拨测失败: '+e,false); })
+        .then(function(){ self.probeBusy=false; });
+    },
     updateDashboard(){ var self=this; this.dashBusy=true; this.jpost('/api/dashboard/update',{}).then(function(d){ return self.clearPanelCache().then(function(){ self.note('面板已更新到 '+(d.version||'最新版')+'，请关闭旧面板窗口后重新打开'); self.loadDashInfo(); }); }).catch(function(e){ self.note('面板更新失败: '+e,false); }).then(function(){ self.dashBusy=false; }); },
     resetDashboard(){ var self=this; this.jpost('/api/dashboard',{},'DELETE').then(function(){ return self.clearPanelCache(); }).then(function(){ self.note('已回退到内嵌面板，请重新打开控制面板'); self.loadDashInfo(); }).catch(function(e){ self.note('回退失败: '+e,false); }); },
     // ---- 流量接管 (v1.0.11) ----

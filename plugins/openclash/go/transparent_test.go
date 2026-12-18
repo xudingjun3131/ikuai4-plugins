@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeTransparentScript 写一个只回显动作与两个注入环境变量的替身脚本，用来在不碰
@@ -106,5 +107,35 @@ func TestTransparentNonJSONOutputReturns500(t *testing.T) {
 	}
 	if !strings.Contains(m["error"].(string), "输出非 JSON") {
 		t.Fatalf("错误信息不对: %v", m)
+	}
+}
+
+func TestTransparentActionTimeout(t *testing.T) {
+	for _, action := range []string{"apply", "remove"} {
+		if got := transparentActionTimeout(action); got != 45*time.Second {
+			t.Fatalf("%s timeout=%s, want 45s", action, got)
+		}
+	}
+	for _, action := range []string{"status", "validate", "self-status"} {
+		if got := transparentActionTimeout(action); got != 20*time.Second {
+			t.Fatalf("%s timeout=%s, want 20s", action, got)
+		}
+	}
+}
+
+func TestLogsCanReadTransparentLog(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "logs", "transparent.log"), []byte("applied mode=restore-noflush elapsed=1s\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{InstallDir: dir, DataDir: dir}
+	r := httptest.NewRequest(http.MethodGet, "/api/logs?source=transparent&lines=20", nil)
+	w := httptest.NewRecorder()
+	a.buildAPIMux().ServeHTTP(w, r)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "mode=restore-noflush") {
+		t.Fatalf("transparent 日志不可读: code=%d body=%q", w.Code, w.Body.String())
 	}
 }

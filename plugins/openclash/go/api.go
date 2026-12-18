@@ -111,6 +111,8 @@ func (a *App) buildAPIMux() http.Handler {
 	m.HandleFunc("PUT /api/groups/{name}", a.hGroupSelect)
 	m.HandleFunc("GET /api/groups/{name}/delay", a.hGroupDelay)
 	m.HandleFunc("GET /api/proxies/{name}/delay", a.hProxyDelay)
+	// [v1.0.34.6] 节点拨测: 全部真实节点按指定网站并发测延迟并排序汇总。
+	m.HandleFunc("POST /api/probe", a.hProbe)
 	m.HandleFunc("PATCH /api/configs", a.hPatchConfigs)
 
 	// 流量接管 (v1.0.11): 3 个 uClibc iptables 扩展 + REDIRECT/TPROXY 规则 + TUN 节点
@@ -390,9 +392,22 @@ func (a *App) hCoreAction(w http.ResponseWriter, r *http.Request) {
 		}
 		go a.ensureSelfProxy()
 	case "stop":
-		// 先撤 OUTPUT 再停内核，避免 redir 指向已停止的监听。
-		_, _ = a.removeSelfProxyRuntime()
+		// 先撤 LAN/OUTPUT 再停内核，避免 REDIRECT 指向已退出监听。
+		_, lanErr := a.runTransparent("remove")
+		_, selfErr := a.removeSelfProxyRuntime()
+		a.clearTrafficTakeoverRetry()
 		a.Core.Stop()
+		var cleanupErrs []string
+		if lanErr != nil {
+			cleanupErrs = append(cleanupErrs, "LAN: "+lanErr.Error())
+		}
+		if selfErr != nil {
+			cleanupErrs = append(cleanupErrs, "自身: "+selfErr.Error())
+		}
+		if len(cleanupErrs) > 0 {
+			fail(w, 500, strings.Join(cleanupErrs, "; "))
+			return
+		}
 	case "restart":
 		_, _ = a.removeSelfProxyRuntime()
 		if err := a.Core.Restart(); err != nil {
@@ -424,8 +439,13 @@ func (a *App) hLogs(w http.ResponseWriter, r *http.Request) {
 		src = "core"
 	}
 	name := "core.log"
-	if src == "engine" {
+	switch src {
+	case "engine":
 		name = "engine.log"
+	case "transparent":
+		// apply/remove 的分阶段结果和耗时只写在这里；只读暴露给已登录的
+		// 插件会话，QA 不再需要为了 transparent.log 猜根因或索取 shell。
+		name = "transparent.log"
 	}
 	b, err := os.ReadFile(filepath.Join(a.DataDir, "logs", name))
 	if err != nil {
@@ -746,13 +766,23 @@ func (a *App) transparentScript() string {
 	return filepath.Join(a.InstallDir, "script", "transparent.sh")
 }
 
+func transparentActionTimeout(action string) time.Duration {
+	// 批量下发已消除逐条 iptables 的线性放大；45s 只作为慢闪存、锁等待等
+	// 异常环境的最后护栏，不再让 apply/remove 与轻量 status 共用 20s。
+	if action == "apply" || action == "remove" {
+		return 45 * time.Second
+	}
+	return 20 * time.Second
+}
+
 func (a *App) runTransparent(action string) (map[string]any, error) {
 	script := a.transparentScript()
 	st, err := os.Stat(script)
 	if err != nil || st.IsDir() {
 		return nil, fmt.Errorf("transparent.sh 不存在: %s", script)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	timeout := transparentActionTimeout(action)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/bash", script, action)
 	cmd.Env = append(os.Environ(),
@@ -763,7 +793,7 @@ func (a *App) runTransparent(action string) (map[string]any, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if ctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("transparent.sh 执行超时 (20s)")
+		return nil, fmt.Errorf("transparent.sh 执行超时 (%s, action=%s)", timeout, action)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("transparent.sh 执行失败: %v %s", err, strings.TrimSpace(stderr.String()))

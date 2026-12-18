@@ -20,10 +20,14 @@ EXTDIR="$OC_INSTALL_DIR/ext"
 LIBDIR="$OC_DATA_DIR/xtables_lib"
 LOG="$OC_DATA_DIR/logs/transparent.log"
 RULES="$OC_DATA_DIR/transparent.rules"
+LIVE_RULES="$OC_DATA_DIR/transparent.live.rules"
+LIVE_SAVE="$OC_DATA_DIR/transparent.live.save"
 STATE="$OC_DATA_DIR/transparent.state"
+DNS_CONFLICT_STATE="$OC_DATA_DIR/dns_owner_conflict"
 
 IPT="${OC_IPT:-/usr/sbin/iptables}"
 IP="${OC_IP:-/sbin/ip}"
+IPTSAVE="${OC_IPTSAVE:-/usr/sbin/iptables-save}"
 IPTRESTORE="${OC_IPTRESTORE:-/usr/sbin/iptables-restore}"
 
 MARK=1
@@ -80,6 +84,23 @@ log(){ printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null; }
 jout(){ printf '%s\n' "$1"; }
 fail_json(){ jout "{\"ok\":false,\"action\":\"${ACTION:-unknown}\",\"error\":\"$1\"}"; log "FAIL: $1"; }
 
+# 53 只允许一个 owner。NetLoom 不劫持 DNS；这里识别 AdGuard 直连
+# REDIRECT、NetFence 与 ShellCrash 的 DNS 链。自己的 OPENCLASH_DNS 不算冲突。
+dns_foreign_rules(){
+  "$IPT" -t nat -S 2>/dev/null | awk -v self="$DNS_CHAIN" '
+    { split($0,f," "); chain=f[2] }
+    f[1]=="-A" && chain=="PREROUTING" { pre[++n]=$0 }
+    f[1]=="-A" && chain!="PREROUTING" && chain!=self && /--dport 53/ && /-j REDIRECT/ { bad[chain]=1 }
+    END {
+      for(i=1;i<=n;i++) {
+        line=pre[i]; if(line ~ /-j RETURN/) continue
+        if(line ~ /--dport 53/ && line ~ /-j REDIRECT/) { print line; continue }
+        split(line,f," ")
+        for(j=1;j<=length(f);j++) if(f[j]=="-j" && bad[f[j+1]]) { print line; break }
+      }
+    }'
+}
+
 # ---- 端口 / TUN 开关：从 config.yaml 顶层标量读取（只取数字/布尔，不引入任意字符串）----
 cfg_num(){
   [ -f "$CFG" ] || { printf '0'; return; }
@@ -97,7 +118,8 @@ cfg_flag(){
 cfg_dns_port(){
   [ -f "$CFG" ] || { printf '0'; return; }
   awk -F: '/^dns[[:space:]]*:/ {d=1; next} d && /^[^[:space:]#]/ {d=0} \
-    d && /listen/ {gsub(/[^0-9]/,"",$NF); print ($NF==""?0:$NF); exit}' "$CFG" | head -1
+    d && /enable[[:space:]]*:/ { if ($0 ~ /true|yes|1/) e=1; else e=0 } \
+    d && /listen/ && e {gsub(/[^0-9]/,"",$NF); print ($NF==""?0:$NF); exit}' "$CFG" | head -1
 }
 cfg_tun_flag(){
   [ -f "$CFG" ] || { printf '0'; return; }
@@ -181,6 +203,107 @@ gen_rules(){
 
 ipt(){ "$IPT" "$@" >>"$LOG" 2>&1; }
 
+# apply 的慢点不是某条规则，而是每条规则都重新 fork/exec iptables 并重复
+# 解析扩展、抢内核锁。真机一次 apply 可达百余次调用，20s 内还要再跑 status。
+# 实际下发改为 iptables-save 一次快照 + iptables-restore --noflush 一次事务：
+# 只删/清 OpenClash 自己的链和跳链，NetLoom、AdGuard、NetFence 及固件规则原样保留。
+saved_chain_exists(){
+  local table="$1" chain="$2"
+  awk -v t="*$table" -v c=":$chain" '
+    $0==t { on=1; next } /^\*/ { on=0 }
+    on && $1==c { found=1; exit }
+    END { exit(found ? 0 : 1) }
+  ' "$LIVE_SAVE"
+}
+
+saved_delete_jumps(){
+  local table="$1" parent="$2" target_re="$3"
+  awk -v t="*$table" -v p="$parent" -v re="$target_re" '
+    $0==t { on=1; next } /^\*/ { on=0 }
+    on && $1=="-A" && $2==p {
+      for (i=3; i<NF; i++) if ($i=="-j" && $(i+1) ~ re) {
+        $1="-D"; print; next
+      }
+    }
+  ' "$LIVE_SAVE"
+}
+
+gen_live_rules(){
+  local redir="$1" tproxy="$2" dns="$3"
+  local tcp_live=0 udp_live=0 dns_live=0
+  saved_chain_exists nat "$TCP_CHAIN" && tcp_live=1
+  saved_chain_exists mangle "$UDP_CHAIN" && udp_live=1
+  saved_chain_exists nat "$DNS_CHAIN" && dns_live=1
+  [ "$redir" != "0" ] && tcp_live=1
+  [ "$tproxy" != "0" ] && udp_live=1
+  [ "$dns" != "0" ] && dns_live=1
+  {
+    printf '*nat\n'
+    saved_delete_jumps nat PREROUTING '^('"$TCP_CHAIN"'|'"$DNS_CHAIN"')$'
+    if [ "$tcp_live" = 1 ]; then
+      printf -- ':%s - [0:0]\n-F %s\n' "$TCP_CHAIN" "$TCP_CHAIN"
+      if [ "$redir" != "0" ]; then
+        guard_lines "$TCP_CHAIN"
+        for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
+        printf -- '-A %s -p tcp -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$redir"
+        for s in $LAN_SRC; do printf -- '-I PREROUTING 1 -p tcp -s %s -j %s\n' "$s" "$TCP_CHAIN"; done
+      fi
+    fi
+    if [ "$dns_live" = 1 ]; then
+      printf -- ':%s - [0:0]\n-F %s\n' "$DNS_CHAIN" "$DNS_CHAIN"
+      if [ "$dns" != "0" ]; then
+        printf -- '-A %s -p udp -m udp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"
+        printf -- '-A %s -p tcp -m tcp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"
+        for s in $LAN_SRC; do
+          printf -- '-I PREROUTING 1 -p udp -m udp --dport 53 -s %s -j %s\n' "$s" "$DNS_CHAIN"
+          printf -- '-I PREROUTING 1 -p tcp -m tcp --dport 53 -s %s -j %s\n' "$s" "$DNS_CHAIN"
+        done
+      fi
+    fi
+    printf 'COMMIT\n*mangle\n'
+    saved_delete_jumps mangle PREROUTING '^'"$UDP_CHAIN"'$'
+    if [ "$udp_live" = 1 ]; then
+      printf -- ':%s - [0:0]\n-F %s\n' "$UDP_CHAIN" "$UDP_CHAIN"
+      if [ "$tproxy" != "0" ]; then
+        printf -- '-A %s -m socket --transparent -j RETURN\n' "$UDP_CHAIN"
+        printf -- '-A %s -m socket --nowildcard -j RETURN\n' "$UDP_CHAIN"
+        guard_lines "$UDP_CHAIN"
+        for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
+        printf -- '-A %s -p udp -j TPROXY --on-port %s --on-ip 0.0.0.0 --tproxy-mark %s\n' "$UDP_CHAIN" "$tproxy" "$MARK"
+        for s in $LAN_SRC; do printf -- '-I PREROUTING 1 -s %s -j %s\n' "$s" "$UDP_CHAIN"; done
+      fi
+    fi
+    printf 'COMMIT\n'
+    # admin 已明确不再重建 WAN DROP；apply 只批量清理历史 guard。
+    if saved_chain_exists filter "$GUARD_CHAIN"; then
+      printf '*filter\n'
+      saved_delete_jumps filter INPUT '^'"$GUARD_CHAIN"'$'
+      printf -- '-F %s\n-X %s\nCOMMIT\n' "$GUARD_CHAIN" "$GUARD_CHAIN"
+    fi
+  } >"$LIVE_RULES" 2>/dev/null
+}
+
+restore_live_rules(){
+  if ! "$IPTSAVE" >"$LIVE_SAVE" 2>>"$LOG"; then
+    rm -f "$LIVE_SAVE"
+    fail_json "读取现有 iptables 规则失败"
+    return 1
+  fi
+  gen_live_rules "$@"
+  if ! "$IPTRESTORE" --noflush --test "$LIVE_RULES" >>"$LOG" 2>&1; then
+    rm -f "$LIVE_SAVE"
+    fail_json "批量规则集校验未通过，详见 transparent.log"
+    return 1
+  fi
+  if ! "$IPTRESTORE" --noflush "$LIVE_RULES" >>"$LOG" 2>&1; then
+    rm -f "$LIVE_SAVE"
+    fail_json "批量规则下发失败，详见 transparent.log"
+    return 1
+  fi
+  rm -f "$LIVE_SAVE"
+  return 0
+}
+
 # ---- 撤除（幂等：跳链、链、策略路由全清）----
 # [v1.0.28] WAN 入站防护独立幂等动作: 只管 filter INPUT 的 GUARD_CHAIN,
 # 不碰 nat/mangle 透明链、不读写 STATE。与透明规则生命周期解耦 ——
@@ -228,7 +351,7 @@ do_remove(){
   # WAN 口代理端口重新全开(1.0.26 真机缺陷)。由 do_wan_guard 独立常驻 + 自愈。
   "$IP" rule  del fwmark "$MARK" table "$TABLE" >>"$LOG" 2>&1
   "$IP" route del local 0.0.0.0/0 dev lo table "$TABLE" >>"$LOG" 2>&1
-  rm -f "$STATE"
+  rm -f "$STATE" "$DNS_CONFLICT_STATE"
   log "removed"
   return 0
 }
@@ -236,59 +359,36 @@ do_remove(){
 # ---- 应用 ----
 do_apply(){
   ensure_libdir || { fail_json "无法建立 xtables 扩展目录"; return 1; }
-  local redir tproxy dns d s p
+  local redir tproxy dns d s p dns_skip=0
   redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port); dns=$(cfg_dns_port)
   [ -n "$redir" ]   || redir=0
   [ -n "$tproxy" ]  || tproxy=0
   [ -n "$dns" ]     || dns=0
+  rm -f "$DNS_CONFLICT_STATE"
+  if [ "$dns" != "0" ] && [ -n "$(dns_foreign_rules)" ]; then
+    # DNS 冲突不能拖垮整个 LAN 接管：只跳过 DNS 重定向，保留 TCP/UDP 代理。
+    dns_skip=1
+    log "DNS 53 已由 AdGuard/NetFence/ShellCrash 接管，跳过 OPENCLASH_DNS；LAN TCP 接管继续"
+    dns=0
+  fi
   if [ "$redir" = "0" ] && [ "$tproxy" = "0" ]; then
     fail_json "config.yaml 未配置 redir-port 或 tproxy-port，请先在配置页开启透明端口"; return 1
   fi
   if [ "$(ext_count)" -lt 3 ]; then
     fail_json "三个 iptables 用户态扩展未齐备，无法下发透明规则"; return 1
   fi
-  gen_rules "$redir" "$tproxy" "$dns"
-  "$IPTRESTORE" --test "$RULES" >>"$LOG" 2>&1 || { fail_json "规则集校验未通过，详见 transparent.log"; return 1; }
-  do_remove
-  if [ "$dns" != "0" ]; then
-    ipt -t nat -N "$DNS_CHAIN"
-    ipt -t nat -A "$DNS_CHAIN" -p udp --dport 53 -j REDIRECT --to-ports "$dns" || { fail_json "DNS UDP 重定向失败"; return 1; }
-    ipt -t nat -A "$DNS_CHAIN" -p tcp --dport 53 -j REDIRECT --to-ports "$dns" || { fail_json "DNS TCP 重定向失败"; return 1; }
-    # [v1.0.25] DNS 跳链同样只拦 LAN 私网源
-    for s in $LAN_SRC; do
-      ipt -t nat -I PREROUTING 1 -p udp --dport 53 -s "$s" -j "$DNS_CHAIN" || { fail_json "DNS UDP 跳链失败"; return 1; }
-      ipt -t nat -I PREROUTING 1 -p tcp --dport 53 -s "$s" -j "$DNS_CHAIN" || { fail_json "DNS TCP 跳链失败"; return 1; }
-    done
-  fi
-  if [ "$redir" != "0" ]; then
-    ipt -t nat -N "$TCP_CHAIN"
-    apply_guards "$TCP_CHAIN" nat
-    for d in $BYPASS; do ipt -t nat -A "$TCP_CHAIN" -d "$d" -j RETURN; done
-    ipt -t nat -A "$TCP_CHAIN" -p tcp -j REDIRECT --to-ports "$redir" || { fail_json "REDIRECT 规则下发失败"; return 1; }
-    # [v1.0.25] 只把私网源 TCP 送进透明链
-    for s in $LAN_SRC; do
-      ipt -t nat -I PREROUTING 1 -p tcp -s "$s" -j "$TCP_CHAIN" || { fail_json "nat 跳链下发失败"; return 1; }
-    done
-  fi
+  local started=$SECONDS
+  restore_live_rules "$redir" "$tproxy" "$dns" || return 1
+  # 策略路由跟随本次配置，重复 apply 不累积重复 rule/route。
+  "$IP" rule  del fwmark "$MARK" table "$TABLE" >>"$LOG" 2>&1
+  "$IP" route del local 0.0.0.0/0 dev lo table "$TABLE" >>"$LOG" 2>&1
   if [ "$tproxy" != "0" ]; then
     "$IP" rule  add fwmark "$MARK" table "$TABLE" >>"$LOG" 2>&1
     "$IP" route add local 0.0.0.0/0 dev lo table "$TABLE" >>"$LOG" 2>&1
-    ipt -t mangle -N "$UDP_CHAIN"
-    ipt -t mangle -A "$UDP_CHAIN" -m socket --transparent -j RETURN || { fail_json "socket 匹配规则下发失败"; return 1; }
-    # [v1.0.23] 与 gen_rules 同步: 前置 reply/本机归属排除(设备原生, 不依赖 conntrack)
-    ipt -t mangle -A "$UDP_CHAIN" -m socket --nowildcard -j RETURN
-    apply_guards "$UDP_CHAIN" mangle
-    for d in $BYPASS; do ipt -t mangle -A "$UDP_CHAIN" -d "$d" -j RETURN; done
-    ipt -t mangle -A "$UDP_CHAIN" -p udp -j TPROXY --on-port "$tproxy" --on-ip 0.0.0.0 --tproxy-mark "$MARK" || { fail_json "TPROXY 规则下发失败"; return 1; }
-    # [v1.0.25] mangle UDP 跳链同样只拦私网源
-    for s in $LAN_SRC; do
-      ipt -t mangle -I PREROUTING 1 -s "$s" -j "$UDP_CHAIN" || { fail_json "mangle 跳链下发失败"; return 1; }
-    done
   fi
-  # [v1.0.28] WAN 防护走独立幂等动作(与 do_apply 解耦), 保证 apply 也重建一次。
-  OC_WG_SILENT=1 do_wan_guard || return 1
+  [ "$dns_skip" = 1 ] && : > "$DNS_CONFLICT_STATE"
   printf 'redir=%s tproxy=%s dns=%s\n' "$redir" "$tproxy" "$dns" > "$STATE"
-  log "applied redir=$redir tproxy=$tproxy"
+  log "applied redir=$redir tproxy=$tproxy dns=$dns mode=restore-noflush elapsed=$((SECONDS-started))s"
   return 0
 }
 
@@ -305,7 +405,7 @@ do_ensure_tun(){
 
 do_status(){
   ensure_libdir
-  local redir tproxy tundev tunen autoroute active=0 iprule=0 iproute=0 ec libready=0 wg=0 wgn=0
+  local redir tproxy tundev tunen autoroute active=0 iprule=0 iproute=0 ec libready=0 wg=0 wgn=0 dnsconf=0
   redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port)
   [ -n "$redir" ]  || redir=0
   [ -n "$tproxy" ] || tproxy=0
@@ -316,18 +416,26 @@ do_status(){
   "$IP" route show table "$TABLE" 2>/dev/null | grep -q "local default" && iproute=1
   ec=$(ext_count)
   [ -d "$LIBDIR" ] && libready=1
-  # [v1.0.22] 端口转发保护 RETURN 是否真在链上(可只读回读, 无需 shell 登设备)
+  # 每个链只读取一次；旧实现按自身 IP 数量重复执行 iptables -S，状态回读
+  # 在 apply 尾部又会把多网口设备拖过 20s。
   local guard_tcp=0 guard_udp=0 reply_exclude=0 x
+  local tcp_rules udp_rules input_rules guard_rules
+  tcp_rules=$("$IPT" -t nat -S "$TCP_CHAIN" 2>/dev/null)
+  udp_rules=$("$IPT" -t mangle -S "$UDP_CHAIN" 2>/dev/null)
   for x in $(own_ipv4s); do
-    "$IPT" -t nat -S "$TCP_CHAIN" 2>/dev/null | grep -q -- "-d $x/32 -j RETURN" && guard_tcp=$((guard_tcp+1))
-    "$IPT" -t mangle -S "$UDP_CHAIN" 2>/dev/null | grep -q -- "-d $x/32 -j RETURN" && guard_udp=$((guard_udp+1))
+    [[ "$tcp_rules" == *"-d $x/32 -j RETURN"* ]] && guard_tcp=$((guard_tcp+1))
+    [[ "$udp_rules" == *"-d $x/32 -j RETURN"* ]] && guard_udp=$((guard_udp+1))
   done
   # [v1.0.23] reply 方向排除是否在链上(只读回读, 无需设备侧 console)
-  "$IPT" -t mangle -S "$UDP_CHAIN" 2>/dev/null | grep -q -- "-m socket --nowildcard -j RETURN" && reply_exclude=1
+  [[ "$udp_rules" == *"-m socket --nowildcard -j RETURN"* ]] && reply_exclude=1
   # [v1.0.26] WAN 防护链是否在位(只读回读)
-  "$IPT" -t filter -S INPUT 2>/dev/null | grep -q -- "-j $GUARD_CHAIN" && wg=1
-  wgn=$("$IPT" -t filter -S "$GUARD_CHAIN" 2>/dev/null | grep -c -- '-j DROP')
-  jout "{\"ok\":true,\"action\":\"status\",\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$guard_tcp,\"port_forward_guard_udp\":$guard_udp,\"reply_exclude_udp\":$reply_exclude,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\",\"wan_guard\":$wg,\"wan_guard_drop\":$wgn}"
+  input_rules=$("$IPT" -t filter -S INPUT 2>/dev/null)
+  guard_rules=$("$IPT" -t filter -S "$GUARD_CHAIN" 2>/dev/null)
+  [[ "$input_rules" == *"-j $GUARD_CHAIN"* ]] && wg=1
+  wgn=$(printf '%s\n' "$guard_rules" | grep -c -- '-j DROP')
+  [ -f "$DNS_CONFLICT_STATE" ] && dnsconf=1
+  [ -n "$(dns_foreign_rules)" ] && dnsconf=1
+  jout "{\"ok\":true,\"action\":\"status\",\"dns_owner_conflict\":$dnsconf,\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$guard_tcp,\"port_forward_guard_udp\":$guard_udp,\"reply_exclude_udp\":$reply_exclude,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\",\"wan_guard\":$wg,\"wan_guard_drop\":$wgn}"
 }
 
 ACTION="${1:-status}"
@@ -339,8 +447,10 @@ case "$ACTION" in
                if [ "$redir" = "0" ] && [ "$tproxy" = "0" ]; then fail_json "config.yaml 未配置 redir-port 或 tproxy-port"; exit 1; fi; \
                gen_rules "$redir" "$tproxy" "$(cfg_dns_port)"; \
                if "$IPTRESTORE" --test "$RULES" >>"$LOG" 2>&1; then jout "{\"ok\":true,\"action\":\"validate\",\"ext_deployed\":$(ext_count),\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"note\":\"规则集解析通过，未落任何规则\"}"; else fail_json "规则集校验未通过，详见 transparent.log"; fi ;;
-  apply)       do_apply && do_status ;;
-  remove)      do_remove && do_status ;;
+  apply)       mkdir -p /tmp/iktmp; exec 9>"${OC_NET_LOCK:-/tmp/iktmp/ikuai-net-plugins.lock}"; \
+               if flock -x 9; then do_apply && do_status; else fail_json "网络插件规则锁获取失败"; fi ;;
+  remove)      mkdir -p /tmp/iktmp; exec 9>"${OC_NET_LOCK:-/tmp/iktmp/ikuai-net-plugins.lock}"; \
+               if flock -x 9; then do_remove && do_status; else fail_json "网络插件规则锁获取失败"; fi ;;
   wan-guard)   do_wan_guard ;;
   ensure-tun)  do_ensure_tun ;;
   # [v1.0.32] 设备自身流量代理(B): 独立脚本, 不改本文件的 PREROUTING/LAN 透明链,
