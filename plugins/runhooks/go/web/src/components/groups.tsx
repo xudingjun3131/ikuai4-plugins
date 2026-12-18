@@ -41,6 +41,14 @@ type Effective = {
   domain_mode: string
   domains: string[]
 }
+type Sub = { id: string; name: string }
+
+// subNameOf 从 sub- 前缀的规则 ID / 脚本名反推订阅 ID 并映射订阅名称。
+// 形如 sub-47976438-1.js / sub-47976438-0 → 订阅 ID sub-47976438。
+function subIDOf(id: string): string | null {
+  const m = id.match(/^sub-(sub-\d+)/)
+  return m ? m[1] : null
+}
 type Draft = {
   name: string
   rule_ids: string[]
@@ -133,6 +141,14 @@ export function GroupsPanel() {
   const [knownDevices, setKnownDevices] = useState<Device[]>([])
   const [rules, setRules] = useState<Rule[]>([])
   const [scripts, setScripts] = useState<string[]>([])
+  const [subs, setSubs] = useState<Sub[]>([])
+  // groupSubNames 返回某需求组引用的全部订阅的名称(去重), 供卡片与编辑表单显示。
+  const groupSubNames = (g: Group): string[] => {
+    const ids = new Set<string>()
+    for (const r of g.rule_ids ?? []) { const sid = subIDOf(r); if (sid) ids.add(sid) }
+    for (const s of g.scripts ?? []) { const sid = subIDOf(s); if (sid) ids.add(sid) }
+    return [...ids].map((sid) => subs.find((s) => s.id === sid)?.name ?? sid)
+  }
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
   const [ruleSearch, setRuleSearch] = useState("")
@@ -157,9 +173,10 @@ export function GroupsPanel() {
 
   const loadRefs = useCallback(async () => {
     try {
-      const [rr, ss] = await Promise.all([fetch(apiURL("/api/rules")), fetch(apiURL("/api/scripts"))])
+      const [rr, ss, sb] = await Promise.all([fetch(apiURL("/api/rules")), fetch(apiURL("/api/scripts")), fetch(apiURL("/api/subscriptions"))])
       if (rr.ok) setRules(((await rr.json()) as { rules?: Rule[] }).rules ?? [])
       if (ss.ok) setScripts(((await ss.json()) as { scripts?: string[] }).scripts ?? [])
+      if (sb.ok) setSubs(((await sb.json()) as { subs?: Sub[] }).subs ?? [])
     } catch { /* 非致命 */ }
   }, [])
 
@@ -436,7 +453,7 @@ export function GroupsPanel() {
               </button>
               <span className="text-xs font-semibold text-foreground">{g.name || g.id}</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">公共规则 {g.rule_ids?.filter((x) => !ownedRuleIds.has(x) && !x.startsWith("sub-")).length ?? 0}</span>
-              <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">订阅 {(g.rule_ids?.filter((x) => x.startsWith("sub-")).length ?? 0) + (g.scripts?.filter((n) => n.startsWith("sub-")).length ?? 0)}</span>
+              <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300" data-testid={`groups-subs-${g.id}`} title={groupSubNames(g).join("、")}>订阅 {groupSubNames(g).length}{groupSubNames(g).length ? `：${groupSubNames(g).join("、")}` : ""}</span>
               <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">自定义 {(g.rule_ids?.filter((x) => ownedRuleIds.has(x)).length ?? 0) + (g.scripts?.filter((n) => ownedScriptNames.has(n)).length ?? 0)}</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary" data-testid={`groups-devices-${g.id}`}>
                 设备 {g.devices?.length ?? 0}{(g.devices?.length ?? 0) > 0 ? `：${(g.devices ?? []).map((d) => d.ip || d.mac || d.name).join("、")}` : "（空=全部）"}
@@ -475,6 +492,7 @@ export function GroupsPanel() {
                   devices={deviceOptions} deviceInput={deviceInput} setDeviceInput={setDeviceInput}
                   ruleSearch={ruleSearch} setRuleSearch={setRuleSearch}
                   ownedRuleIds={ownedRuleIds} ownedScriptNames={ownedScriptNames}
+                  subs={subs}
                   busy={busy} onSave={() => void save()} onCancel={() => void cancelEdit()}
                   onNewRule={() => openCustomRule()} onEditRule={(r) => openCustomRule(r)}
                   onDelRule={(id) => void deleteCustom("rule", id)}
@@ -541,6 +559,7 @@ type EditorProps = {
   setRuleSearch: (s: string) => void
   ownedRuleIds: Set<string>
   ownedScriptNames: Set<string>
+  subs: Sub[]
   busy: boolean
   onSave: () => void
   onCancel: () => void
@@ -636,6 +655,12 @@ function Editor(p: EditorProps) {
         <div className="mb-1 flex items-center gap-2">
           <span className="w-20 text-[11px] text-muted-foreground">② 订阅</span>
           <span className="text-[10px] text-muted-foreground">订阅生成，去「订阅」页改源或重新解析；已选 {subRuleSelected.length + subScriptSelected.length} 条</span>
+          {(() => {
+            const ids = new Set<string>()
+            for (const id of [...subRuleSelected, ...subScriptSelected]) { const sid = subIDOf(id); if (sid) ids.add(sid) }
+            const names = [...ids].map((sid) => p.subs.find((s) => s.id === sid)?.name ?? sid)
+            return names.length ? <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300" data-testid="groups-editor-subnames">订阅：{names.join("、")}</span> : null
+          })()}
         </div>
         <div className="rounded border border-border bg-background/40 p-1.5" data-testid="groups-editor-subs">
           {subRules.map((r) => (
