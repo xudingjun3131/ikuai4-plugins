@@ -2,11 +2,13 @@ package proxy
 
 import (
 	"bufio"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elazarl/goproxy"
 
@@ -96,6 +98,30 @@ func TestPeekHostHeader(t *testing.T) {
 		if !strings.HasPrefix(c.raw, string(rest)) {
 			t.Errorf("%s: peek 消费了字节, 隧道直通会丢请求头", c.name)
 		}
+	}
+}
+
+// [v1.7.2.24] 请求头分片到达(真实客户端常把请求行与头分开发): Peek 循环要
+// 能等到 Host 出现, 且全程不消费字节。
+func TestPeekHostHeaderFragmented(t *testing.T) {
+	pr, pw := io.Pipe()
+	br := bufio.NewReaderSize(pr, 32*1024)
+	go func() {
+		_, _ = pw.Write([]byte("GET /a HTTP/1.1\r\n"))
+		time.Sleep(30 * time.Millisecond)
+		_, _ = pw.Write([]byte("Host: xbluser.youban.com\r\n"))
+		time.Sleep(30 * time.Millisecond)
+		_, _ = pw.Write([]byte("User-Agent: curl\r\n\r\n"))
+		_ = pw.Close()
+	}()
+	got := peekHostHeader(br)
+	if got != "xbluser.youban.com" {
+		t.Fatalf("分片到达时 peekHostHeader = %q, want xbluser.youban.com", got)
+	}
+	// 字节仍未被消费: 后续 http.ReadRequest 必须能读回完整请求
+	rest, _ := br.Peek(br.Buffered())
+	if !strings.HasPrefix(string(rest), "GET /a HTTP/1.1\r\nHost: xbluser.youban.com") {
+		t.Fatalf("peek 消费了字节, 隧道直通会丢请求头; rest=%q", string(rest))
 	}
 }
 
