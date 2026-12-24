@@ -110,14 +110,55 @@ set_dns_hijacking() {
 	return 0
 }
 
+# [v2.1.7.9] 判断本机某端口是否正在被监听(TCP / UDP)。
+#
+# 真机实测: iKuai 固件用户态是精简 busybox，【没有可用的 netstat / ss】
+#   (adguard 自己的 `ss -tln` 与 netfence 的 `netstat -lnt/-lnu` 两个独立探测
+#    在真机上同时返回空)。start() 的前置自检若只认 netstat，独占 53 形态下
+#   AdGuardHome 根本起不来 -> 整个 DNS 停摆。故改用内核导出的 socket 表:
+#   /proc/net/{tcp,tcp6,udp,udp6}，不依赖任何外部命令。
+#
+# 误判风险: TIME_WAIT 残留与已建立的 UDP 会话都带端口号，但不是监听:
+#   - TCP 只认 st=0A(LISTEN)
+#   - UDP 无 LISTEN 态，以「对端地址为 0」的未连接项为准
+__ag_port_in_listen_table() {
+	local p="$1" proto="$2" hex f
+	case "$p" in ''|*[!0-9]*) return 1;; esac
+	hex=$(printf '%04X' "$p")
+	if [ "$proto" = "tcp" ]; then
+		for f in "${AG_PROC_NET_TCP:-/proc/net/tcp}" "${AG_PROC_NET_TCP6:-/proc/net/tcp6}"; do
+			[ -r "$f" ] || continue
+			awk -v hx="$hex" '
+				NR>1 { split($2,la,":"); split($3,ra,":")
+				       if (toupper(la[2])==hx && ra[1]~/^0+$/ && $4=="0A") { found=1; exit } }
+				END { exit found?0:1 }' "$f" 2>/dev/null && return 0
+		done
+	else
+		for f in "${AG_PROC_NET_UDP:-/proc/net/udp}" "${AG_PROC_NET_UDP6:-/proc/net/udp6}"; do
+			[ -r "$f" ] || continue
+			awk -v hx="$hex" '
+				NR>1 { split($2,la,":"); split($3,ra,":")
+				       if (toupper(la[2])==hx && ra[1]~/^0+$/) { found=1; exit } }
+				END { exit found?0:1 }' "$f" 2>/dev/null && return 0
+		done
+	fi
+	return 1
+}
+
 __ag_dns_listener_ready() {
 	local p="$1" tries=0
 	case "$p" in ''|*[!0-9]*) return 1;; esac
 	[ "$p" -ge 1 ] && [ "$p" -le 65535 ] || return 1
 	while [ "$tries" -lt "${AG_DNS_READY_RETRIES:-15}" ]; do
-		if netstat -lnt 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p$" && \
-			netstat -lnu 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p$"; then
+		if __ag_port_in_listen_table "$p" tcp && __ag_port_in_listen_table "$p" udp; then
 			return 0
+		fi
+		# 兜底: 少数固件带 netstat(有则用, 没有也不影响上面的主路径)
+		if command -v netstat >/dev/null 2>&1; then
+			if netstat -lnt 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p$" && \
+			   netstat -lnu 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p$"; then
+				return 0
+			fi
 		fi
 		tries=$((tries+1)); sleep 1
 	done

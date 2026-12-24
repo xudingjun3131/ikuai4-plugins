@@ -2,14 +2,14 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.34.9",
+  "version": "1.0.34.10",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
     "ext"
   ],
   "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-  "releasenotes": "v1.0.34.9 53 归属持续对账: 53 的归属判据从「iptables 规则态」扩展到「监听态」—— AdGuardHome 改为直接 bind 53 独占后, 它不再下发任何 53 REDIRECT, 规则集里根本看不到它, 只扫规则会误判成无人占用而抢走 53(客户端查询被绕一圈, AdGuardHome 只看到路由器 IP)。现按监听态让位, 并由 watchdog 边沿对账持续纠正归属漂移(仅漂移时重跑 apply, 不空转)。｜v1.0.34.8 拨测结果把「目的地址(拨测目标)的 IP 与位置」独立成高亮区块展示",
+  "releasenotes": "v1.0.34.10 53 监听探测改用内核 socket 表: 真机实测 iKuai 固件没有可用的 netstat/ss, 而 dns_port_listening 是 53 让位的唯一判据 —— 只认 netstat 会永远判「没人占 53」而继续抢走 53(客户端查询被绕一圈, AdGuardHome 只看到路由器 IP), 方案 A 直接失效。现以 /proc/net/{tcp,tcp6,udp,udp6} 为权威判据, 并区分「监听」与「TIME_WAIT 残留 / 已建立 UDP 会话」(误判成有监听会让本插件误让位, 客户端 53 无人接管 -> DNS 全黑洞); 同时排除 mihomo 自己的 DNS 监听端口, 避免自我误判。dns53-reconcile 增加 listening/method 字段, 真机可自证判据来源。｜v1.0.34.9 53 归属持续对账: 53 的归属判据从「iptables 规则态」扩展到「监听态」—— AdGuardHome 改为直接 bind 53 独占后, 它不再下发任何 53 REDIRECT, 规则集里根本看不到它, 只扫规则会误判成无人占用而抢走 53。现按监听态让位, 并由 watchdog 边沿对账持续纠正归属漂移(仅漂移时重跑 apply, 不空转)。",
   "arch": [
     "x86_64"
   ],

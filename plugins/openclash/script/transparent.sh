@@ -107,25 +107,54 @@ dns_foreign_rules(){
 # 此时仅靠 dns_foreign_rules() 扫描规则集是看不见 AdGuard 的 —— 必须看
 # 「谁在监听 53」才能把 53 的归属判对。
 # 只读: 不下发/撤销任何规则。
+# [v1.0.34.10] 判断某端口当前是否被本机进程监听(TCP 或 UDP)。
+#
+# 真机实测: iKuai 固件用户态是精简 busybox，【没有可用的 netstat / ss】
+#   (adguard 的 `ss -tln` 与 netfence 的 `netstat -lnt/-lnu` 两个独立探测
+#    在真机上同时返回空)。所以 53 归属的权威判据必须是内核导出的
+#   /proc/net/{tcp,tcp6,udp,udp6} —— 它不依赖任何外部命令。
+#
+# 误判风险: /proc/net 里 TIME_WAIT 残留、已建立的 UDP 会话都带 53 端口，
+#   但它们【不是监听】。若当成监听，OpenClash 会误以为 AdGuardHome 占着 53
+#   而让位 -> 客户端 53 无人接管 -> DNS 全黑洞。故:
+#   - TCP 只认 st=0A(LISTEN)
+#   - UDP 无 LISTEN 态，以「对端地址为 0」的未连接项为准
+#   - 本插件自己(mihomo)的 DNS 监听端口不算「别人占着」
+#
+# 只读: 不下发/撤销任何规则。命中来源记在 DNS_LISTEN_METHOD 里便于自证。
+DNS_LISTEN_METHOD=""
 dns_port_listening(){
-	local p="$1"
+	local p="$1" own="" hex f
 	case "$p" in ''|*[!0-9]*) return 1;; esac
 	[ "$p" -ge 1 ] && [ "$p" -le 65535 ] || return 1
-	# netstat -lnt / -lnu 第4列形如 0.0.0.0:53 或 [::]:53
-	if command -v netstat >/dev/null 2>&1; then
-		if netstat -lnt 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p\$" && \
-		   netstat -lnu 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p\$"; then
-			return 0
-		fi
-	fi
-	# 兜底: 读 /proc/net/{tcp,udp} 的本地端口列(十六进制), 不依赖 netstat 是否存在
-	local hex
+	DNS_LISTEN_METHOD=""
+	# 自己(mihomo)监听的端口不算被他人占用 —— 否则本插件会误判「53 被占」
+	# 而让位，但那个占用者就是它自己，等于既不接管也不服务 -> DNS 黑洞。
+	own=$(cfg_dns_port 2>/dev/null)
+	[ -n "$own" ] && [ "$own" = "$p" ] && return 1
 	hex=$(printf '%04X' "$p")
-	if [ -r /proc/net/tcp ] && grep -qiE ":${hex}[[:space:]]" /proc/net/tcp 2>/dev/null; then
-		return 0
-	fi
-	if [ -r /proc/net/udp ] && grep -qiE ":${hex}[[:space:]]" /proc/net/udp 2>/dev/null; then
-		return 0
+	for f in "${OC_PROC_NET_TCP:-/proc/net/tcp}" "${OC_PROC_NET_TCP6:-/proc/net/tcp6}"; do
+		[ -r "$f" ] || continue
+		if awk -v hx="$hex" '
+			NR>1 { split($2,la,":"); split($3,ra,":")
+			       if (toupper(la[2])==hx && ra[1]~/^0+$/ && $4=="0A") { found=1; exit } }
+			END { exit found?0:1 }' "$f" 2>/dev/null; then
+			DNS_LISTEN_METHOD="proc-net-tcp"; return 0
+		fi
+	done
+	for f in "${OC_PROC_NET_UDP:-/proc/net/udp}" "${OC_PROC_NET_UDP6:-/proc/net/udp6}"; do
+		[ -r "$f" ] || continue
+		if awk -v hx="$hex" '
+			NR>1 { split($2,la,":"); split($3,ra,":")
+			       if (toupper(la[2])==hx && ra[1]~/^0+$/) { found=1; exit } }
+			END { exit found?0:1 }' "$f" 2>/dev/null; then
+			DNS_LISTEN_METHOD="proc-net-udp"; return 0
+		fi
+	done
+	# 兜底: 少数固件带 netstat(有则用, 没有也不影响上面的主路径)
+	if command -v netstat >/dev/null 2>&1; then
+		netstat -lnt 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p$" && { DNS_LISTEN_METHOD="netstat-tcp"; return 0; }
+		netstat -lnu 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p$" && { DNS_LISTEN_METHOD="netstat-udp"; return 0; }
 	fi
 	return 1
 }
@@ -457,20 +486,14 @@ do_ensure_tun(){
 # 参数 $2: 上次状态 (takeover=上次接管了 53 / standby=上次已让位)。
 # 输出 JSON: need_reapply(0/1) + reason。
 do_dns53_reconcile(){
-  local prev="${1:-unknown}" now="takeover" reason=""
-  # 当前监听态决定「现在应该归谁」: 53 被别的进程监听 -> 应让位(standby)。
-  if dns_port_listening 53; then now="standby"; fi
-  if [ "$prev" = "$now" ]; then
-    reason="状态一致"
-  else
-    reason="状态漂移: $prev -> $now"
-  fi
+  local prev="${1:-unknown}" now="takeover" reason="" listening=0
+  if dns_port_listening 53; then now="standby"; listening=1; fi
+  if [ "$prev" = "$now" ]; then reason="状态一致"; else reason="状态漂移: $prev -> $now"; fi
   local need=0
   [ "$prev" != "$now" ] && need=1
-  jout "{\"ok\":true,\"action\":\"dns53-reconcile\",\"prev\":\"$prev\",\"now\":\"$now\",\"need_reapply\":$need,\"reason\":\"$reason\"}"
+  jout "{\"ok\":true,\"action\":\"dns53-reconcile\",\"prev\":\"$prev\",\"now\":\"$now\",\"need_reapply\":$need,\"listening\":$listening,\"method\":\"${DNS_LISTEN_METHOD:-none}\",\"reason\":\"$reason\"}"
   return 0
 }
-
 do_status(){
   ensure_libdir
   local redir tproxy tundev tunen autoroute active=0 iprule=0 iproute=0 ec libready=0 wg=0 wgn=0 dnsconf=0
