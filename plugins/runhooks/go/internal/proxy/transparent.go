@@ -6,6 +6,7 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/binary"
@@ -14,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -105,10 +107,32 @@ func (e *Engine) serveTransparent(clientConn net.Conn) {
 		domainHint = e.certHints[origHost]
 		e.certMu.RUnlock()
 	}
+	// [v1.7.2.24] 客户端 IP 在 TCP 建连后就拿得到, 连接层能做「设备」维度判定。
+	clientIP := ""
+	if ra := clientConn.RemoteAddr(); ra != nil {
+		clientIP = hostOnly(ra.String())
+	}
+	// [v1.7.2.24] 需求组「不代理不记录」(off) 优先于解密白名单: 该组设备对这些
+	// 域名的流量必须隧道直通 —— 不解密、不改写、不落库。即使该域名被别的组或
+	// 订阅收进了白名单, off 组的显式排除依然生效(显式排除优先于隐式包含)。
+	if e.groupOffBypass(clientIP, domainHint) {
+		e.logf("scope: bypass(group-off) %s -> %s", clientIP, domainHint)
+		e.tunnelRaw(clientConn, br, origAddr)
+		return
+	}
 	if e.scope != nil && e.scope.BypassConn(domainHint, origHost) {
 		e.logf("scope: bypass(transparent) %s", origAddr)
 		e.tunnelRaw(clientConn, br, origAddr)
 		return
+	}
+	// [v1.7.2.24] 明文 HTTP 拿不到 SNI, 但请求头里有 Host。先 Peek(只看不消费)
+	// 取出 Host 再判 off 组 —— 命中就整条连接隧道直通, 请求字节原样透传。
+	if first[0] != 0x16 {
+		if h := peekHostHeader(br); h != "" && e.groupOffBypass(clientIP, h) {
+			e.logf("scope: bypass(group-off http) %s -> %s", clientIP, h)
+			e.tunnelRaw(clientConn, br, origAddr)
+			return
+		}
 	}
 
 	scheme := "http"
@@ -184,6 +208,58 @@ func transparentRequestHost(req *http.Request, sni, origHost string, origPort in
 		return net.JoinHostPort(d, strconv.Itoa(origPort))
 	}
 	return net.JoinHostPort(origHost, strconv.Itoa(origPort))
+}
+
+// [v1.7.2.24] peekHostHeader 从明文 HTTP 请求头里读出 Host(域名维度),
+// 只看不消费 —— 命中 off 组时整条连接要隧道直通, 请求字节必须原样留在缓冲区里。
+// 头没读完就返回空串(调用方按"拿不到域名"处理, 不做 off 排除)。
+func peekHostHeader(br *bufio.Reader) string {
+	const maxHead = 8 << 10
+	for {
+		n := br.Buffered()
+		if n > 0 {
+			// Peek(n) 在缓冲区已够 n 字节时立即返回, 不会阻塞。
+			buf, _ := br.Peek(n)
+			if h := hostFromHeadBytes(buf); h != "" {
+				return h
+			}
+			if bytes.Index(buf, []byte("\r\n\r\n")) >= 0 {
+				return "" // 头已完整但没有 Host
+			}
+			if n >= maxHead {
+				return "" // 头异常大, 放弃
+			}
+		}
+		// Peek(n+1) 会阻塞到缓冲区凑够 n+1 字节(与随后 http.ReadRequest 的
+		// 阻塞语义一致: 客户端不发请求就等着)。
+		if _, err := br.Peek(n + 1); err != nil {
+			return ""
+		}
+	}
+}
+
+// [v1.7.2.24] hostFromHeadBytes 从请求头字节里取 Host 的值(去掉端口)。
+// 只认完整的行(以 CRLF 结尾), 避免把半截的 "Ho" 当成 Host。
+func hostFromHeadBytes(buf []byte) string {
+	for len(buf) > 0 {
+		i := bytes.Index(buf, []byte("\r\n"))
+		if i < 0 {
+			return "" // 头还没读完
+		}
+		line := buf[:i]
+		buf = buf[i+2:]
+		if len(line) == 0 {
+			return "" // 头结束, 没有 Host
+		}
+		k := bytes.IndexByte(line, ':')
+		if k <= 0 {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(string(line[:k])), "host") {
+			return strings.ToLower(hostOnly(string(line[k+1:])))
+		}
+	}
+	return ""
 }
 
 // tunnelRaw 原始 TCP 隧道（域名绕过时用：不解密、不记录）。

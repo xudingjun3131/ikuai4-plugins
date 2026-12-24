@@ -40,6 +40,14 @@ type FlowGroupAttributor interface {
 	AttributWithGroup(*store.Flow) (keep bool, groupMatched bool)
 }
 
+// [v1.7.2.24] FlowGroupOffBypasser 是可选扩展：判断 (客户端IP, 域名) 是否被
+// 需求组「不代理不记录」(off) 排除。命中即该连接隧道直通 —— 不解密、不改写、
+// 不落库。实现在 capture.Policy(与记录层同一套组条件与设备反查, 不会出现
+// 连接层认为要代理、记录层认为不记录的分裂)。
+type FlowGroupOffBypasser interface {
+	GroupOffBypass(clientIP, host string) bool
+}
+
 // Engine is the HTTP(S) MITM capture proxy (goproxy + local CA + store.Store).
 type Engine struct {
 	auth       *ca.Authority
@@ -70,6 +78,19 @@ func (e *Engine) logf(format string, args ...any) {
 		return
 	}
 	e.log.Info(fmt.Sprintf(format, args...))
+}
+
+// [v1.7.2.24] groupOffBypass 连接层的需求组「不代理不记录」判定。
+// 由 capture.Policy 提供(attributor 未实现该扩展时返回 false, 行为不变)。
+func (e *Engine) groupOffBypass(clientIP, host string) bool {
+	if e.attributor == nil || clientIP == "" || host == "" {
+		return false
+	}
+	gb, ok := e.attributor.(FlowGroupOffBypasser)
+	if !ok {
+		return false
+	}
+	return gb.GroupOffBypass(clientIP, host)
 }
 
 // EngineConfig constructs an Engine.
@@ -142,33 +163,40 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		},
 	}
 
+	e.px.OnRequest().HandleConnectFunc(e.connectDecision)
+	e.px.OnRequest().DoFunc(e.onRequest)
+	e.px.OnResponse().DoFunc(e.onResponse)
+	return e, nil
+}
+
+// connectDecision 决定一条 CONNECT 怎么走: MITM 解密 / 直连隧道 / 拒绝。
+// 抽成方法是为了能脱离网络栈单测这条裁决链。
+func (e *Engine) connectDecision(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
+	clientIP := ""
+	if ctx != nil && ctx.Req != nil && ctx.Req.RemoteAddr != "" {
+		clientIP = hostOnly(ctx.Req.RemoteAddr)
+	}
+	if e.policy != nil && clientIP != "" && !e.policy.ClientAllowed(clientIP, host) {
+		return goproxy.RejectConnect, host
+	}
+	// [v1.7.2.24] 需求组「不代理不记录」(off) 在显式代理路径同样生效:
+	// OkConnect = 直连不 MITM, 与 scope.Bypass 同义。
+	if e.groupOffBypass(clientIP, host) {
+		e.logf("scope: bypass(group-off connect) %s -> %s", clientIP, host)
+		return goproxy.OkConnect, host
+	}
+	if e.scope != nil && e.scope.Bypass(host) {
+		e.logf("scope: bypass(connect) %s", host)
+		return goproxy.OkConnect, host
+	}
+	if e.policy != nil && e.policy.SSLBypass(host) {
+		return goproxy.OkConnect, host
+	}
 	mitm := &goproxy.ConnectAction{
 		Action:    goproxy.ConnectMitm,
 		TLSConfig: e.tlsConfigForHost,
 	}
-	e.px.OnRequest().HandleConnectFunc(func(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
-		clientIP := ""
-		if ctx != nil && ctx.Req != nil && ctx.Req.RemoteAddr != "" {
-			h, _, err := net.SplitHostPort(ctx.Req.RemoteAddr)
-			if err == nil {
-				clientIP = h
-			}
-		}
-		if e.policy != nil && clientIP != "" && !e.policy.ClientAllowed(clientIP, host) {
-			return goproxy.RejectConnect, host
-		}
-		if e.scope != nil && e.scope.Bypass(host) {
-			e.logf("scope: bypass(connect) %s", host)
-			return goproxy.OkConnect, host
-		}
-		if e.policy != nil && e.policy.SSLBypass(host) {
-			return goproxy.OkConnect, host
-		}
-		return mitm, host
-	})
-	e.px.OnRequest().DoFunc(e.onRequest)
-	e.px.OnResponse().DoFunc(e.onResponse)
-	return e, nil
+	return mitm, host
 }
 
 func (e *Engine) upstreamProxy(req *http.Request) (*url.URL, error) {

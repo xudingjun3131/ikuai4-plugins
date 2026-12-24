@@ -197,7 +197,7 @@ func normalizeGroups(in []GroupCondition) ([]GroupCondition, error) {
 			Devices: c.Devices, RuleIDs: c.RuleIDs,
 			SubscriptionIDs: c.SubscriptionIDs,
 			DomainMode:      c.DomainMode, Domains: c.Domains,
-			CaptureMode:     g.CaptureMode,
+			CaptureMode: g.CaptureMode,
 		})
 	}
 	return out, nil
@@ -589,6 +589,12 @@ func (p *Policy) AttributWithGroup(f *store.Flow) (bool, bool) {
 // GroupCaptureMode 返回完整命中本条流的需求组的代理/记录三态。
 // 命中返回该组 capture_mode(proxy_record/proxy_only/off)与 true; 未命中返回空串与 false。
 // 用于 Engine.record 按组决定记录行为: proxy_only/off 组只代理(或不代理)但不落库。
+//
+// [v1.7.2.24] 一条流可能同时命中多个组(组间 OR, 设备可跨组重叠)。旧实现
+// 返回「第一个命中组」的模式, 结果取决于组在列表里的顺序 —— 同一份配置换个
+// 顺序, 一条流可能从「不记录」变成「记录」。现改为取所有命中组里**最严格**的
+// 模式: off(不代理不记录) > proxy_only(只代理不记录) > proxy_record(又代理又记录)。
+// 显式排除优先于隐式包含, 且与组顺序无关。
 func (p *Policy) GroupCaptureMode(f *store.Flow) (string, bool) {
 	cfg := p.Get()
 	if !cfg.Enabled || len(cfg.Groups) == 0 {
@@ -596,16 +602,94 @@ func (p *Policy) GroupCaptureMode(f *store.Flow) (string, bool) {
 	}
 	known := p.knownDevices()
 	host := hostOf(f)
+	mode := ""
+	matched := false
 	for _, g := range cfg.Groups {
-		if groupMatches(g, f, known, host) {
-			mode := g.CaptureMode
-			if mode == "" {
-				mode = "proxy_record"
-			}
-			return mode, true
+		if !groupMatches(g, f, known, host) {
+			continue
+		}
+		m := g.CaptureMode
+		if m == "" {
+			m = "proxy_record"
+		}
+		if !matched || captureModeRank(m) > captureModeRank(mode) {
+			mode = m
+			matched = true
 		}
 	}
-	return "", false
+	return mode, matched
+}
+
+// captureModeRank 给三态排序: 数字越大越严格。用于多条组命中时取最严格者。
+func captureModeRank(mode string) int {
+	switch mode {
+	case "off":
+		return 3
+	case "proxy_only":
+		return 2
+	default: // proxy_record
+		return 1
+	}
+}
+
+// [v1.7.2.24] GroupOffBypass 判定 (客户端IP, 域名) 是否落在某个「不代理不记录」
+// (off) 组里。命中即该连接必须隧道直通 —— 不解密、不改写、不落库, 即「真·不代理」。
+//
+// 只用「设备 × 域名」两个维度: 连接层判定发生在 TLS 握手之前, 拿不到
+// path/method/UA, 无法评估组内的规则与订阅条件(那是请求级判断)。off 组的
+// 语义是「本组流量直接放行」, 所以组内规则条件只影响记录层归属, 不影响连接层
+// 排除 —— 否则 off 组一旦选中规则就退化成「只代理不记录」, 又回到老问题。
+//
+// off 优先于任何非 off 组: 同一 (设备,域名) 同时命中 off 组与别的组时以 off 为准。
+//
+// domain_mode 为 all(选「全部域名」)的 off 组在连接层不生效: 那类组没有明确域名
+// 清单, 无法界定「本组流量」; 它的「不记录」语义仍由记录层按三态执行。
+func (p *Policy) GroupOffBypass(clientIP, host string) bool {
+	cfg := p.Get()
+	if !cfg.Enabled || len(cfg.Groups) == 0 {
+		return false
+	}
+	if clientIP == "" || host == "" {
+		return false
+	}
+	host = normalizeHost(host)
+	if host == "" {
+		return false
+	}
+	known := p.knownDevices()
+	for _, g := range cfg.Groups {
+		if g.CaptureMode != "off" {
+			continue
+		}
+		if groupOffMatches(g, clientIP, host, known) {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeHost 域名维度只认主机名: 去掉 "host:port" 的端口与 IPv6 方括号,
+// 并统一小写。CONNECT 目标带端口(":443"), 不剥掉就永远匹配不上域名清单。
+func normalizeHost(h string) string {
+	h = strings.ToLower(strings.TrimSpace(h))
+	if hp, _, err := net.SplitHostPort(h); err == nil {
+		return strings.Trim(hp, "[]")
+	}
+	return strings.Trim(h, "[]")
+}
+
+// groupOffMatches 判定 (客户端IP, 域名) 是否落在某个 off 组的设备×域名范围内。
+// 只看这两个维度(连接层可判定的全部信息), 不看规则/订阅条件。
+func groupOffMatches(g GroupCondition, clientIP, host string, known []Device) bool {
+	if g.DomainMode != "only" || len(g.Domains) == 0 {
+		return false
+	}
+	if len(g.Devices) > 0 {
+		if _, _, selected := matchingDevice(clientIP, g.Devices, known); !selected {
+			return false
+		}
+	}
+	return domainsContain(g.Domains, host)
 }
 
 // groupMatches 判定一条流是否满足某个需求组(组内 AND)。空维度不过滤;

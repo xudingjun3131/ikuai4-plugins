@@ -78,3 +78,13 @@ func clientAddrOf(req *http.Request) string {
 	}
 	return req.RemoteAddr
 }
+
+// [v1.7.2.24] hostOnly 去掉 "host:port" 的端口部分; IPv6 去方括号;
+// 纯 IP / 纯域名原样返回。连接层拿客户端 IP 与域名时统一走这里。
+func hostOnly(addr string) string {
+	s := strings.TrimSpace(addr)
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		return strings.Trim(h, "[]")
+	}
+	return strings.Trim(s, "[]")
+}

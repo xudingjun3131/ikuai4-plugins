@@ -771,7 +771,7 @@ function Editor(p: EditorProps) {
           <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.capture_mode === "proxy_only"} onChange={() => setDraft({ ...draft, capture_mode: "proxy_only" })} data-testid="groups-capture-proxy-only" /> 只代理不记录</label>
           <label className="flex items-center gap-1 text-[11px] text-foreground"><input type="radio" checked={draft.capture_mode === "off"} onChange={() => setDraft({ ...draft, capture_mode: "off" })} data-testid="groups-capture-off" /> 不代理不记录</label>
         </div>
-        <p className="text-[10px] text-muted-foreground">只代理不记录：照常解密与规则/脚本改写，但不保存会话；不代理不记录：本组流量直接放行，不解密也不保存。</p>
+        <p className="text-[10px] text-muted-foreground">只代理不记录：照常解密与规则/脚本改写，但不保存会话；不代理不记录：本组流量直接放行 —— 不解密、不改写、不保存（按「设备 × 域名」生效，组内规则条件不参与）。</p>
       </div>
 
       {/* ⑥ 域名范围 */}
