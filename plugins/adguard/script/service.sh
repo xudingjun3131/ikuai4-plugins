@@ -59,9 +59,40 @@ set_auto_start() {
 	return 0
 }
 
+# 53 接管互斥：除自身 5353 外，识别 OpenClash/NetFence/ShellCrash 与其他直连 REDIRECT。
+__adguard_foreign_dns() {
+	local selfport="${1:-}"
+	[ -n "$selfport" ] || selfport=$(__ag_yaml_dns_port "$(__ag_find_yaml)")
+	iptables -t nat -S 2>/dev/null | awk -v self="$selfport" '
+		{ split($0,f," "); chain=f[2] }
+		f[1]=="-A" && chain=="PREROUTING" { pre[++n]=$0 }
+		f[1]=="-A" && chain!="PREROUTING" && /--dport 53/ && /-j REDIRECT/ { bad[chain]=1 }
+		END {
+			for(i=1;i<=n;i++) {
+				line=pre[i]; if(line ~ /-j RETURN/) continue
+				if(line ~ /--dport 53/ && line ~ /-j REDIRECT/) {
+					port=""; if(match(line,/--to-ports [0-9]+/)) { port=substr(line,RSTART,RLENGTH); sub(/--to-ports /,"",port) }
+					if(port != "5353" && port != self) print line
+					continue
+				}
+				split(line,f," ")
+				for(j=1;j<=length(f);j++) if(f[j]=="-j" && bad[f[j+1]]) { print line; break }
+			}
+		}'
+}
+
 set_dns_hijacking() {
 
 	if [ "$dnshijacking" = "true" ]; then
+		# [方案A] 独占 53 时不查「他方 53 规则」: AdGuard 是 53 的 owner,
+		# 独占形态下 AdGuard 自己不占任何 53 REDIRECT 规则, 这条检查只会
+		# 误伤(OpenClash 等仍持有 53 规则时, AdGuard 连启动都会被挡)。
+		local __ag_own_port=$(__ag_yaml_dns_port "$(__ag_find_yaml)")
+		if [ "$__ag_own_port" != "53" ]; then
+			local foreign
+			foreign=$(__adguard_foreign_dns)
+			[ -z "$foreign" ] || { echo "DNS 53 已由其他插件接管，AdGuard 未抢规则: $foreign"; return 1; }
+		fi
 		PID=$(pidof CrashCore | awk '{print $NF}')
 		if [ -n "$PID" ]; then
 			if iptables -t nat -L shellcrash_dns -n 2>/dev/null | grep -q '^Chain'; then
@@ -79,29 +110,81 @@ set_dns_hijacking() {
 	return 0
 }
 
-__do_dns_hijacking() {
-	action=$1
+__ag_dns_listener_ready() {
+	local p="$1" tries=0
+	case "$p" in ''|*[!0-9]*) return 1;; esac
+	[ "$p" -ge 1 ] && [ "$p" -le 65535 ] || return 1
+	while [ "$tries" -lt "${AG_DNS_READY_RETRIES:-15}" ]; do
+		if netstat -lnt 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p$" && \
+			netstat -lnu 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p$"; then
+			return 0
+		fi
+		tries=$((tries+1)); sleep 1
+	done
+	return 1
+}
 
+# [方案A] 清理旧版(5353 时代)下发的 53 REDIRECT 规则。
+# 端口迁到 53 后这些规则必须消失: 它们会把客户端 53 流量继续劫到 5353,
+# 而 AdGuardHome 已不再监听 5353 -> 客户端 DNS 全黑洞。
+# 只删「53 -> 5353」这一类精确规则, 不碰他方插件的 53 规则。
+__ag_dns_drop_legacy_redirect() {
+	local proto
+	for proto in tcp udp; do
+		while iptables -t nat -C PREROUTING -p "$proto" --dport 53 -j REDIRECT --to-ports 5353 2>/dev/null; do
+			iptables -t nat -D PREROUTING -p "$proto" --dport 53 -j REDIRECT --to-ports 5353 || break
+		done
+		while ip6tables -t nat -C PREROUTING -p "$proto" --dport 53 -j REDIRECT --to-ports 5353 2>/dev/null; do
+			ip6tables -t nat -D PREROUTING -p "$proto" --dport 53 -j REDIRECT --to-ports 5353 || break
+		done
+	done
+	return 0
+}
+
+__do_dns_hijacking() {
+	mkdir -p /tmp/iktmp
+	( flock -x 9 || exit 1; __do_dns_hijacking_body "$@" ) 9>"${AG_NET_LOCK:-/tmp/iktmp/ikuai-net-plugins.lock}"
+}
+__do_dns_hijacking_body() {
+	local action="$1"
 	if [ "$action" = "start" ]; then
-		iptables -t nat -A PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports 5353
-		iptables -t nat -A PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 5353
-		ip6tables -t nat -A PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports 5353
-		ip6tables -t nat -A PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 5353
+		local foreign yaml dns_port
+		yaml=$(__ag_find_yaml)
+		dns_port=$(__ag_yaml_dns_port "$yaml")
+		[ -n "$dns_port" ] || dns_port=$(__ag_probe_port 53 5353)
+		__ag_dns_listener_ready "$dns_port" || { echo "AdGuard DNS $dns_port 未同时监听 TCP/UDP，未下发 53 REDIRECT" >&2; return 1; }
+		# [方案A] 端口就是 53 时 = 直接独占 53。
+		# 此时【不下发任何 53 REDIRECT】: 自己 redirect 到自己会成环; 且 53 已由
+		# AdGuardHome 本地监听, 客户端查询直连本机 53 即可, 源 IP 原样保留。
+		# 旧版(5353 时代)下发的 53->5353 规则必须一并清掉, 否则它们会继续把
+		# 流量劫到 5353(那里已无人监听), 把 DNS 打死。
+		if [ "$dns_port" = "53" ]; then
+			__ag_dns_drop_legacy_redirect
+			return 0
+		fi
+		foreign=$(__adguard_foreign_dns)
+		[ -z "$foreign" ] || { echo "DNS 53 已由其他插件接管，未追加 AdGuard REDIRECT: $foreign" >&2; return 1; }
+		# 当前插件只绑定 lan1 IPv4；不下 IPv6 REDIRECT，避免黑洞其他 IPv6 DNS owner。
+		iptables -t nat -C PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports "$dns_port" 2>/dev/null || \
+			iptables -t nat -A PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports "$dns_port" || return 1
+		iptables -t nat -C PREROUTING -p udp --dport 53 -j REDIRECT --to-ports "$dns_port" 2>/dev/null || \
+			iptables -t nat -A PREROUTING -p udp --dport 53 -j REDIRECT --to-ports "$dns_port" || return 1
 	fi
 	if [ "$action" = "stop" ]; then
-		while true; do
-			dns5353=$(iptables -t nat -vnL PREROUTING --line-number | grep "5353" | wc -l)
-			if [ $dns5353 -gt 0 ]; then
-				iptables -t nat -D PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports 5353
-				iptables -t nat -D PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 5353
-				ip6tables -t nat -D PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports 5353
-				ip6tables -t nat -D PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 5353
-			else
-				break
-			fi
+		local proto
+		# 只删自身精确的 53-><自身端口> 规则；不碰他方插件的 53 规则。
+		local yaml dns_port
+		yaml=$(__ag_find_yaml); dns_port=$(__ag_yaml_dns_port "$yaml")
+		[ -n "$dns_port" ] || dns_port=53
+		for proto in tcp udp; do
+			while iptables -t nat -C PREROUTING -p "$proto" --dport 53 -j REDIRECT --to-ports "$dns_port" 2>/dev/null; do
+				iptables -t nat -D PREROUTING -p "$proto" --dport 53 -j REDIRECT --to-ports "$dns_port" || break
+			done
 		done
+		# 兼容旧版固定 5353 与旧 IPv6 黑洞规则(端口迁移前下发的那批)。
+		__ag_dns_drop_legacy_redirect
 	fi
-
+	return 0
 }
 
 show() {
@@ -128,7 +211,7 @@ __show_data() {
 	local webPort=""
 	[ -n "$__addr" ] && webPort="${__addr##*:}"
 	# 配置读不到就探测实际端口(修复页面显示 0)
-	[ -z "$listenPort" ] && listenPort=$(__ag_probe_port 5353 53)
+	[ -z "$listenPort" ] && listenPort=$(__ag_probe_port 53 5353)
 	[ -z "$webPort" ] && webPort=$(__ag_probe_port 3000 80 8080)
 
 
@@ -172,6 +255,16 @@ __clean_adguard_rules()
 
 start() {
 
+	# [方案A] 独占 53 (dns.port=53) 时不做「他方 53 规则」拦截:
+	# AdGuard 已经是 53 的 owner, 此时拦的是别人而不是自己; 真正要避让的是
+	# iKuai 固件自带 DNS 之类【监听态】占用, 由 __ag_dns_listener_ready 判定。
+	# 非 53 端口(自定义)仍走老逻辑: 需要靠 REDIRECT 抢 53, 必须确认没人抢。
+	local __ag_own_port=$(__ag_yaml_dns_port "$(__ag_find_yaml)")
+	if [ "$__ag_own_port" != "53" ] && [ -f "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/dnshijacking" ]; then
+		local foreign
+		foreign=$(__adguard_foreign_dns)
+		[ -z "$foreign" ] || { echo "DNS 53 已由其他插件接管，AdGuard 启动已取消: $foreign"; return 1; }
+	fi
 	PID=$(pidof AdGuardHome 2>/dev/null | awk '{print $NF}')
 	[ -n "$PID" ] && return 0
 
@@ -248,7 +341,10 @@ $AGDIR/AdGuardHome -c $AGDIR/AdGuardHome.yaml -w $AGDIR/data --no-check-update >
 	fi
 
 	if [ -f "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/dnshijacking" ]; then
-		__do_dns_hijacking start
+		if ! __do_dns_hijacking start; then
+			stop
+			return 1
+		fi
 	fi
 
 		# [访问控制架构] 公网直连挡 / NAT 映射放 / LAN 全开 / 私有来源放行:
@@ -397,6 +493,8 @@ __show_kill_stuck_gawk()
 
 stop() {
 
+	# 先撤 DNS/IPv4 NAT，再停监听进程，避免重定向到死端口。
+	__do_dns_hijacking stop
 	# 杀掉全部 AdGuardHome 进程(pidof 可能返回多个: 旧版裸& 时代的孤儿会占着
 	# 3000 不放, 只杀最后一个会导致新进程 HTTP 绑定失败)
 	for PID in $(pidof AdGuardHome 2>/dev/null); do
@@ -408,8 +506,6 @@ stop() {
 	done
 	# 删二进制(下次 start 重新解压, 升级即生效); 保留 data(统计/会话)
 	rm -f $WORK_DIR/AdGuardHome/AdGuardHome
-
-	__do_dns_hijacking stop
 
 		# 恢复外网对3000端口的访问(全部规则清掉, 防泄漏)
 		for iface in $(ip link show | awk -F: '/: wan[0-9]+:/{print $2}' | tr -d ' '); do

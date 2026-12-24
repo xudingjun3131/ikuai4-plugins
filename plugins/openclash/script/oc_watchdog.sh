@@ -35,6 +35,10 @@ PENDING="$D/watchdog.pending"
 EVENTS="$D/logs/watchdog-events.log"
 ENGINELOG="$D/logs/engine.log"
 STATUS="$D/watchdog.status"
+# [v1.0.34.9 方案A] 53 归属状态( takeover=本插件接管着 53 / standby=已让位给
+# AdGuardHome 等独占方)。用于边沿检测: 只在归属发生漂移时才重跑 apply,
+# 避免每 tick 都动 iptables 造成抖动。
+DNS53_STATE="$D/dns53_owner.state"
 TIMEOUT="${OC_WD_TIMEOUT:-120}"
 TICK="${OC_WD_TICK:-2}"
 REMOVE_CMD="${OC_WD_REMOVE_CMD:-}"
@@ -145,6 +149,33 @@ tick(){
   wg_dir="$(cd "$(dirname "$0")" && pwd)"
   wg_script="$wg_dir/transparent.sh"
   ipt="${OC_IPT:-/usr/sbin/iptables}"
+  # [v1.0.34.9 方案A] 53 归属边沿对账:
+  # AdGuardHome 独占 53 后, 若本插件仍留着 OPENCLASH_DNS 在链首抢 53,
+  # 客户端查询会被绕一圈, AdGuardHome 看到的源 IP 就不是真实客户端。
+  # apply 那一瞬间的判定挡不住「后启动」的情况, 这里按 tick 定期核对归属,
+  # 只在漂移时重跑 apply(幂等, 不空转)。
+  if [ -f "$wg_script" ]; then
+    local prev53="unknown" rec53 rec_out
+    [ -f "$DNS53_STATE" ] && prev53="$(cat "$DNS53_STATE" 2>/dev/null)"
+    case "$prev53" in takeover|standby) : ;; *) prev53="unknown" ;; esac
+    rec_out=$(OC_DATA_DIR="$D" OC_INSTALL_DIR="$wg_dir/.." \
+      /bin/bash "$wg_script" dns53-reconcile "$prev53" 2>/dev/null)
+    case "$rec_out" in
+      *'"need_reapply":1'*)
+        # 归属漂移: 重新 apply 让 53 归到正确的一方。
+        OC_DATA_DIR="$D" OC_INSTALL_DIR="$wg_dir/.." \
+          /bin/bash "$wg_script" apply >/dev/null 2>&1 || true
+        printf '%s [OCWATCHDOG] DNS 53 归属漂移, 已重新 apply 对账: %s\n' \
+          "$(date '+%F %T')" "$rec_out" >> "$ENGINELOG" 2>/dev/null || true
+        ;;
+    esac
+    # 记录本次归属(apply 后的真实结果): 由 transparent.sh 落盘。
+    if [ -f "$D/dns_owner_conflict" ]; then
+      printf 'standby' > "$DNS53_STATE"
+    else
+      printf 'takeover' > "$DNS53_STATE"
+    fi
+  fi
   if [ -f "$wg_script" ]; then
     # [no-wan-guard] 已按 admin 2026-12-10 撤除 WAN guard, 不再自愈重建 DROP 规则。
     # 仅在检测到历史残留旧 INPUT 跳链时清理一次(do_wan_guard 现在只清理不重建),

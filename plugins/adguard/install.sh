@@ -43,10 +43,20 @@ install()
 		cp $INSTALL_DIR/config/AdGuardHome.yaml $EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME
 		tar -xzf $INSTALL_DIR/config/filters.tar.gz -C $EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/filters
 	fi
+
+	# [方案A] 端口迁移 5353 -> 53 (upgrade 保留配置, 模板改了 live yaml 不会跟着变)。
+	# 只改 dns 段那一行 port, 其余配置(含用户改过的上游/过滤规则)一律保留。
+	# 迁移后 AdGuardHome 直接 bind 53, 客户端查询直连本机 53, 源 IP 原样保留;
+	# 代价是 5353 不再监听 -> OpenClash 的 nameserver 需同步改成 10.10.10.1:53。
+	__ag_yaml=$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/AdGuardHome.yaml
+	if [ -f "$__ag_yaml" ] && grep -q '^  port: 5353$' "$__ag_yaml" 2>/dev/null; then
+		sed -i 's/^  port: 5353$/  port: 53/' "$__ag_yaml" 2>/dev/null && \
+			echo "AdGuardHome DNS 端口已从 5353 迁移到 53 (独占 53)"
+	fi
 	
 	# 自动启动插件
 	if [ -f "$EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/autostart" ]; then
-		/usr/ikuai/function/plugin_$PLUGIN_NAME start
+		/usr/ikuai/function/plugin_$PLUGIN_NAME start || return 1
 	fi
 
 	touch /tmp/iktmp/plugins/adguard_installed

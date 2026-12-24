@@ -101,6 +101,35 @@ dns_foreign_rules(){
     }'
 }
 
+# [v1.0.34.9 方案A] 判断某端口当前是否被本机进程监听(TCP 或 UDP)。
+# 用途: AdGuardHome 改为直接 bind 53(独占 53)后, 它的 53 接管【不再体现为
+# iptables 规则】(自己 redirect 自己会成环, 所以不���任何 53 REDIRECT)。
+# 此时仅靠 dns_foreign_rules() 扫描规则集是看不见 AdGuard 的 —— 必须看
+# 「谁在监听 53」才能把 53 的归属判对。
+# 只读: 不下发/撤销任何规则。
+dns_port_listening(){
+	local p="$1"
+	case "$p" in ''|*[!0-9]*) return 1;; esac
+	[ "$p" -ge 1 ] && [ "$p" -le 65535 ] || return 1
+	# netstat -lnt / -lnu 第4列形如 0.0.0.0:53 或 [::]:53
+	if command -v netstat >/dev/null 2>&1; then
+		if netstat -lnt 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p\$" && \
+		   netstat -lnu 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p\$"; then
+			return 0
+		fi
+	fi
+	# 兜底: 读 /proc/net/{tcp,udp} 的本地端口列(十六进制), 不依赖 netstat 是否存在
+	local hex
+	hex=$(printf '%04X' "$p")
+	if [ -r /proc/net/tcp ] && grep -qiE ":${hex}[[:space:]]" /proc/net/tcp 2>/dev/null; then
+		return 0
+	fi
+	if [ -r /proc/net/udp ] && grep -qiE ":${hex}[[:space:]]" /proc/net/udp 2>/dev/null; then
+		return 0
+	fi
+	return 1
+}
+
 # ---- 端口 / TUN 开关：从 config.yaml 顶层标量读取（只取数字/布尔，不引入任意字符串）----
 cfg_num(){
   [ -f "$CFG" ] || { printf '0'; return; }
@@ -371,6 +400,20 @@ do_apply(){
     log "DNS 53 已由 AdGuard/NetFence/ShellCrash 接管，跳过 OPENCLASH_DNS；LAN TCP 接管继续"
     dns=0
   fi
+  # [v1.0.34.9 方案A] 监听态让位: AdGuardHome 改为直接 bind 53(独占 53)后,
+  # 它的接管【不再体现为 iptables 规则】—— 独占形态下 AdGuard 不下发任何
+  # 53 REDIRECT(自己 redirect 自己会成环), 所以上面的规则扫描看不见它。
+  # 只有补上「谁在监听 53」这一维, 才能把 53 的归属判对:
+  #   客户端 53 查询直接进 AdGuardHome(源 IP 原样保留),
+  #   而不是被本插件插在链首的 OPENCLASH_DNS 抢走 -> mihomo 中转 ->
+  #   AdGuardHome 只看到路由器自身 IP。
+  # 仅当 53 已被【非 mihomo 自身】的进程监听时才让位; 本插件自己的 DNS
+  # 监听端口是 7874(cfg_dns_port), 不会与 53 混淆。
+  if [ "$dns" != "0" ] && dns_port_listening 53; then
+    dns_skip=1
+    log "53 端口已被其他进程监听(AdGuardHome 独占 53)，跳过 OPENCLASH_DNS；LAN TCP 接管继续"
+    dns=0
+  fi
   if [ "$redir" = "0" ] && [ "$tproxy" = "0" ]; then
     fail_json "config.yaml 未配置 redir-port 或 tproxy-port，请先在配置页开启透明端口"; return 1
   fi
@@ -400,6 +443,31 @@ do_ensure_tun(){
   chmod 0666 /dev/net/tun 2>>"$LOG"
   jout "{\"ok\":true,\"action\":\"ensure-tun\",\"tun_device\":1,\"note\":\"节点已创建 c 10 200\"}"
   log "created /dev/net/tun"
+  return 0
+}
+
+# [v1.0.34.9 方案A] 53 归属持续对账(边沿触发, 供 watchdog tick 调用)。
+#
+# 为什么需要: do_apply 的让位判定只在 apply 那一瞬间成立。若 OpenClash 先启动
+# (此时 53 还没人监听 -> 接管 53), 之后 AdGuardHome 才起来独占 53, 那么
+# OPENCLASH_DNS 仍留在 PREROUTING 链首抢 53 -> 客户端查询又被绕一圈 ->
+# AdGuardHome 看到的源 IP 仍是路由器自身。本动作让 watchdog 定期核对
+# 「53 归谁」, 发现漂移就重跑一次 apply 把 53 让出去。
+#
+# 参数 $2: 上次状态 (takeover=上次接管了 53 / standby=上次已让位)。
+# 输出 JSON: need_reapply(0/1) + reason。
+do_dns53_reconcile(){
+  local prev="${1:-unknown}" now="takeover" reason=""
+  # 当前监听态决定「现在应该归谁」: 53 被别的进程监听 -> 应让位(standby)。
+  if dns_port_listening 53; then now="standby"; fi
+  if [ "$prev" = "$now" ]; then
+    reason="状态一致"
+  else
+    reason="状态漂移: $prev -> $now"
+  fi
+  local need=0
+  [ "$prev" != "$now" ] && need=1
+  jout "{\"ok\":true,\"action\":\"dns53-reconcile\",\"prev\":\"$prev\",\"now\":\"$now\",\"need_reapply\":$need,\"reason\":\"$reason\"}"
   return 0
 }
 
@@ -435,12 +503,16 @@ do_status(){
   wgn=$(printf '%s\n' "$guard_rules" | grep -c -- '-j DROP')
   [ -f "$DNS_CONFLICT_STATE" ] && dnsconf=1
   [ -n "$(dns_foreign_rules)" ] && dnsconf=1
+  # [v1.0.34.9 方案A] 监听态也纳入冲突判定: AdGuard 独占 53 时规则集里
+  # 看不到它, 但 53 确实已被它占住 —— 状态必须如实反映让位事实。
+  dns_port_listening 53 && dnsconf=1
   jout "{\"ok\":true,\"action\":\"status\",\"dns_owner_conflict\":$dnsconf,\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$guard_tcp,\"port_forward_guard_udp\":$guard_udp,\"reply_exclude_udp\":$reply_exclude,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\",\"wan_guard\":$wg,\"wan_guard_drop\":$wgn}"
 }
 
 ACTION="${1:-status}"
 case "$ACTION" in
   status)      do_status ;;
+  dns53-reconcile) do_dns53_reconcile "$2" ;;
   validate)    ensure_libdir || { fail_json "无法建立 xtables 扩展目录"; exit 1; }; \
                redir=$(cfg_num redir-port); tproxy=$(cfg_num tproxy-port); \
                [ -n "$redir" ] || redir=0; [ -n "$tproxy" ] || tproxy=0; \
