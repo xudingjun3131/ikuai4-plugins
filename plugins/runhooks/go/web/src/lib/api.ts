@@ -89,6 +89,11 @@ export function exportHarURL(): string {
   return apiURL("/api/export/har")
 }
 
+// [v1.7.2.23] 全局「只代理 / 记录」开关已从页面移除: 记录与否改由需求组内
+// 三态(又代理又记录 / 只代理不记录 / 不代理不记录)决定, 页面不再读写全局
+// capture.paused。以下两个函数保留供后端与运维工具链使用(MCP 的
+// set_capture_paused 工具、外壳 __align_capture_pause 仍走 /api/capture),
+// 前端不再调用 —— 留着它们是为了不把后端 API 契约一起删掉。
 export async function fetchCapturePaused(
   signal?: AbortSignal,
 ): Promise<boolean> {

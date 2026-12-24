@@ -205,25 +205,44 @@ __engine_api()
 __engine_paused()
 {
 	local raw=$(__engine_api GET /api/capture "" 5 2>/dev/null)
-	[ -n "$raw" ] && echo "$raw" | jq -r '.paused // empty' 2>/dev/null
+	# [v1.7.2.23] 原用 `jq -r '.paused // empty'` —— jq 里 false 是假值,
+	# `false // empty` 输出的是空串, 于是 paused=false 时本函数返回空(而不是
+	# "false")。所有拿它做字符串比较的调用方全部判不中: 对齐循环的
+	# `[ "$cur" = "$want" ]` 永远不成立(必然走完 3 次重试还报"未对齐"),
+	# watchdog 的 `[ "$cur" = "false" ]` 永远为假(抓包关了引擎还在记录)。
+	# 改为显式 tostring, 只有字段缺失才返回空。
+	[ -n "$raw" ] && echo "$raw" | jq -r 'if (.paused == null) then empty else (.paused | tostring) end' 2>/dev/null
 	return 0
 }
 
-# 抓包总开关只负责「关闭时强制暂停记录」；开启时不得覆盖用户的
-# 「只代理 / 记录」选择。后者由引擎 capture_paused.json 独立持久化。
+# 记录层开关与抓包总开关对齐: 总开关是记录层的唯一总闸。
+#   总开关开 -> paused=false, 记不记由需求组内三态决定
+#              (又代理又记录 / 只代理不记录 / 不代理不记录);
+#   总开关关 -> paused=true,  一律不落库(含显式代理流量, 见 set_capture 注释)。
+#
+# [v1.7.2.23] 页面顶部的全局「只代理 / 开启记录」按钮已按产品要求删除, 记录与否
+# 改由需求组内三态决定, 全局不再承载用户选择(与 v1.7.2.13「取代全局一刀切记录
+# 开关」的设计口径一致)。旧实现是「总开关开着就直接 return」, 于是
+# capture_paused.json 里陈旧的 paused=true 被原样保留。引擎侧 paused=true 时
+# onRequest/onResponse 直接提前返回(连请求/响应体快照都不做), 命中需求组的流
+# 压根走不到 record(), 需求组里的「又代理又记录」形同虚设: 线上会话数停更
+# (真机 flows=499), 必须反复开关全局按钮才恢复 —— 即用户报的
+# 「需求组里面的小伴龙经常需要开启关闭一下才能代理流量」。
+# 现改为始终对齐总开关状态, 陈旧持久化值在每次引擎启动/看门狗拉起时被纠正。
 __align_capture_pause()
 {
-	# 抓包开启 ≠ 必须记录：转发、规则与脚本改写和是否保存会话是两个维度。
-	[ -f $CAPTURE_FLAG ] && return 0
-
 	local want=true cur i on=0 msg
+	if [ -f $CAPTURE_FLAG ]; then
+		want=false
+		on=1
+	fi
 	for i in 1 2 3; do
 		__engine_capture $on
 		cur=$(__engine_paused)
 		[ "$cur" = "$want" ] && return 0
 		sleep 1
 	done
-	msg="警告: 抓包关闭后记录层仍未暂停(期望 paused=$want, 实际=${cur:-无响应})"
+	msg="警告: 记录层开关与抓包总开关未对齐(期望 paused=$want, 实际=${cur:-无响应})"
 	echo "$msg"
 	echo "$msg" >> $LOGDIR/runhooks.log 2>/dev/null
 	return 1

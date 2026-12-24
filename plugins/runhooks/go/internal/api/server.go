@@ -22,6 +22,10 @@ func NewMux(d Deps) *http.ServeMux {
 		met = NewMetrics(d.Version, d.DataDir, d.Store)
 	}
 	mux.HandleFunc("/api/health", HealthHandler(d.Version))
+	media := newMediaStore(d.DataDir)
+	mux.HandleFunc("/api/media/access", media.mediaAccess)
+	mux.HandleFunc("/api/media/manifests", media.manifestsCollection)
+	mux.HandleFunc("/api/media/manifests/", media.manifestsItem)
 	mux.HandleFunc("/api/flows", flowsCollection(d.Store))
 	mux.HandleFunc("/api/flows/", getFlowHandler(d.Store))
 	mux.HandleFunc("/api/events", eventsHandler(d.Store))

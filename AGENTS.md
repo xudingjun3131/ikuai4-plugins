@@ -839,3 +839,13 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 - **REST 同步**：`GET/PUT /api/capture/policy`；`/api/flows` 新增 device/rule_id/subscription_id 查询，DTO 始终输出 attribution，空 rule/sub 列表归一为 []。
 - **验证**：全量 `go test ./...`、`go vet ./...`、关键包 `-race` 全绿；官方 MCP SDK 实测 tools/list + set/get policy；ipk 独立解包后启动真实引擎，SDK 发现 16 个工具并写入/回读持久化均 PASS。静态二进制 PT_INTERP=absent，`bins/runhooks-x86_64` 与 go/bin/runhooks SHA256 一致。真机升级与按真实终端/订阅过滤尚未验收，不能把构建机结果写成真机 PASS。
 - **接入/勿重蹈**：文档 `go/docs/mcp.md`。管理口只绑 lan1，禁止 0.0.0.0；改 Go 后必须重编 bins 再过 build.py version-gate。新条件只筛记录，别把它接成访问控制或丢包逻辑。
+
+## 2026-12-24 NetLoom v1.7.2.23 记录开关收敛到需求组 + 记录层开关失同步根因
+
+- **背景**：用户报「需求组里面的小伴龙经常需要开启关闭一下，才能代理流量」，并要求把观测台顶部的全局「只代理 / 开启记录」按钮去掉，记录与否直接在需求组里开启（需求组三态保留不动）。
+- **根因（两处，都在壳与引擎的交界，都不是 UI 问题）**：
+  ① 外壳 `script/service.sh` 的 `__align_capture_pause` 旧语义是「抓包总开关开着就直接 `return 0`」，把 `capture_paused.json` 里陈旧的 `paused=true` 原样留下。引擎侧 `paused=true` 时 `onRequest`/`onResponse` 提前返回（连请求/响应体快照都不做），命中需求组的流**根本走不到 `record()`**，需求组里的「又代理又记录」形同虚设 → 线上会话数停更（真机 flows=499），必须反复开关全局按钮才恢复。
+  ② `__engine_paused` 用 `jq -r '.paused // empty'` 取值，而 jq 里 `false` 是假值，`false // empty` 输出的是**空串**而不是 `"false"` → `paused=false` 时函数返回空，对齐循环的 `[ "$cur" = "$want" ]` 永远不成立、watchdog 的 `[ "$cur" = "false" ]` 永远为假，两处兜底同时失效。
+- **改法**：① `__align_capture_pause` 改为**始终对齐**抓包总开关（开→强制 `paused=false`、关→强制 `paused=true`），陈旧持久化值在引擎启动/看门狗拉起时被纠正；② `__engine_paused` 改用 `if (.paused == null) then empty else (.paused|tostring) end`，`false` 正常返回 `"false"`；③ 前端删除 ribbon 的全局按钮与相关状态串，footer 改「记录开关 按需求组设置」，需求组三态 UI 原样保留；④ 引擎 Go 侧**刻意不动**——语义收敛后 `paused=true` 必须全局不落库（抓包总开关关闭时显式代理流量也得停），若让组内流免疫于 `paused` 就会回归 v1.7.2.x 修过的「关了抓包还在涨」。
+- **验证**：新增 `plugins/runhooks/tests/c1-capture-pause-align-selftest.sh`（按函数名从真 service.sh 抽 `__engine_capture`/`__engine_paused`/`__align_capture_pause` + 桩引擎 API，不 source 整个脚本以免触发固件框架 helper）：修复前 FAIL（①/④/⑥）、修复后 6/6 PASS；`go test ./...` 全绿、`go vet` 干净、`npm run build` 成功、`build.py` version-gate 通过（内嵌 1.7.2.23 / PT_INTERP=0 / 包内 `toggle-pause` 计数 0）；**恢复保真度对照**：真机 1.7.2.22 实跑前端的 CSS 与本轮构建 md5 逐字节一致（`419ebddc…`），JS 归一化语义 diff 只有 6 条旧按钮文案消失 + 3 条新文案出现，其余全同。
+- **勿重蹈**：① 「把页面上的开关删了」不等于「后端开关也删了」——全局 `capture.paused` 还在，语义必须**显式收敛到单一来源**，否则它会静默压过需求组三态；② jq 的 `//` 是「左值假则取右值」，取布尔字段别用 `// empty`，`false // empty` 得到空串；③ 诊断「全局开关压过组三态」时先确认那条代码路径**可达**，别照着最像的那行改（本例 `store.Add` 里的 `if paused { return }` 短路在真实链路上不可达——快照门控先短路了，按它改是死代码）；④ `metadata.releasenotes` 按 §416 只保留当前版本（真机 1.7.2.22 已累积 10710 字符，本轮降到 417）。

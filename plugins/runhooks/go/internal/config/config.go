@@ -42,6 +42,7 @@ type Config struct {
 	ScopeFile       string // iKuai 插件版: 域名拦截范围配置(domain_mode/domains), SIGHUP 热重载
 	DevicesFile     string // iKuai 插件版: 设备身份表 [{ip,mac,name}], 用于条件抓包归属
 	APILanAddr      string // iKuai 插件版: LAN 控制 API 监听(lan1:18061), 严格 API Key 门禁(lanKeyAuth)
+	MediaAddr       string // iKuai 插件版: 原生虚拟媒体监听(lan1:18063); 空值不监听
 }
 
 // Defaults returns loopback-safe defaults (data dir under $HOME/.proxying).
@@ -91,7 +92,8 @@ func Parse(fs *flag.FlagSet, args []string) (Config, error) {
 	fs.StringVar(&cfg.TransparentAddr, "transparent-addr", "", "transparent listener addr (default: same as -proxy-addr; set separately to run both)")
 	fs.StringVar(&cfg.ScopeFile, "scope-file", "", "domain intercept scope config (JSON: domain_mode all_except|only, domains []); SIGHUP reloads")
 	fs.StringVar(&cfg.DevicesFile, "devices-file", "", "device identity JSON [{ip,mac,name}] for conditional capture attribution")
-	fs.StringVar(&cfg.APILanAddr, "api-lan-addr", "", "extra LAN control API listener (e.g. 192.168.9.1:18061); strictly gated by API key (Authorization: Bearer / X-API-Key)")
+	fs.StringVar(&cfg.APILanAddr, "api-lan-addr", "", "extra LAN control API listener (e.g. 192.168.9.1:18061); strictly gated by API key (Authorization: Bearer *** X-API-Key)")
+	fs.StringVar(&cfg.MediaAddr, "media-addr", "", "native virtual media listener on a trusted LAN address (empty disables it)")
 
 	if err := fs.Parse(args); err != nil {
 		return Config{}, fmt.Errorf("parse flags: %w", err)
@@ -125,6 +127,15 @@ func (c Config) Validate() error {
 	}
 	if _, _, err := net.SplitHostPort(c.APIAddr); err != nil {
 		return fmt.Errorf("api-addr %q: %w", c.APIAddr, err)
+	}
+	if c.MediaAddr != "" {
+		host, _, err := net.SplitHostPort(c.MediaAddr)
+		if err != nil {
+			return fmt.Errorf("media-addr %q: %w", c.MediaAddr, err)
+		}
+		if host == "" || (net.ParseIP(host) != nil && net.ParseIP(host).IsUnspecified()) {
+			return fmt.Errorf("media-addr %q must use a specific trusted LAN address", c.MediaAddr)
+		}
 	}
 	if c.MaxFlows < 1 {
 		return fmt.Errorf("max-flows must be >= 1")

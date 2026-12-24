@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import {
-  Download, Eraser, Maximize2, Minimize2, Pause, Play, Power, PowerOff,
+  Download, Eraser, Maximize2, Minimize2, Power, PowerOff,
   RefreshCw, Shield,
 } from "lucide-react"
 
@@ -19,8 +19,7 @@ const VIEWS: { id: ViewId; label: string; hint: string }[] = [
   { id: "devices", label: "设备星图", hint: "按局域网设备聚合的流量画像" },
   { id: "sessions", label: "会话瀑布", hint: "按时间轴回溯的会话切片" },
   { id: "insights", label: "域名洞察", hint: "域名热度、状态构成与慢端点" },
-  { id: "rules", label: "规则库", hint: "公共规则 / 订阅生成 / 自定义三类卡片：描述、详情、编辑、只读显示被哪些需求组选中" },
-  { id: "subs", label: "订阅", hint: "订阅解析出的条目卡片，可被需求组选择" },
+  { id: "rules", label: "规则库", hint: "全部 / 规则 / 订阅 / 脚本：订阅新增、编辑、重新解析与脚本快照统一管理" },
   { id: "groups", label: "需求组", hint: "规则+脚本+设备+域名一个条件，勾选多组共同分析" },
 ]
 
@@ -64,10 +63,8 @@ function BrandMark() {
 type HeaderProps = {
   readonly flowCount: number
   readonly deviceCount: number
-  readonly capturePaused: boolean
   readonly error: string | null
   readonly busy: boolean
-  readonly onTogglePause: () => void
   readonly onClear: () => void
 }
 
@@ -100,10 +97,8 @@ function useParentState(): ParentState {
 export function ConsoleHeader({
   flowCount,
   deviceCount,
-  capturePaused,
   error,
   busy,
-  onTogglePause,
   onClear,
 }: HeaderProps) {
   const host = useParentState()
@@ -123,9 +118,9 @@ export function ConsoleHeader({
 
       {error ? <span className="nl-ribbon-error" title={error}>{error}</span> : null}
 
-      <span className={`nl-state${capturePaused ? " nl-state--paused" : ""}`}>
-        {capturePaused ? <span className="nl-dot" style={{ background: "#e0a23c" }} /> : <span className="live-dot" />}
-        {capturePaused ? "只代理 · 不记录" : "记录中 · 代理观测"}
+      <span className="nl-state">
+        <span className="live-dot" />
+        代理观测 · 按需求组记录
       </span>
       <span className="nl-ribbon-count">
         {flowCount.toLocaleString()} 会话 / {deviceCount} 设备
@@ -154,19 +149,6 @@ export function ConsoleHeader({
           onClick={() => parentCall("refresh")}
         >
           <RefreshCw size={14} />
-        </button>
-        <button
-          type="button"
-          className={`nl-btn${capturePaused ? " nl-btn--primary" : ""}`}
-          title={capturePaused
-            ? "开启记录用于流量分析；规则与脚本改写始终保持"
-            : "切到只代理：转发与规则/脚本改写继续，新增会话不落库"}
-          onClick={onTogglePause}
-          disabled={busy}
-          data-testid="toggle-pause"
-        >
-          {capturePaused ? <Play size={14} /> : <Pause size={14} />}
-          {capturePaused ? "开启记录" : "只代理"}
         </button>
         <button
           type="button"
@@ -265,10 +247,9 @@ export function ViewDeck({ view, onChange, flowCount, tool, onToolChange }: Deck
 type FooterProps = {
   readonly flowCount: number
   readonly deviceCount: number
-  readonly capturePaused: boolean
 }
 
-export function ConsoleFooter({ flowCount, deviceCount, capturePaused }: FooterProps) {
+export function ConsoleFooter({ flowCount, deviceCount }: FooterProps) {
   return (
     <footer className="nl-foot">
       <span>
@@ -276,8 +257,9 @@ export function ConsoleFooter({ flowCount, deviceCount, capturePaused }: FooterP
       </span>
       <span className="nl-foot-spacer" />
       <span>
-        观测会话 <strong>{flowCount}</strong> · 观测设备 <strong>{deviceCount}</strong> · 记录状态{" "}
-        <strong>{capturePaused ? "已暂停" : "实时"}</strong>
+        观测会话 <strong>{flowCount}</strong> · 观测设备 <strong>{deviceCount}</strong> · 记录开关
+        {" "}
+        <strong>按需求组设置</strong>
       </span>
     </footer>
   )

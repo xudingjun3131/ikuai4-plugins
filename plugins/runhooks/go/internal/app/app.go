@@ -52,6 +52,7 @@ type App struct {
 	apiSrv    *http.Server
 	lanSrv    *http.Server
 	pxSrv     *http.Server
+	mediaSrv  *http.Server
 	scope     *proxy.ScopeStore
 	subs      *subscription.Manager
 	metrics   *api.Metrics
@@ -301,6 +302,9 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	if cfg.APILanAddr != "" {
 		a.lanSrv = api.NewLanServer(cfg.APILanAddr, apiDeps)
 	}
+	if cfg.MediaAddr != "" {
+		a.mediaSrv = api.NewMediaServer(cfg.MediaAddr, cfg.DataDir)
+	}
 	return a, nil
 }
 
@@ -336,6 +340,9 @@ func (a *App) Start() {
 		// [apikey] LAN 控制 API: 严格 API Key 门禁(lanKeyAuth), 供 AI
 		// 客户端远程调 MCP/REST 维护规则/订阅/脚本。
 		start("api-lan", a.lanSrv)
+	}
+	if a.mediaSrv != nil {
+		start("media", a.mediaSrv)
 	}
 	// 显式代理监听常开: 设备手动设代理 router:18080 也能被抓(不动 iptables)
 	start("proxy", a.pxSrv)
@@ -390,6 +397,11 @@ func (a *App) Shutdown(timeout time.Duration) {
 	if a.lanSrv != nil {
 		if err := a.lanSrv.Shutdown(ctx); err != nil {
 			a.log.Error("api-lan shutdown", "err", err)
+		}
+	}
+	if a.mediaSrv != nil {
+		if err := a.mediaSrv.Shutdown(ctx); err != nil {
+			a.log.Error("media shutdown", "err", err)
 		}
 	}
 	if err := a.pxSrv.Shutdown(ctx); err != nil {

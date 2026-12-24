@@ -47,7 +47,7 @@ const KIND_BADGE: Record<string, string> = {
   rule: "规则", warning: "解析提示", error: "错误",
 }
 
-export function SubscriptionsPanel() {
+export function SubscriptionsPanel({ onChanged, showAddForm = true, referencedIds }: { onChanged?: () => void; showAddForm?: boolean; referencedIds?: ReadonlySet<string> }) {
   const [subs, setSubs] = useState<Sub[]>([])
   const [name, setName] = useState("")
   const [url, setUrl] = useState("")
@@ -125,6 +125,7 @@ export function SubscriptionsPanel() {
       setName("")
       setUrl("")
       await load()
+      onChanged?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : "添加失败")
     } finally {
@@ -161,6 +162,7 @@ export function SubscriptionsPanel() {
       setMsg("订阅已更新" + (eUrl.trim() !== editing.url ? "，已用新地址重新解析" : ""))
       setEditing(null)
       await load()
+      onChanged?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败")
     } finally { setBusy(false) }
@@ -181,6 +183,7 @@ export function SubscriptionsPanel() {
       }
       await load()
       if (open[id]) await loadItems(id)
+      onChanged?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : "操作失败")
     } finally {
@@ -190,6 +193,7 @@ export function SubscriptionsPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="subscriptions-panel">
+      {showAddForm ? (
       <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2" data-testid="subs-toolbar">
         <span className="text-xs font-semibold text-foreground">订阅</span>
         <input className="nl-set-input h-8 w-36" placeholder="备注名" value={name} onChange={(e) => setName(e.target.value)} data-testid="subs-name" />
@@ -203,6 +207,7 @@ export function SubscriptionsPanel() {
         </Button>
         <span className="ml-auto text-[11px] text-muted-foreground">解析出的规则卡片可在「需求组」里按 ID 选择</span>
       </div>
+      ) : null}
 
       {error ? <p className="px-4 py-1 text-xs text-destructive" data-testid="subs-error">{error}</p> : null}
       {msg && !error ? <p className="px-4 text-xs text-emerald-500" data-testid="subs-msg">{msg}</p> : null}
@@ -210,7 +215,7 @@ export function SubscriptionsPanel() {
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-2" data-testid="subs-list">
         {subs.length === 0 ? (
           <p className="rounded-lg border border-border bg-card/60 p-3 text-xs text-muted-foreground">
-            还没有订阅。填上方地址添加；订阅会自动解析成规则、脚本与范围，解析结果以卡片展开。
+            还没有订阅。点右上方「新增订阅」添加；订阅会自动解析成规则、脚本与范围，解析结果以卡片展开。
           </p>
         ) : null}
 
@@ -218,18 +223,11 @@ export function SubscriptionsPanel() {
           const resp = items[s.id]
           const cards = resp?.items ?? []
           const problemCount = (s.last_error ? 1 : 0) + (s.skipped_count ?? 0)
+          const referenced = referencedIds?.has(s.id) ?? false
           return (
-            <div key={s.id} className="mb-3 rounded-lg border border-border bg-card/60" data-testid={`subs-card-${s.id}`}>
+            <div key={s.id} className={`mb-3 rounded-lg border bg-card/60 ${referenced ? "border-primary/40" : "border-border"}`} data-testid={`subs-card-${s.id}`}>
               <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-                <button
-                  type="button"
-                  className="h-4 w-7 shrink-0 rounded-full border border-border p-0.5"
-                  title={s.enabled ? "停用" : "启用"}
-                  onClick={() => void act(s.id, "PUT", { enabled: !s.enabled })}
-                  data-testid={`subs-toggle-${s.id}`}
-                >
-                  <span className={s.enabled ? "block h-2.5 w-2.5 translate-x-3 rounded-full bg-primary" : "block h-2.5 w-2.5 rounded-full bg-muted-foreground"} />
-                </button>
+                <span className={`rounded px-1.5 py-0.5 text-[10px] ${referenced ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`} data-testid={`subs-reference-${s.id}`}>{referenced ? "被引用" : "未引用"}</span>
                 <span className="text-xs font-semibold text-foreground">{s.name || s.id}</span>
                 <span className="rounded bg-primary/15 px-1 py-0.5 text-[10px] text-primary">{s.format}</span>
                 <span className="break-all font-mono text-[10px] text-muted-foreground">{s.url}</span>

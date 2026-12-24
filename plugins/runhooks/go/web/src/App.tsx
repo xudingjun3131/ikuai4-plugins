@@ -18,7 +18,6 @@ import { SessionsPanel } from "@/components/sessions"
 import { SettingsPanel } from "@/components/settings-panel"
 import { ApiKeysPanel } from "@/components/apikeys-panel"
 import { RuleLibraryPanel } from "@/components/rule-library"
-import { SubscriptionsPanel } from "@/components/subscriptions"
 import { GroupsPanel } from "@/components/groups"
 import { TrafficDetail } from "@/components/traffic-detail"
 import { TrafficList } from "@/components/traffic-list"
@@ -33,7 +32,7 @@ const TOOL_HASH: Record<string, { view?: ViewId; tool?: ToolId }> = {
   rules: { view: "rules" },
   rulecenter: { view: "rules" },
   scripts: { view: "rules" },
-  subs: { view: "subs" },
+  subs: { view: "rules" },
   groups: { view: "groups" },
   conditions: { view: "groups" },
   decrypt: { view: "groups" },
@@ -106,10 +105,8 @@ function App() {
       <ConsoleHeader
         flowCount={ctx.flows.length}
         deviceCount={stats.devices.length}
-        capturePaused={ctx.capturePaused}
         error={ctx.error}
         busy={ctx.actionBusy}
-        onTogglePause={() => void ctx.togglePause()}
         onClear={() => void ctx.clear()}
       />
       <ViewDeck
@@ -149,7 +146,7 @@ function App() {
           <div className="nl-rc-wrap" data-testid="view-rules">
             <div className="nl-deck-sub">
               <span className="nl-deck-sub-label">规则库</span>
-              <span className="nl-deck-sub-hint">公共规则 / 订阅生成 / 自定义三类卡片：写描述、点开看详情、可编辑；卡片只读显示被哪些需求组选中，选规则去「需求组」</span>
+              <span className="nl-deck-sub-hint">全部同时包含规则、订阅、脚本；订阅新增/编辑/重新解析与未引用脚本统一在这里管理</span>
             </div>
             <div className="nl-rc-body">
               <RuleLibraryPanel />
@@ -157,7 +154,7 @@ function App() {
           </div>
         ) : null}
 
-        {view === "subs" ? <SubscriptionsPanel /> : null}
+        {view === "subs" ? <RuleLibraryPanel /> : null}
 
         {view === "groups" ? <GroupsPanel /> : null}
 
@@ -212,7 +209,6 @@ function App() {
       <ConsoleFooter
         flowCount={ctx.flows.length}
         deviceCount={stats.devices.length}
-        capturePaused={ctx.capturePaused}
       />
     </div>
   )

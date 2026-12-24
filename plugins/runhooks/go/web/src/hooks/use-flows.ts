@@ -3,12 +3,10 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import {
   clearFlows,
   eventsURL,
-  fetchCapturePaused,
   fetchDevices,
   fetchVersion,
   fetchFlowDetail,
   fetchFlows,
-  setCapturePaused as putCapturePaused,
 } from "@/lib/api"
 import {
   emptyDevicesSnapshot,
@@ -113,10 +111,8 @@ export function useFlows(): {
   selected: FlowDTO | null
   loading: boolean
   error: string | null
-  capturePaused: boolean
   filter: FlowFilter
   setFilter: (next: FlowFilter) => void
-  togglePause: () => Promise<void>
   clear: () => Promise<void>
   actionBusy: boolean
   /** [devices-source] 配置层权威设备清单，不随 flows 清空/重启而丢失。 */
@@ -131,7 +127,6 @@ export function useFlows(): {
   selectedIdRef.current = selectedId
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [capturePaused, setCapturePaused] = useState(false)
   const [filter, setFilterState] = useState<FlowFilter>(emptyFlowFilter)
   const [actionBusy, setActionBusy] = useState(false)
   const [devices, setDevices] = useState<DevicesSnapshot>(emptyDevicesSnapshot)
@@ -213,14 +208,12 @@ export function useFlows(): {
     setLoading(true)
     void (async () => {
       try {
-        const [list, paused, version] = await Promise.all([
+        const [list, version] = await Promise.all([
           fetchFlows(ac.signal, filter),
-          fetchCapturePaused(ac.signal),
           fetchVersion(ac.signal),
         ])
         if (ac.signal.aborted) return
         setFlows(list)
-        setCapturePaused(paused)
         if (version) bootVersionRef.current = version
         setError(null)
       } catch (e) {
@@ -288,14 +281,6 @@ export function useFlows(): {
     es.addEventListener("devices.changed", () => {
       void refreshDevices(true)
     })
-    es.addEventListener("capture_paused", (ev: MessageEvent<string>) => {
-      try {
-        const data = JSON.parse(ev.data) as { paused?: boolean }
-        setCapturePaused(Boolean(data.paused))
-      } catch {
-        // ignore
-      }
-    })
     // 引擎升级会断开 SSE；重连成功正是「引擎已换版本」的时刻。
     // 同版本重启时版本不变、不会 reload，故重连一律重拉权威设备清单自愈。
     es.onopen = () => {
@@ -324,19 +309,6 @@ export function useFlows(): {
       window.clearInterval(timer)
     }
   }, [checkVersion])
-
-  const togglePause = useCallback(async () => {
-    setActionBusy(true)
-    try {
-      const next = await putCapturePaused(!capturePaused)
-      setCapturePaused(next)
-      setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "暂停失败")
-    } finally {
-      setActionBusy(false)
-    }
-  }, [capturePaused])
 
   const clear = useCallback(async () => {
     setActionBusy(true)
@@ -368,10 +340,8 @@ export function useFlows(): {
     selected,
     loading,
     error,
-    capturePaused,
     filter,
     setFilter,
-    togglePause,
     clear,
     actionBusy,
     devices,
