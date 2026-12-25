@@ -2,10 +2,10 @@
   "name": "pppoe_scan",
   "alias": "PPPoE Scan",
   "manufacturer": "iKuai",
-  "version": "1.0.2.6",
+  "version": "1.0.2.7",
   "type": "external",
   "description": "扫描 PPPoE 服务器",
-  "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。｜v1.0.2.6 页面滚动修复: iKuai 固件全局 plugin.css 对 html,body 下 height:100%!important;max-height:100%!important;overflow:hidden!important, 滚动靠主 SPA 的 #app>.box 承接, 而插件页是独立文档且页内没有 .box 子容器, 超出视口的长内容被整页裁切, 打开后无法上下滚动、内容看不全。本页在 head 内注入文档级滚动覆盖(html,body 高度改回内容自适应并放开 overflow), 仅作用于本插件页, 不改设备全局。",
+  "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。｜v1.0.2.6 页面滚动修复: iKuai 固件全局 plugin.css 对 html,body 下 height:100%!important;max-height:100%!important;overflow:hidden!important, 滚动靠主 SPA 的 #app>.box 承接, 而插件页是独立文档且页内没有 .box 子容器, 超出视口的长内容被整页裁切, 打开后无法上下滚动、内容看不全。本页在 head 内注入文档级滚动覆盖(html,body 高度改回内容自适应并放开 overflow), 仅作用于本插件页, 不改设备全局。｜v1.0.2.7 撤销上一版的页面滚动覆盖: 经真机复核, 插件页面是由固件 SPA 内联渲染的(并非独立文档), 文档级 html,body 覆盖在该形态下不生效, 且可能干扰宿主布局; 已把页面还原到改动前的版本, 插件功能与改动前完全一致。",
   "arch": [
     "x86_64"
   ]

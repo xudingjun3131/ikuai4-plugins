@@ -2,10 +2,10 @@
   "name": "adguard",
   "alias": "AdGuardHome",
   "manufacturer": "iKuai",
-  "version": "2.1.7.10",
+  "version": "2.1.7.11",
   "type": "external",
   "description": "AdGuard Home是一个用于拦截广告和跟踪的 DNS 服务器，使您网络冲浪更快速，更安全，更便捷！<br>官网地址：<a>https://adguard.com/</a>",
-  "releasenotes": "v2.1.7.9 端口探测改用内核 socket 表: 真机实测 iKuai 固件没有可用的 netstat/ss(adguard 的 ss -tln 与 netfence 的 netstat -lnt/-lnu 两个独立探测在真机上同时返回空), 而 __ag_dns_listener_ready 是 start() 的前置门禁 —— 只认 netstat 会让独占 53 形态下 AdGuardHome 根本起不来(DNS 全停)。现改为以 /proc/net/{tcp,tcp6,udp,udp6} 为权威判据(内核直接导出, 不依赖外部命令), netstat 降为可选兜底; 并区分「监听」与「TIME_WAIT 残留 / 已建立 UDP 会话」, 避免把残留误判成未就绪。｜v2.1.7.8 DNS 独占 53: AdGuardHome 直接 bind 53(默认端口 5353->53), 不再下发 53 REDIRECT (自己 redirect 自己会成环), 客户端查询直连本机 53, 源 IP 原样保留(不再恒为路由器 IP); 升级时自动迁移 live yaml 的 dns.port 并清掉旧 53->5353 规则(否则 DNS 全黑洞); 独占形态下不再被他方 53 规则误挡启动。｜v2.1.7.10 页面滚动修复: iKuai 固件全局 plugin.css 对 html,body 下 height:100%!important;max-height:100%!important;overflow:hidden!important, 滚动靠主 SPA 的 #app>.box 承接, 而插件页是独立文档且页内没有 .box 子容器, 超出视口的长内容被整页裁切, 打开后无法上下滚动、内容看不全。本页在 head 内注入文档级滚动覆盖(html,body 高度改回内容自适应并放开 overflow), 仅作用于本插件页, 不改设备全局。",
+  "releasenotes": "v2.1.7.9 端口探测改用内核 socket 表: 真机实测 iKuai 固件没有可用的 netstat/ss(adguard 的 ss -tln 与 netfence 的 netstat -lnt/-lnu 两个独立探测在真机上同时返回空), 而 __ag_dns_listener_ready 是 start() 的前置门禁 —— 只认 netstat 会让独占 53 形态下 AdGuardHome 根本起不来(DNS 全停)。现改为以 /proc/net/{tcp,tcp6,udp,udp6} 为权威判据(内核直接导出, 不依赖外部命令), netstat 降为可选兜底; 并区分「监听」与「TIME_WAIT 残留 / 已建立 UDP 会话」, 避免把残留误判成未就绪。｜v2.1.7.8 DNS 独占 53: AdGuardHome 直接 bind 53(默认端口 5353->53), 不再下发 53 REDIRECT (自己 redirect 自己会成环), 客户端查询直连本机 53, 源 IP 原样保留(不再恒为路由器 IP); 升级时自动迁移 live yaml 的 dns.port 并清掉旧 53->5353 规则(否则 DNS 全黑洞); 独占形态下不再被他方 53 规则误挡启动。｜v2.1.7.10 页面滚动修复: iKuai 固件全局 plugin.css 对 html,body 下 height:100%!important;max-height:100%!important;overflow:hidden!important, 滚动靠主 SPA 的 #app>.box 承接, 而插件页是独立文档且页内没有 .box 子容器, 超出视口的长内容被整页裁切, 打开后无法上下滚动、内容看不全。本页在 head 内注入文档级滚动覆盖(html,body 高度改回内容自适应并放开 overflow), 仅作用于本插件页, 不改设备全局。｜v2.1.7.11 撤销上一版的页面滚动覆盖: 经真机复核, 插件页面是由固件 SPA 内联渲染的(并非独立文档), 文档级 html,body 覆盖在该形态下不生效, 且可能干扰宿主布局; 已把页面还原到改动前的版本, 插件功能与改动前完全一致。",
   "arch": [
     "arm64",
     "mipsle",

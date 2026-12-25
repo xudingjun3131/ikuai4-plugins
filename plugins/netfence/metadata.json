@@ -2,11 +2,11 @@
   "name": "netfence",
   "alias": "NetFence",
   "manufacturer": "iKuai",
-  "version": "1.2.2.10",
+  "version": "1.2.2.11",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetFence 一体化防火墙与上网行为管理: 域名过滤(广告/恶意/钓鱼)、应用识别、按用户组与时间段的统一策略、威胁情报封禁、防绕过(加密 DNS / VPN / 代理 / Tor 分类)、强制安全搜索、全量行为审计, 以及按固件能力自动选 nftables 或 iptables-legacy 的 L3 规则下发。整合 AdGuardHome/Pi-hole/hagezi 的列表与防绕过思路、nDPI/OpenAppFilter 的 L7 识别思路、OPNsense 的策略分层、CrowdSec 的协同封禁、ntopng/Sniffnet 的行为画像。纯 Go 静态引擎, 无需内核模块。",
-  "releasenotes": "v1.2.2.9 DNS 单 owner: 检测 AdGuard/OpenClash/ShellCrash 或其他 53 REDIRECT 后, 不再仅黄色提示仍抢规则; 保存 dnsEnable 前即拒绝, 启动冲突时回退自身启动且不碰他方规则。安装链不再吞掉自启失败。｜v1.2.2 53 归属只读可观测: show 新增 dnsOwner 对象(preroutingTop / dns53Chains / firstDns53Chain / listeners / selfChainPresent / selfFirst), 输出 nat PREROUTING 规则顺序、带 --dport 53 的跳链、5353/1053 监听与自身链是否在位/是否首位。纯只读, 不下发/撤销任何规则、不改 dnsEnable、不改 DNS 路径、不推断归属; apply 前后各调一次 show 即得归属 diff。承接 NETFENCE-IMPACT-ASSESSMENT 的三方抢首位结论, OpenClash 1.0.23 最终件保持不动。｜v1.2.2.10 页面滚动修复: iKuai 固件全局 plugin.css 对 html,body 下 height:100%!important;max-height:100%!important;overflow:hidden!important, 滚动靠主 SPA 的 #app>.box 承接, 而插件页是独立文档且页内没有 .box 子容器, 超出视口的长内容被整页裁切, 打开后无法上下滚动、内容看不全。本页在 head 内注入文档级滚动覆盖(html,body 高度改回内容自适应并放开 overflow), 仅作用于本插件页, 不改设备全局。",
+  "releasenotes": "v1.2.2.9 DNS 单 owner: 检测 AdGuard/OpenClash/ShellCrash 或其他 53 REDIRECT 后, 不再仅黄色提示仍抢规则; 保存 dnsEnable 前即拒绝, 启动冲突时回退自身启动且不碰他方规则。安装链不再吞掉自启失败。｜v1.2.2 53 归属只读可观测: show 新增 dnsOwner 对象(preroutingTop / dns53Chains / firstDns53Chain / listeners / selfChainPresent / selfFirst), 输出 nat PREROUTING 规则顺序、带 --dport 53 的跳链、5353/1053 监听与自身链是否在位/是否首位。纯只读, 不下发/撤销任何规则、不改 dnsEnable、不改 DNS 路径、不推断归属; apply 前后各调一次 show 即得归属 diff。承接 NETFENCE-IMPACT-ASSESSMENT 的三方抢首位结论, OpenClash 1.0.23 最终件保持不动。｜v1.2.2.10 页面滚动修复: iKuai 固件全局 plugin.css 对 html,body 下 height:100%!important;max-height:100%!important;overflow:hidden!important, 滚动靠主 SPA 的 #app>.box 承接, 而插件页是独立文档且页内没有 .box 子容器, 超出视口的长内容被整页裁切, 打开后无法上下滚动、内容看不全。本页在 head 内注入文档级滚动覆盖(html,body 高度改回内容自适应并放开 overflow), 仅作用于本插件页, 不改设备全局。｜v1.2.2.11 撤销上一版的页面滚动覆盖: 经真机复核, 插件页面是由固件 SPA 内联渲染的(并非独立文档), 文档级 html,body 覆盖在该形态下不生效, 且可能干扰宿主布局; 已把页面还原到改动前的版本, 插件功能与改动前完全一致。",
   "arch": [
     "x86_64"
   ],
