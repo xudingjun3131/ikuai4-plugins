@@ -863,29 +863,95 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 - **验证**：缺陷坐实测试先 FAIL 后 PASS —— 顺序依赖用例在基线上报 `got "proxy_record"`（rec 组在前时 off 组失效），修复后转 PASS；新增 `internal/capture/group_off_bypass_test.go`（off 命中/非 off 组/设备不匹配/按 MAC 反查/domain_mode=all/未启用/顺序无关）与 `internal/proxy/group_off_bypass_test.go`（CONNECT 裁决三条分支、无 attributor 不误伤、Peek 不消费字节、`hostOnly` 端口与 IPv6）。全量 `go test ./...` 24 包全绿、`go vet` 干净、`gofmt` 干净（顺手修了 `policy.go` 基线就有的对齐）；`npm run build` → 整目录拷 `internal/webui/dist/` → `make build-go`（VERSION 单点读 metadata=1.7.2.24）→ 拷 `bins/runhooks-x86_64` → `build.py` 版本门禁通过。包内实证：metadata 1.7.2.24 / releasenotes 286 字无危险字符 / 二进制内嵌 1.7.2.24（无 1.7.2.23 残留）/ `group-off` 指纹 3 处 / `toggle-pause` 仍为 0 / PT_INTERP=0 / ipk 内二进制 md5 与源二进制**逐字节一致** / 前端新 bundle `index-CvBSHr-m.js` 且含新文案「不解密、不改写、不保存」。
 - **边界**：off 组按「设备 × 域名」生效，组内规则条件不参与连接层判定（前端说明文案已同步标注）；明文 HTTP 需请求头带 Host（HTTP/1.0 无 Host 时退化为正常解密，连接层无从判域名）。
 
-## 2026-12-25 插件页面滚动：方向性误判与回滚（commit e763fa5 引入 → dc45630 前后回滚）
+## 2026-12-25 插件页面滚动：真机根因定位与三重修复（含上一轮误判纠正）
 
-**先记结论**：插件页面的「不能上下滚动」**没有在本轮修好**，因为**一开始就把页面形态认错了**。用户在 iKuai「插件管理」(SPA 路由 `#/pluginStore`) 里看到的是**固件 SPA 内联渲染**的插件详情区，而本轮修的是 `/plugins/<name>/index.html` 这个**独立文档**——两者不是同一个页面。
+### 结论先行
 
-**已复核到的事实**（别再搞混）：
-- `/plugins/<name>/index.html` 确实是独立文档（自带 `<html>/<head>`，`<link>` 相对路径解析到 `/static/css/plugin.css`），真机 curl 可取；该文档里固件 CSS 的 `html,body{height:100%!important;max-height:100%!important;overflow:hidden!important}` 确实生效（Chromium 实测 `htmlOv=hidden htmlH=800px htmlMaxH=100%`），在这个页面里**确实是滚不动的**。
-- 但**用户报障的页面不是它**：截图显示 URL 是 SPA 路由 `#/pluginStore`，插件详情内容（服务状态/连接状态/设备名/IPv4/绑定设备/公钥密码 + 输入框）直接排在 SPA 的菜单栏和标题栏之间，内容被视口下沿裁掉。插件的 Vue 模板被**内联**渲染进了宿主 SPA 的 DOM。
+上一轮（`e763fa5`）把页面形态认错了，注入的样式**根本没落到设备上**；本轮在真机上取到了完整证据链，定位到两层根因，并做了三重修复。
 
-**本轮做错的事**：
-1. 把文档级覆盖 `html,body{height:auto!important;max-height:none!important;overflow:auto!important;}` 注入到 32 个插件的独立文档里。对 SPA 内联渲染的那块内容**完全无效**（那是另一个 document 的 html/body）；且一旦固件把插件 html 的 `<style>` 一起插进 SPA document，这份覆盖就会**改到整个 iKuai 主界面**，属于高危写法。
-2. 为让 `check_engine_version` 门禁过，重编了 netfence / runhooks 引擎。**引擎本身没退化**（原版 1.7.2.24 与重编版大小完全相同 21639352、功能标记计数全一致，差异仅编译期符号噪音），但**重编改变了引擎内嵌 WebUI 的静态资源 hash**。
+### 一、真机证据链（2026-12-25 实测）
 
-**NetLoom(runhooks) 白屏的根因（已实证）**：升级到 1.7.2.25 后，浏览器缓存的引擎 WebUI index.html 仍指向旧 hash 的 js/css，新版下 404 → iframe 白屏；不是引擎没起来（真机 `status:1 proxyReady:1`，`/plugin_proxy/runhooks/api/health` 返回 `{"ok":true,"version":"1.7.2.25"}`）。**根治办法**：插件外壳页给 iframe src 加版本戳（如 `?v=<metadata.version>`），升级后强制拉新页面；否则每次升级都有白屏风险。
+**页面形态**：用户报障的确实是 `/plugins/<name>/index.html` 这个**独立文档**（不是"SPA 内联渲染"——上一轮的判断是错的）。链路是：
 
-**回滚做法（已执行）**：
-- 32 个插件 html 全部 `git checkout 963b23c -- plugins/*/html/`（回滚后与 963b23c 逐字节一致，`git diff 963b23c -- plugins/*/html/` 为空）。
-- 版本号**不降**（设备 `compare_version` 要求严格递增，降版本等于切断升级链），按用户要求**最后一段再次 +1**（如 tailscale 1.2.3.6 → 1.2.3.7）。
-- runhooks 引擎**不用重编**：取 963b23c 的原版二进制（与线上 1.7.2.24 同源，静态资源 hash 与旧版一致 → 浏览器缓存能命中 → 白屏消失），只把 `-X main.Version=1.7.2.24` **等长**改成 `1.7.2.26`（两处都要改，`check_engine_version` 取的是字符串集合，两处不一致会直接拒包）。结果：与原版**仅 2 字节差异**，长度不变。
-- netfence 无内嵌 WebUI，用 HEAD 干净源码重编到 1.2.2.11 即可。
+```
+SPA 路由 #/pluginStore  →  <iframe src="/plugins/02.pgstore/index.html">   (固件自带"插件管理"页)
+                              └─ .plugin_frame iframe  →  /plugins/<name>/index.html   (插件功能页, 独立文档)
+```
 
-**下一步（要重新定位正确入口，尚未做）**：要修 SPA 内联渲染区的滚动，必须先搞清楚固件把插件详情渲染进 `#app` 的**哪个容器**、插件 html 的 `<style>` 是被 `<link>` 引入还是被解析后插入宿主 document（决定能否用 `:scope`/容器选择器精准命中插件自己的根节点，而**绝不能**再改 `html/body`）。参考固件 CSS 里 `#app>.box:last-child{flex:1 1 0!important;min-height:0!important}` 与 `#app .box.plugin_frame`——插件区很可能挂在 `.box.plugin_frame` 下，滚动应交给那个容器，而不是全局 `html/body`。
+- `/plugins/02.pgstore/index.html` 是**固件自带**的插件管理页（不在插件仓库里），SPA JS 里 `{path:"/pluginStore", element: jsx("iframe", {src:"/plugins/02.pgstore/index.html"})}`。
+- 插件功能页被 02.pgstore 用 `.plugin_frame iframe` 嵌入，**iframe 加载的是独立文档**，该文档 `<link>` 的 `../../static/css/plugin.css` 解析到 `/static/css/plugin.css`（399KB 合并包）。
+- **宿主 SPA 不加载 plugin.css**（SPA JS 里 `plugin.css` 命中 0），plugin.css 只被 02.pgstore 与各插件页加载。
 
-**其它沉淀（仍然有效）**：
-- 判据坑：`overflow:hidden` 的元素 scrollTop 仍可被 JS 赋值，**不能用 scrollTop 变化判断用户能否滚动**，必须用 `overflow-y ∈ {auto,scroll}` + 确有溢出 的用户语义；候选容器只取 `documentElement`/`body`/`body` 直接子元素，页面内部小滚动区不算。
-- `build.py` 先 `add_dir(html/)` 再 `add_raw(html/metadata.json)` 写根 metadata 到**同一路径** → ipk 内出现两个同名 `./html/metadata.json`，靠 tar 顺序覆盖（设备读到新的 ✅）。`plugins/{easytier,netfence,ttyd,upsnap}/html/metadata.json` 是陈旧副本，待清理（删副本要 bump 这 4 个插件、netfence 还要重编引擎）。
+**根因层 1 —— 禁滚规则被插件页继承**：
+`/static/css/plugin.css` 里有
+
+```css
+html,body{height:100%!important;max-height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important}
+#app{height:100%!important;min-height:0!important;overflow:hidden!important;display:flex!important;flex-direction:column!important;...}
+```
+
+这组规则是**为 02.pgstore 宿主页设计的**（`#app > .box` 卡片 + `.box` 内部 `overflow-y:auto` 承接滚动，注释原话："box 撑满剩余高度 + 自己 overflow-y:auto(在里面滚)"）。但插件功能页同样 `<link>` 同一份 plugin.css，而**插件页里没有 `.box`** 承接滚动 → 文档高度被锁死为视口高，内容超出被整页裁切，滚轮/触摸都滚不动（屏幕缩放后更明显）。
+
+真机 Chromium 实测（`/plugins/tailscale/index.html`，视口 1440×900）：
+
+```
+修复前: html(ovY=hidden h=900px maxH=100%)  body(sh=4900 ch=900)  #app(ovY=hidden h=900px)  → 不可滚
+注入后: html(ovY=auto  h=900px maxH=none)   body(sh=4618 ch=900)  #app(ovY=visible h=618px) → 可滚(BODY)
+```
+
+**根因层 2 —— 固件升级插件时不覆盖 `index.html`**（这是上一轮"注入了却毫无效果"的直接原因）：
+- 插件 `install.sh` 用软链把 web 目录指到 ipk 解包目录：`rm -rf /usr/ikuai/www/plugins/$PLUGIN_NAME; ln -sf $INSTALL_DIR/html /usr/ikuai/www/plugins/$PLUGIN_NAME`。
+- 实测：真机 tailscale 的 `metadata.json` 是 **1.2.3.6**（`e763fa5` 唯一发布过的 tailscale 版本），但 `/plugins/tailscale/index.html` 的 md5 是 `8ab26f98989d` = **963b23c（未注入版）**，即那次升级**只更新了 metadata.json，没更新 index.html**。
+- 交叉验证（adguard）：真机 html md5 = `ab46cfcf255d` = 963b23c/6e15eab 版，而 `e763fa5` 版是 `c001b39dd63b`(11552) → 用户是跨版本直接升级的。
+- **推论**：往插件包 html 里注入样式，**对"升级已有插件"是不可靠的**；必须有一条不依赖固件覆盖 html 的路径。
+
+### 二、本轮修复：三重保障
+
+| | 手段 | 作用范围 | 依赖固件覆盖 html？ |
+|---|---|---|---|
+| A | `install.sh` 自愈 → 幂等把补丁追加进固件共享 `/usr/ikuai/www/static/css/plugin.css` | **设备上所有插件页**（含未升级的） | 否 |
+| B | 32 个插件 `html/index.html` 注入修复块 | 各插件页自身 | 是（首次安装可靠） |
+| C | `install.sh` 自愈 → 兜底检查并补写本插件页面文件 | 本插件页 | 否 |
+
+**A 的选择器必须能区分两类页面**（都加载 plugin.css）：
+
+```css
+html:not(:has(.box)):not(:has(.plugin_mgmt)){height:auto!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;}
+html:not(:has(.box)):not(:has(.plugin_mgmt)) body{height:auto!important;max-height:none!important;margin:0!important;padding:0!important;overflow-y:auto!important;overflow-x:hidden!important;}
+html:not(:has(.box)):not(:has(.plugin_mgmt)) body>#app{height:auto!important;min-height:0!important;overflow:visible!important;padding:0!important;}
+```
+
+- 插件功能页：DOM 里**没有** `.box` / `.plugin_mgmt` → 命中 → 放开滚动。
+- 宿主页 02.pgstore：DOM 里有 `.box`(×30) 与 `.plugin_mgmt`(×11) → **不命中** → 完全不受影响。
+- `:has()` 固件已支持（`/static/css/index-CbVrNN24.css` 里 `.globalRouteContent:has(.globalPageSurface)` 在用）。
+- 幂等标记 `scroll-fix-v5`，重复执行不重复追加。
+
+**B 的注入块**（插件页是自己的文档，无条件覆盖即可）：
+
+```html
+<style id="plugin-scroll-fix">
+html,body{height:auto!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;}
+body>#app{height:auto!important;min-height:0!important;overflow:visible!important;}
+</style>
+```
+
+**豁免名单**：`fakesip` / `openclash` / `tailcat` 自带容器级滚动（`#app.fakesip-wrap` / `#app.oc-wrap` / `#app.tc-wrap`），注入会覆盖它们自己的机制，**必须跳过**。
+
+### 三、验证体系（三个测试，全部入库）
+
+| 测试 | 内容 | 结果 |
+|---|---|---|
+| `tests/plugin-scroll-selftest.sh` | 35 个 install.sh `bash -n` 语法、script 存在性、install.sh 接入、页面注入内容、metadata 禁字符、片段位置 | PASS 209 / FAIL 0 |
+| `tests/plugin-scroll-e2e.py` | 用**真机 plugin.css** + 本地静态服务复现：A 对照组(修复前 html)不可滚、B 修复后可滚、C 选择器对宿主页零影响 | 失败项 0 |
+| `tests/plugin-scroll-fix-test.sh` | 自愈脚本沙箱行为：追加固件补丁、幂等(重复 3 次只追加一次)、index.html 兜底、缺 plugin.css 优雅降级、卸载场景不报错、日志 | PASS 10 / FAIL 0 |
+| `scripts/apply_plugin_scroll_fix.py` | 批量注入工具（幂等） | — |
+
+### 四、其它沉淀（仍然有效）
+
+- **NetLoom(runhooks) 白屏根因（已实证）**：升级后浏览器缓存的引擎 WebUI index.html 仍指向旧 hash 的 js/css → 404 → iframe 白屏；不是引擎没起来。**根治办法**：插件外壳页给 iframe src 加版本戳（如 `?v=<metadata.version>`）。
+- **runhooks 引擎必须等长 patch**：取与线上同源的原版二进制，只把 `-X main.Version=` **等长**改掉（两处都要改，`check_engine_version` 取字符串集合，两处不一致直接拒包），结果与原版仅 2 字节差异 → 引擎内嵌 WebUI 静态资源 hash 不变 → 浏览器缓存命中 → 白屏消失。本轮 1.7.2.26→1.7.2.27 仍保持与 1.7.2.24 原版**仅 2 字节差异**。
+- **判据坑**：`overflow:hidden` 的元素 scrollTop 仍可被 JS 赋值，**不能用 scrollTop 变化判断用户能否滚动**，必须用 `overflow-y ∈ {auto,scroll}` + 确有溢出 的用户语义；候选容器只取 `documentElement`/`body`/`body` 直接子元素。
+- **releasenotes 禁字符**：`"` `\` `\n` `\r` `` ` `` `$` 会让固件 `plugin_pgstore.sh` 的 jq 插值失败 → 整个 show 响应 JSON 非法 → 前端显示成初始模板。追加说明要用 `｜` 分隔而不是换行。
+- `build.py` 先 `add_dir(html/)` 再 `add_raw(html/metadata.json)` 写根 metadata 到**同一路径** → ipk 内两个同名 `./html/metadata.json`，靠 tar 顺序覆盖。`plugins/{easytier,netfence,ttyd,upsnap}/html/metadata.json` 是陈旧副本，待清理。
 - Python `re` 不支持 POSIX 字符类 `[[:space:]]`，一律用 `\s`。
+- 设备不接受 SSH（publickey/password 均拒），改固件 web 目录只能靠**插件 install.sh 以 root 写**——这正是本轮 A 方案的实现方式。
