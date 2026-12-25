@@ -63,7 +63,7 @@ install()
     # [autostart] 开机 boot 时 install() 会重建软链(存储路径自愈), 这里按标志自启。
     # 照 runhooks: 经框架软链调用, 不直接 source service.sh。
     if [ -f $EXT_PLUGIN_CONFIG_DIR/$PLUGIN_NAME/autostart ]; then
-        /usr/ikuai/function/plugin_$PLUGIN_NAME start >/dev/null 2>&1 || true
+        /usr/ikuai/function/plugin_$PLUGIN_NAME start || return 1
     fi
     return 0
 }

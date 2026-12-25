@@ -103,10 +103,50 @@ mkdir -p "$DATA_DIR/lists" "$DATA_DIR/threat" 2>/dev/null
 # ============================================================================
 IPT_CHAIN="NETFENCE_DNS"
 
+# 与 AdGuard/OpenClash/ShellCrash 的 53 接管互斥。只读识别，不删他方规则。
+__dns_foreign_rules()
+{
+    command -v iptables >/dev/null 2>&1 || return 0
+    iptables -t nat -S 2>/dev/null | awk -v self="$IPT_CHAIN" '
+        { split($0,f," "); chain=f[2] }
+        f[1]=="-A" && chain=="PREROUTING" { pre[++n]=$0 }
+        f[1]=="-A" && chain!="PREROUTING" && chain!=self && /--dport 53/ && /-j REDIRECT/ { bad[chain]=1 }
+        END {
+            for(i=1;i<=n;i++) {
+                line=pre[i]; if(line ~ /-j RETURN/) continue
+                if(line ~ /--dport 53/ && line ~ /-j REDIRECT/) { print line; continue }
+                split(line,f," ")
+                for(j=1;j<=length(f);j++) if(f[j]=="-j" && bad[f[j+1]]) { print line; break }
+            }
+        }'
+}
+
+__nf_dns_ready()
+{
+    local p="$1" tries=0
+    case "$p" in ''|*[!0-9]*) return 1;; esac
+    [ "$p" -ge 1 ] && [ "$p" -le 65535 ] && [ "$p" != "53" ] || return 1
+    while [ "$tries" -lt "${NF_DNS_READY_RETRIES:-15}" ]; do
+        if netstat -lnt 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p$" && \
+            netstat -lnu 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$p$"; then return 0; fi
+        tries=$((tries+1)); sleep 1
+    done
+    return 1
+}
+
 __dns_rules_on()
 {
+    mkdir -p /tmp/iktmp
+    ( flock -x 9 || exit 1; __dns_rules_on_body ) 9>"${NF_NET_LOCK:-/tmp/iktmp/ikuai-net-plugins.lock}"
+}
+__dns_rules_on_body()
+{
     command -v iptables >/dev/null 2>&1 || { echo "iptables 不可用, DNS 重定向未下发" >&1; return 1; }
+    local foreign
+    foreign=$(__dns_foreign_rules)
+    [ -z "$foreign" ] || { echo "DNS 53 已由其他插件接管，NetFence 未抢规则: $foreign" >&2; return 1; }
     local __port="${DNS_PORT:-18110}"
+    __nf_dns_ready "$__port" || { echo "NetFence DNS $__port 未同时监听 TCP/UDP，未下发 53 REDIRECT" >&2; return 1; }
     iptables -t nat -N "$IPT_CHAIN" 2>/dev/null
     iptables -t nat -C PREROUTING -j "$IPT_CHAIN" 2>/dev/null || iptables -t nat -I PREROUTING 1 -j "$IPT_CHAIN"
     iptables -t nat -F "$IPT_CHAIN" 2>/dev/null
@@ -131,6 +171,11 @@ __dns_rules_on()
 }
 
 __dns_rules_off()
+{
+    mkdir -p /tmp/iktmp
+    ( flock -x 9 || exit 1; __dns_rules_off_body ) 9>"${NF_NET_LOCK:-/tmp/iktmp/ikuai-net-plugins.lock}"
+}
+__dns_rules_off_body()
 {
     command -v iptables >/dev/null 2>&1 || return 0
     iptables -t nat -D PREROUTING -j "$IPT_CHAIN" 2>/dev/null
@@ -301,7 +346,11 @@ start()
     fi
     # [D1] 进程活了才下发重定向, 避免把 LAN 53 引到一个没人的端口
     if [ "${DNS_ENABLE:-0}" = "1" ]; then
-        __dns_rules_on || echo "警告: DNS 重定向下发失败, 域名过滤暂不覆盖真实流量" >&1
+        if ! __dns_rules_on; then
+            echo "DNS 接管冲突，NetFence 启动已取消；未修改其他插件规则" >&2
+            stop
+            return 1
+        fi
     else
         __dns_rules_off
     fi
@@ -350,6 +399,11 @@ set_auto_start()
 
 set_ports()
 {
+    if [ "${dnsEnable:-0}" = "1" ]; then
+        local foreign
+        foreign=$(__dns_foreign_rules)
+        [ -z "$foreign" ] || { echo "DNS 53 已由其他插件接管，未保存 dnsEnable=1: $foreign"; return 1; }
+    fi
     # [ports-reread] 写完必须立即重读, 否则本次 start 用的还是脚本加载时的旧值
     [ -n "$apiPort" ] && API_PORT="$apiPort"
     [ -n "$dnsPort" ] && DNS_PORT="$dnsPort"
@@ -359,7 +413,6 @@ set_ports()
         "$API_PORT" "$DNS_PORT" "$UPSTREAM" "${DNS_ENABLE:-0}" > "$PORTS_CONF"
     . "$PORTS_CONF"
     restart
-    return 0
 }
 
 reload()
