@@ -19,18 +19,7 @@
                 color: green;
             }
         </style>
-    <!-- [SCROLL-FIX] iKuai 固件共享样式 /static/css/plugin.css 里
-     html,body{height:100%!important;max-height:100%!important;overflow:hidden!important}
-     与 #app{height:100%!important;overflow:hidden!important} 是为"插件管理页"(02.pgstore,
-     宿主结构 #app > .box, 由 .box 内部 overflow-y:auto 承接滚动)设计的; 但插件功能页是独立文档
-     (/plugins/<name>/index.html, 被 02.pgstore 以 iframe 嵌入), 同样加载 plugin.css, 页面里却
-     没有 .box 承接滚动 -> 文档高度锁死为视口高, 内容超出被整页裁切且滚不动(屏幕缩放后更明显)。
-     这里把文档与 #app 改回"高度自适应 + 允许纵向滚动", 仅作用于本插件页自己的文档。 -->
-<style id="plugin-scroll-fix">
-html,body{height:auto!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;}
-body>#app{height:auto!important;min-height:0!important;overflow:visible!important;}
-</style>
-</head>
+    </head>
     <body>
         <div id="app">
             <div>

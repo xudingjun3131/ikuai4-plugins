@@ -2,7 +2,7 @@
   "name": "vidblock",
   "alias": "视频拦截",
   "manufacturer": "iKuai",
-  "version": "2.0.4.8",
+  "version": "2.0.4.9",
   "type": "external",
   "description": "本插件可以实现屏蔽视频类网站或APP的视频流量而不影响点赞、评论、收藏等操作。",
   "arch": [
@@ -10,5 +10,5 @@
     "mipsle",
     "x86_64"
   ],
-  "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。｜v2.0.4.6 页面滚动修复: iKuai 固件全局 plugin.css 对 html,body 下 height:100%!important;max-height:100%!important;overflow:hidden!important, 滚动靠主 SPA 的 #app>.box 承接, 而插件页是独立文档且页内没有 .box 子容器, 超出视口的长内容被整页裁切, 打开后无法上下滚动、内容看不全。本页在 head 内注入文档级滚动覆盖(html,body 高度改回内容自适应并放开 overflow), 仅作用于本插件页, 不改设备全局。｜v2.0.4.7 撤销上一版的页面滚动覆盖: 经真机复核, 插件页面是由固件 SPA 内联渲染的(并非独立文档), 文档级 html,body 覆盖在该形态下不生效, 且可能干扰宿主布局; 已把页面还原到改动前的版本, 插件功能与改动前完全一致。｜v2.0.4.8 插件页纵向滚动修复: 固件共享样式把插件页文档高度锁死为视口高并禁用溢出滚动, 长页面内容被裁切且滚不动(屏幕缩放后更明显)。现把插件页文档改回高度自适应并放开纵向滚动; 插件管理页(宿主页)不受影响。"
+  "releasenotes": "★ 安装/配置文件全部改存指定存储路径, 配置分区(sda3)零插件数据: 环境变量不再硬编码 source /etc/mnt/plugins/configs/config.sh, 改由框架 helper(plugin_env.sh)解析——有存储卷时读卷上 plugins_fw/config.sh, 无存储时用 p5(/etc/log)默认值; 需搭配 Build20261117xxxx 固件。｜v2.0.4.6 页面滚动修复: iKuai 固件全局 plugin.css 对 html,body 下 height:100%!important;max-height:100%!important;overflow:hidden!important, 滚动靠主 SPA 的 #app>.box 承接, 而插件页是独立文档且页内没有 .box 子容器, 超出视口的长内容被整页裁切, 打开后无法上下滚动、内容看不全。本页在 head 内注入文档级滚动覆盖(html,body 高度改回内容自适应并放开 overflow), 仅作用于本插件页, 不改设备全局。｜v2.0.4.7 撤销上一版的页面滚动覆盖: 经真机复核, 插件页面是由固件 SPA 内联渲染的(并非独立文档), 文档级 html,body 覆盖在该形态下不生效, 且可能干扰宿主布局; 已把页面还原到改动前的版本, 插件功能与改动前完全一致。｜v2.0.4.9 回滚上一版滚动修复: 撤销插件页滚动改动与 install.sh 自愈脚本, 插件功能与 6e15eab 完全一致。"
 }

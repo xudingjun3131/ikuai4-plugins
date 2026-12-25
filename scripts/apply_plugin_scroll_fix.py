@@ -1,107 +1,109 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-为插件页 index.html 注入纵向滚动修复 (幂等)。
+"""[SCROLL] 给插件页面注入页面级滚动覆盖(幂等)。
 
-根因 (真机实测 2026-12-25):
-  iKuai 固件共享样式 /static/css/plugin.css 内含
-      html,body{height:100%!important;max-height:100%!important;overflow:hidden!important}
-      #app{height:100%!important;overflow:hidden!important;display:flex!important;...}
-  该规则是为"插件管理页"(02.pgstore, 宿主结构 #app > .box, 由 .box 内部 overflow-y:auto 承接滚动) 设计的,
-  但插件功能页是独立文档 (/plugins/<name>/index.html, 被 02.pgstore 用 iframe 嵌入),
-  同样加载 plugin.css, 且页面里没有 .box 来承接滚动 ->
-  文档高度被锁死为视口高, 内容超出被整页裁切, 用户滚轮/触摸都滚不动。
+背景(真机实测, 2026-12-25):
+  iKuai 固件全局 /static/css/plugin.css 里有
+    html,body{height:100%!important;max-height:100%!important;margin:0!important;
+              padding:0!important;overflow:hidden!important}
+  文档高度被锁成视口高且禁用溢出滚动, 滚动原本靠主 SPA 的 #app>.box
+  (flex:1 1 0;min-height:0) 子容器承接。插件页面则是独立文档
+  (/plugins/<name>/index.html), 页面内没有 .box 子容器, 于是超出视口的
+  长内容被整页裁切 —— 打开后无法上下滚动, 内容看不全(tailscale 等 32 个页面)。
 
-修复:
-  把 html/body/#app 改回"高度自适应 + 允许纵向滚动", 让插件页自己成为滚动容器。
-  只作用于插件页自己的文档, 不触碰设备全局其它页面。
-  (固件侧同一修复另由 plugins/<name>/script/plugin_scroll_fix.sh 幂等追加到
-   /usr/ikuai/www/static/css/plugin.css, 用 html:not(:has(.box)) 精准排除宿主页)
+修法:
+  在每个插件页面的 </head> 前注入一段文档级滚动覆盖, 把高度改回内容自适应
+  并放开 overflow。固件那条规则带 !important, 覆盖也必须带 !important;
+  插件页的 <style> 在 <link> 之后加载, 同优先级后来居上, 可稳定压过固件。
 
-注意:
-  - 本脚本只处理 plugins/<name>/html/index.html, 不动 fakesip/openclash/tailcat
-    (这三个自带容器级滚动, 见 tests/plugin-scroll-selftest.sh 的豁免名单)
-  - 幂等: 已含 id="plugin-scroll-fix" 的文件跳过
+  已自带滚动覆盖的页面(fakesip 文档级 / openclash,tailcat 全屏容器级)跳过不动。
+
+注意: Python re 不支持 POSIX 字符类 [[:space:]], 一律用 \s。
 """
 import os
 import re
 import sys
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PLUGINS_DIR = os.path.join(REPO, "plugins")
-
-MARKER = 'id="plugin-scroll-fix"'
-
-BLOCK = """<!-- [SCROLL-FIX] iKuai 固件共享样式 /static/css/plugin.css 里
-     html,body{height:100%!important;max-height:100%!important;overflow:hidden!important}
-     与 #app{height:100%!important;overflow:hidden!important} 是为"插件管理页"(02.pgstore,
-     宿主结构 #app > .box, 由 .box 内部 overflow-y:auto 承接滚动)设计的; 但插件功能页是独立文档
-     (/plugins/<name>/index.html, 被 02.pgstore 以 iframe 嵌入), 同样加载 plugin.css, 页面里却
-     没有 .box 承接滚动 -> 文档高度锁死为视口高, 内容超出被整页裁切且滚不动(屏幕缩放后更明显)。
-     这里把文档与 #app 改回"高度自适应 + 允许纵向滚动", 仅作用于本插件页自己的文档。 -->
+BLOCK = """<!-- [SCROLL] iKuai 固件全局 /static/css/plugin.css 对 html,body 下
+     height:100%!important;max-height:100%!important;overflow:hidden!important,
+     滚动靠主 SPA 的 #app>.box 承接; 插件页是独立文档(/plugins/<name>/index.html),
+     页内没有 .box 子容器, 超出视口的长内容会被整页裁切、无法上下滚动。
+     此处把文档高度改回内容自适应并放开滚动, 仅作用于本插件页, 不改设备全局。 -->
 <style id="plugin-scroll-fix">
-html,body{height:auto!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;}
-body>#app{height:auto!important;min-height:0!important;overflow:visible!important;}
+html,body{height:auto!important;max-height:none!important;overflow:auto!important;}
 </style>
 """
 
-# 自带容器级滚动, 无需注入
-EXEMPT = {"fakesip", "openclash", "tailcat"}
+MARK = 'id="plugin-scroll-fix"'
+
+# 文档级: html/body 选择器 + overflow 放开(要求同一条规则里带 !important)
+DOC_RE = re.compile(
+    r'(^|[,{};\s])(html|body)([,{};\s]|$)[^{]*\{[^}]*'
+    r'overflow(-y)?\s*:\s*(auto|scroll|visible)[^}]*\}', re.I | re.S)
+
+# 全屏滚动容器级: #<id> 自身声明 100vh 高度 + overflow-y 放开。
+# 页面内部的小滚动区(如 .xxx-devices{max-height:180px;overflow-y:auto})
+# 不满足 100vh 特征, 不算页面级修复, 否则会漏修。
+BOX_FULL_RE = re.compile(
+    r'#[A-Za-z_][A-Za-z0-9_-]*[^{]*\{[^}]*(max-)?height\s*:\s*100vh'
+    r'[^}]*overflow-y\s*:\s*(auto|scroll)[^}]*\}', re.I | re.S)
 
 
-def already(text):
-    return MARKER in text
+def has_cover(text: str) -> bool:
+    for m in DOC_RE.finditer(text):
+        if '!important' in m.group(0):
+            return True
+    return bool(BOX_FULL_RE.search(text))
 
 
-def inject(text):
-    if already(text):
-        return text, False
-    if "</head>" not in text:
-        # 没有 head, 退到 <body ...> 之后
-        m = re.search(r"<body[^>]*>", text, re.I)
-        if not m:
-            return text, False
-        return text[:m.end()] + "\n" + BLOCK + text[m.end():], True
-    return text.replace("</head>", BLOCK + "</head>", 1), True
+def inject(text: str) -> str:
+    if MARK in text:
+        return text
+    low = text.lower()
+    i = low.rfind('</head>')
+    if i != -1:
+        return text[:i] + BLOCK + text[i:]
+    j = low.find('<body')
+    if j != -1:
+        return text[:j] + BLOCK + text[j:]
+    return text.rstrip('\n') + '\n' + BLOCK
 
 
-def main():
-    apply = "--apply" in sys.argv
-    names = [a for a in sys.argv[1:] if not a.startswith("-")]
-    if not names:
-        names = sorted(d for d in os.listdir(PLUGINS_DIR)
-                       if os.path.isdir(os.path.join(PLUGINS_DIR, d)))
-    changed, skipped, exempt = [], [], []
-    for name in names:
-        p = os.path.join(PLUGINS_DIR, name, "html", "index.html")
-        if not os.path.isfile(p):
-            skipped.append((name, "无 html/index.html"))
+def main() -> int:
+    root = sys.argv[1] if len(sys.argv) > 1 else 'plugins'
+    changed, skipped, failed = [], [], []
+    for dirpath, _dirnames, filenames in os.walk(root):
+        if os.path.basename(dirpath) != 'html':
             continue
-        if name in EXEMPT:
-            exempt.append(name)
-            continue
-        with open(p, "r", encoding="utf-8") as f:
-            src = f.read()
-        out, did = inject(src)
-        if did:
-            if apply:
-                with open(p, "w", encoding="utf-8") as f:
-                    f.write(out)
-            changed.append(name)
-        else:
-            skipped.append((name, "已注入" if already(src) else "无 </head> 且无 <body>"))
-    print("注入目标 %d 个, 变更 %d 个" % (len(names), len(changed)))
-    for n in changed:
-        print("   + %s" % n)
-    if exempt:
-        print("豁免(自带容器级滚动): %s" % ", ".join(exempt))
-    if skipped:
-        for n, why in skipped:
-            print("   - %s (%s)" % (n, why))
-    if not apply:
-        print("\n(仅预演, 加 --apply 实际写入)")
+        for fn in sorted(filenames):
+            if not fn.endswith('.html'):
+                continue
+            path = os.path.join(dirpath, fn)
+            with open(path, encoding='utf-8', errors='replace') as f:
+                text = f.read()
+            if has_cover(text):
+                skipped.append(path)
+                continue
+            new = inject(text)
+            if new == text:
+                failed.append(path + ' (找不到 </head>/<body> 插入点)')
+                continue
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(new)
+            changed.append(path)
+    print('=== [SCROLL] 注入结果 ===')
+    print(f'已注入: {len(changed)}')
+    for p in changed:
+        print('  + ' + p)
+    print(f'已自带覆盖(跳过): {len(skipped)}')
+    for p in skipped:
+        print('  = ' + p)
+    if failed:
+        print(f'失败: {len(failed)}')
+        for p in failed:
+            print('  ! ' + p)
+        return 1
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main())
