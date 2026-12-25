@@ -862,3 +862,33 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 - **勿重蹈**：① 「不代理」只能在**连接层**做，记录层怎么写都只是「不落库」；② 连接层拿不到 path/UA/规则匹配结果，off 组必须按**域名粒度**判定，别指望组内规则条件在连接层生效（否则 off 组选中规则就退化成 proxy_only）；③ 域名维度比较前**必须剥掉端口** —— CONNECT 目标是 `host:443`，不剥就永远匹配不上域名清单（`normalizeHost`）；④ 明文 HTTP 要在**消费请求字节之前**拿到 Host，Peek 不消费，ReadRequest 会消费；⑤ 判定依赖客户端 IP 时注意 `X-Forwarded-For` 与 TCP 对端两个来源要统一（`hostOnly`）。
 - **验证**：缺陷坐实测试先 FAIL 后 PASS —— 顺序依赖用例在基线上报 `got "proxy_record"`（rec 组在前时 off 组失效），修复后转 PASS；新增 `internal/capture/group_off_bypass_test.go`（off 命中/非 off 组/设备不匹配/按 MAC 反查/domain_mode=all/未启用/顺序无关）与 `internal/proxy/group_off_bypass_test.go`（CONNECT 裁决三条分支、无 attributor 不误伤、Peek 不消费字节、`hostOnly` 端口与 IPv6）。全量 `go test ./...` 24 包全绿、`go vet` 干净、`gofmt` 干净（顺手修了 `policy.go` 基线就有的对齐）；`npm run build` → 整目录拷 `internal/webui/dist/` → `make build-go`（VERSION 单点读 metadata=1.7.2.24）→ 拷 `bins/runhooks-x86_64` → `build.py` 版本门禁通过。包内实证：metadata 1.7.2.24 / releasenotes 286 字无危险字符 / 二进制内嵌 1.7.2.24（无 1.7.2.23 残留）/ `group-off` 指纹 3 处 / `toggle-pause` 仍为 0 / PT_INTERP=0 / ipk 内二进制 md5 与源二进制**逐字节一致** / 前端新 bundle `index-CvBSHr-m.js` 且含新文案「不解密、不改写、不保存」。
 - **边界**：off 组按「设备 × 域名」生效，组内规则条件不参与连接层判定（前端说明文案已同步标注）；明文 HTTP 需请求头带 Host（HTTP/1.0 无 Host 时退化为正常解密，连接层无从判域名）。
+
+## 2026-12-25 插件页面「打开后不能上下滚动」全量修复（commit e763fa5，32 个插件）
+
+**现象**：插件自己的页面（`/plugins/<name>/index.html`）打开后**不能上下滚动**，内容超出视口的部分直接看不全（用户报 tailscale；实测 35 个插件页里 32 个中招）。
+
+**根因（真机实测，非推测）**：固件全局 `/static/css/plugin.css`（399KB 里合并了 element-ui）有一条
+```
+html,body{height:100%!important;max-height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important}
+```
+把文档高度锁成视口高并**禁用溢出滚动**；滚动原本靠主 SPA 的 `#app>.box`（`flex:1 1 0;min-height:0`）子容器承接。
+而插件页面是**独立文档**（自带 `<html>/<head>`，`<link>` 相对路径 `../../static/css/plugin.css` 解析到 `/static/css/plugin.css`），页内**没有 `.box` 子容器** → 超出视口的长内容被整页裁切。
+Chromium 实测未修复页：`htmlOv=hidden htmlH=800px(=视口高) htmlMaxH=100% bodyOv=hidden` → 滚不动，与报障一致。
+已自带覆盖的只有 3 家：fakesip（文档级 `html,body{overflow:auto!important;height:auto!important}`）、openclash / tailcat（容器级 `#app.oc-wrap` / `#app.tc-wrap`）。
+
+**修法**：在受影响页面的 `</head>` 前注入文档级覆盖
+```
+html,body{height:auto!important;max-height:none!important;overflow:auto!important;}
+```
+固件那条带 `!important`，覆盖也必须带 `!important`；插件页的 `<style>` 在 `<link>` 之后加载，同优先级后来居上，可稳定压过固件。仅作用于本插件页，不改设备全局。openclash/tailcat 的容器滚动保持原样（两种形态可并存）。共 32 个插件页注入，`fakesip` 已有等价覆盖故不动（多注入会平白触发引擎重编）。
+
+**判据坑（务必记住）**：**不能用 scrollTop 是否变化来判断「用户能不能滚」** —— `overflow:hidden` 的元素 scrollTop 仍可被 JS 赋值（只是用户不能用滚轮/触摸滚动），会把「用户滚不动」误判成「能滚」。正确判据是**用户语义**：该容器 `overflow-y ∈ {auto,scroll}` **且**确有溢出（`scrollHeight > clientHeight`）。候选容器只取 `documentElement` / `body` / `body` 的直接子元素——页面内部的小滚动区（如 `.reqable-devices{max-height:180px;overflow-y:auto}`）不是页面级滚动容器，拿它当判据会漏判「页面本身滚不动」。
+
+**测试**（均入库）：
+- `tests/plugin-scroll-selftest.sh`：静态判定每个插件页是否具备页面级滚动覆盖。修复前 **FAIL(PASS=3/FAIL=32)** → 修复后 **PASS=35/FAIL=0**；并校验 33 个页面除注入块外逐字节不变、`</head>` 唯一。
+- `tests/plugin-scroll-e2e.py`：真 Chromium + 真机固件 CSS 的行为级验证。对照组（只有固件 CSS）复现缺陷（可滚=False），35 个插件页全部具备用户可滚容器（32 个 BODY/HTML，openclash=`#app.oc-wrap`，tailcat=`#app.tc-wrap`）。需先从真机抓 `/static/css/plugin.css` 到 `/tmp/scrolltest/static/css/`。
+- `scripts/apply_plugin_scroll_fix.py`：幂等注入工具（判据与 selftest 同口径；**Python `re` 不支持 POSIX 字符类 `[[:space:]]`，必须写 `\s`**）。
+
+**版本与发布**：32 个插件 `metadata.version` 最后一段 +1；netfence / runhooks 按 `check_engine_version` 门禁用 `git archive HEAD` 导出的**干净源码**重编引擎（内嵌 1.2.2.10 / 1.7.2.25，PT_INTERP=0）。发布验收四步全过：CI `51701011887` success、gh-pages 部署 `e763fa5`、线上 plugins.json 35 条 build 更新且 releasenotes 无危险字符、下载线上 ipk 解包验滚动块与版本（tailscale/netfence/runhooks/reqable + 异形样本 openp2p/socks5/ttyd/upsnap）。
+
+**⚠️ 已知问题（本次未动，待单独发版清理）**：`plugins/{easytier,netfence,ttyd,upsnap}/html/metadata.json` 是**陈旧副本**（版本停在 2.4.5 / 1.2.2.8 / 1.1.9.4 / 1.0.0.3）。`build.py` 先 `add_dir(html/)` 再 `add_raw(html/metadata.json)` 写根 metadata 到**同一路径**，tar 顺序解包下后者生效（设备读到新版本 ✅），但包内因此出现**两个同名 `./html/metadata.json`**，一旦解包工具按名字取首个就会读到旧版 → 升级链断。固件侧读的正是 `/usr/ikuai/www/plugins/<name>/metadata.json`（pgstore `cat` 那个路径）。清理办法：删掉这 4 个副本（根 metadata 才是权威，build.py 本来就会生成 html/metadata.json），因改包内文件须 bump 这 4 个插件版本，netfence 还须重编引擎。
