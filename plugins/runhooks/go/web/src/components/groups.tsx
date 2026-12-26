@@ -62,7 +62,9 @@ type Draft = {
 }
 type CustomEdit =
   | { kind: "rule"; id?: string; json: string; descr: string }
-  | { kind: "script"; name: string; content: string }
+  // [v1.7.2.30] origName: 编辑已有脚本时的原文件名(新增时为空) ——
+  // 用来判断是「新增」还是「改名」, 以及改名时继承原条目的勾选状态。
+  | { kind: "script"; name: string; content: string; origName?: string }
   | null
 
 const EMPTY_DRAFT: Draft = { name: "", rule_ids: [], scripts: [], custom_rule_ids: [], custom_scripts: [], devices: [], domain_mode: "only", domains: "", capture_mode: "proxy_record" }
@@ -89,6 +91,25 @@ function toggleIn(list: string[], v: string): string[] {
 }
 function customPrefix(groupId: string): string {
   return `grp-${groupId.replace(/^grp-/, "")}-`
+}
+
+// [v1.7.2.30] 本组自定义条目的「归属口径」: 显式登记(custom_rule_ids/custom_scripts)
+// ∪ 旧版仅靠 grp- 前缀登记在 rule_ids/scripts 里的条目(兼容老数据)。
+// 归属与「勾选生效」是两件事: 取消勾选只是把条目移出本组 rule_ids/scripts,
+// 归属仍在 —— 条目不会从③列表里消失, 之后还能再勾回来。
+function ownCustomEntries(g: {
+  id: string
+  rule_ids?: string[]
+  scripts?: string[]
+  custom_rule_ids?: string[]
+  custom_scripts?: string[]
+}): { rules: string[]; scripts: string[] } {
+  const prefix = customPrefix(g.id)
+  const rules = new Set<string>(g.custom_rule_ids ?? [])
+  for (const id of g.rule_ids ?? []) if (id.startsWith(prefix)) rules.add(id)
+  const scripts = new Set<string>(g.custom_scripts ?? [])
+  for (const n of g.scripts ?? []) if (n.startsWith(prefix)) scripts.add(n)
+  return { rules: [...rules], scripts: [...scripts] }
 }
 
 // [v1.7.1] 需求组的设备候选不能只看「已选抓包设备」(capture.KnownDevices 只有
@@ -296,7 +317,8 @@ export function GroupsPanel() {
       setCustomEdit({ kind: "script", name: defaultName, content: "// 描述：本需求组专用脚本\n" })
       return
     }
-    setCustomEdit({ kind: "script", name, content: "" })
+    // [v1.7.2.30] 记下原文件名: 保存时才知道是「编辑」还是「改名」。
+    setCustomEdit({ kind: "script", name, content: "", origName: name })
     void fetch(apiURL(`/api/scripts/${encodeURIComponent(name)}`))
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { content?: string } | null) => {
@@ -330,7 +352,9 @@ export function GroupsPanel() {
           body: JSON.stringify(obj),
         })
         if (!res.ok) { setError(await res.text()); return }
-        nextRuleIds = [...new Set([...draft.rule_ids, id])]
+        // [v1.7.2.30] 新增的条目默认勾选(加入本组即生效); 已存在的条目保持用户当前的
+        // 勾选状态 —— 编辑一条已取消勾选的规则不应把它偷偷勾回来。
+        nextRuleIds = isNew ? [...new Set([...draft.rule_ids, id])] : draft.rule_ids
         nextCustomRuleIds = [...new Set([...draft.custom_rule_ids, id])]
         setMsg("自定义规则已保存并加入本组")
       } else {
@@ -341,8 +365,21 @@ export function GroupsPanel() {
           body: JSON.stringify({ name, content: customEdit.content }),
         })
         if (!res.ok) { setError(await res.text()); return }
-        nextScripts = [...new Set([...draft.scripts, name])]
-        nextCustomScripts = [...new Set([...draft.custom_scripts, name])]
+        // [v1.7.2.30] 新增脚本默认勾选(加入本组即生效); 编辑已有脚本保持当前勾选状态;
+        // 改名时旧名移出、新名继承旧名的勾选状态。
+        const orig = customEdit.origName
+        if (!orig) {
+          nextScripts = [...new Set([...draft.scripts, name])]
+          nextCustomScripts = [...new Set([...draft.custom_scripts, name])]
+        } else if (orig === name) {
+          nextScripts = draft.scripts
+          nextCustomScripts = [...new Set([...draft.custom_scripts, name])]
+        } else {
+          const wasOn = draft.scripts.includes(orig)
+          const rest = draft.scripts.filter((x) => x !== orig)
+          nextScripts = wasOn ? [...new Set([...rest, name])] : rest
+          nextCustomScripts = [...new Set([...draft.custom_scripts.filter((x) => x !== orig), name])]
+        }
         setMsg("自定义脚本已保存并加入本组")
       }
       setDraft((d) => ({ ...d, rule_ids: nextRuleIds, scripts: nextScripts, custom_rule_ids: nextCustomRuleIds, custom_scripts: nextCustomScripts }))
@@ -454,7 +491,12 @@ export function GroupsPanel() {
               <span className="text-xs font-semibold text-foreground">{g.name || g.id}</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">公共规则 {g.rule_ids?.filter((x) => !ownedRuleIds.has(x) && !x.startsWith("sub-")).length ?? 0}</span>
               <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300" data-testid={`groups-subs-${g.id}`} title={groupSubNames(g).join("、")}>订阅 {groupSubNames(g).length}{groupSubNames(g).length ? `：${groupSubNames(g).join("、")}` : ""}</span>
-              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">自定义 {(g.rule_ids?.filter((x) => ownedRuleIds.has(x)).length ?? 0) + (g.scripts?.filter((n) => ownedScriptNames.has(n)).length ?? 0)}</span>
+              {/* [v1.7.2.30] 自定义计数按「归属」算(本组私有条目总数), 不按已选中数 ——
+                  取消勾选只是不让它随本组生效, 条目仍在本组, 计数不该掉。 */}
+              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400"
+                data-testid={`groups-custom-count-${g.id}`}>
+                自定义 {ownCustomEntries(g).rules.length + ownCustomEntries(g).scripts.length}
+              </span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary" data-testid={`groups-devices-${g.id}`}>
                 设备 {g.devices?.length ?? 0}{(g.devices?.length ?? 0) > 0 ? `：${(g.devices ?? []).map((d) => d.ip || d.mac || d.name).join("、")}` : "（空=全部）"}
               </span>
@@ -579,8 +621,19 @@ function Editor(p: EditorProps) {
   // 前缀仅作旧数据兜底(grp- 且归属未登记时仍认作自定义)。
   const isCustomRule = (id: string) => p.ownedRuleIds.has(id) || id.startsWith(prefix)
   const isCustomScript = (n: string) => p.ownedScriptNames.has(n) || n.startsWith(prefix)
-  const customRuleIds = draft.rule_ids.filter(isCustomRule)
-  const customScriptNames = draft.scripts.filter(isCustomScript)
+  // [v1.7.2.30] ③ 自定义条目按「归属」列出, 不按「是否已选中」列出 ——
+  // 否则取消勾选后条目会从列表里凭空消失, 再也勾不回来。
+  // 归属口径 = 本组 custom_rule_ids/custom_scripts ∪ 旧版 grp- 前缀兜底
+  // ∪ 本组当前已选中的自定义条目(老数据)。勾选状态另行判断(rule_ids/scripts 里在不在)。
+  const ownCustom = ownCustomEntries({
+    id: p.groupId,
+    rule_ids: draft.rule_ids,
+    scripts: draft.scripts,
+    custom_rule_ids: draft.custom_rule_ids,
+    custom_scripts: draft.custom_scripts,
+  })
+  const customRuleIds = [...new Set([...ownCustom.rules, ...draft.rule_ids.filter(isCustomRule)])]
+  const customScriptNames = [...new Set([...ownCustom.scripts, ...draft.scripts.filter(isCustomScript)])]
   // 规则来源只分三类：公共规则 / 订阅 / 自定义。订阅产物按 sub- 前缀识别, 不再落到「脚本」段。
   const publicSelected = draft.rule_ids.filter((id) => !isCustomRule(id) && !id.startsWith("sub-"))
   const publicScriptSelected = draft.scripts.filter((n) => !isCustomScript(n) && !n.startsWith("sub-"))
@@ -594,6 +647,24 @@ function Editor(p: EditorProps) {
     const list = q ? p.devices.filter((d) => `${d.ip} ${d.mac} ${d.name}`.toLowerCase().includes(q)) : p.devices
     return list.slice(0, 200)
   }, [p.devices, deviceFilter])
+
+  // [v1.7.2.30] ③ 自定义条目的勾选开关。
+  // 勾选 = 该条目在本组 rule_ids/scripts 里 = 引擎会把它算进本组的生效规则并下发激活;
+  // 取消勾选 = 只把它移出 rule_ids/scripts, 归属(custom_rule_ids/custom_scripts)保留 ——
+  // 这样条目不会从③列表里消失, 之后还能再勾回来。归属登记也保证自定义条目
+  // 不会因为一次取消勾选就掉进「公共规则」列表。
+  const toggleCustomRule = (id: string) => {
+    const on = draft.rule_ids.includes(id)
+    const rule_ids = on ? draft.rule_ids.filter((x) => x !== id) : [...new Set([...draft.rule_ids, id])]
+    const custom_rule_ids = draft.custom_rule_ids.includes(id) ? draft.custom_rule_ids : [...draft.custom_rule_ids, id]
+    setDraft({ ...draft, rule_ids, custom_rule_ids })
+  }
+  const toggleCustomScript = (name: string) => {
+    const on = draft.scripts.includes(name)
+    const scripts = on ? draft.scripts.filter((x) => x !== name) : [...new Set([...draft.scripts, name])]
+    const custom_scripts = draft.custom_scripts.includes(name) ? draft.custom_scripts : [...draft.custom_scripts, name]
+    setDraft({ ...draft, scripts, custom_scripts })
+  }
 
   function addDeviceByIP() {
     const ip = p.deviceInput.trim()
@@ -687,7 +758,9 @@ function Editor(p: EditorProps) {
       <div>
         <div className="mb-1 flex items-center gap-2">
           <span className="w-20 text-[11px] text-muted-foreground">③ 自定义</span>
-          <span className="text-[10px] text-muted-foreground">本组私有，可在这里新增、修改、删除（含自定义名字）</span>
+          <span className="text-[10px] text-muted-foreground">
+            本组私有，可在这里新增、修改、删除（含自定义名字）；勾选 = 随本组生效，不勾选 = 保留在本组但不生效
+          </span>
           <Button size="xs" variant="outline" onClick={p.onNewRule} data-testid="groups-new-custom-rule"><Plus className="h-3 w-3" /> 新增规则</Button>
           <Button size="xs" variant="outline" onClick={p.onNewScript} data-testid="groups-new-custom-script"><Plus className="h-3 w-3" /> 新增脚本</Button>
         </div>
@@ -695,27 +768,45 @@ function Editor(p: EditorProps) {
           {customRuleIds.length === 0 && customScriptNames.length === 0 ? <p className="p-1 text-[11px] text-muted-foreground">暂无自定义条目。点「新增规则」或「新增脚本」写一条只属于本组的配置。</p> : null}
           {customRuleIds.map((id) => {
             const r = p.allRules.find((x) => x.id === id)
+            // [v1.7.2.30] 勾选 = 该自定义规则随本组生效(在 rule_ids 里, 引擎才会下发激活);
+            // 取消勾选只移出 rule_ids, 归属(custom_rule_ids)保留 —— 条目不消失, 可再勾回。
+            const on = draft.rule_ids.includes(id)
             return (
-              <div key={id} className="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
-                <span className="break-all font-mono text-[10px] text-foreground">{id}</span>
-                <span className="truncate text-[10px] text-muted-foreground">{r ? `描述：${r.description?.trim() || ruleSummary(r)}` : "（规则库里已不存在）"}</span>
-                <div className="ml-auto flex items-center gap-1">
+              <div key={id} className={`flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5 ${on ? "" : "opacity-60"}`} data-testid={`groups-custom-rule-row-${id}`}>
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5">
+                  <input type="checkbox" className="mt-0.5 shrink-0" checked={on}
+                    onChange={() => toggleCustomRule(id)}
+                    data-testid={`groups-custom-rule-${id}`}
+                    title={on ? "已勾选：随本组生效。点此取消勾选（条目保留在本组）" : "未勾选：不随本组生效。点此勾选"} />
+                  <span className="break-all font-mono text-[10px] text-foreground">{id}</span>
+                  <span className="truncate text-[10px] text-muted-foreground">{r ? `描述：${r.description?.trim() || ruleSummary(r)}` : "（规则库里已不存在）"}</span>
+                </label>
+                <div className="ml-auto flex shrink-0 items-center gap-1">
                   {r ? <Button size="icon-xs" variant="ghost" onClick={() => p.onEditRule(r)} data-testid={`groups-edit-rule-${id}`}><Pencil className="h-3 w-3" /></Button> : null}
                   <Button size="icon-xs" variant="ghost" onClick={() => p.onDelRule(id)} data-testid={`groups-del-rule-${id}`}><Trash2 className="h-3 w-3" /></Button>
                 </div>
               </div>
             )
           })}
-          {customScriptNames.map((n) => (
-            <div key={n} className="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5">
-              <span className="font-mono text-[10px] text-foreground">{n}</span>
-              <span className="rounded bg-sky-500/20 px-1 text-[10px] text-sky-700 dark:text-sky-300">本组自定义</span>
-              <div className="ml-auto flex items-center gap-1">
-                <Button size="icon-xs" variant="ghost" onClick={() => p.onEditScript(n)} data-testid={`groups-edit-script-${n}`}><Pencil className="h-3 w-3" /></Button>
-                <Button size="icon-xs" variant="ghost" onClick={() => p.onDelScript(n)} data-testid={`groups-del-script-${n}`}><Trash2 className="h-3 w-3" /></Button>
+          {customScriptNames.map((n) => {
+            const on = draft.scripts.includes(n)
+            return (
+              <div key={n} className={`flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-primary/5 ${on ? "" : "opacity-60"}`} data-testid={`groups-custom-script-row-${n}`}>
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5">
+                  <input type="checkbox" className="mt-0.5 shrink-0" checked={on}
+                    onChange={() => toggleCustomScript(n)}
+                    data-testid={`groups-custom-script-${n}`}
+                    title={on ? "已勾选：随本组生效。点此取消勾选（条目保留在本组）" : "未勾选：不随本组生效。点此勾选"} />
+                  <span className="font-mono text-[10px] text-foreground">{n}</span>
+                  <span className="rounded bg-sky-500/20 px-1 text-[10px] text-sky-700 dark:text-sky-300">本组自定义</span>
+                </label>
+                <div className="ml-auto flex shrink-0 items-center gap-1">
+                  <Button size="icon-xs" variant="ghost" onClick={() => p.onEditScript(n)} data-testid={`groups-edit-script-${n}`}><Pencil className="h-3 w-3" /></Button>
+                  <Button size="icon-xs" variant="ghost" onClick={() => p.onDelScript(n)} data-testid={`groups-del-script-${n}`}><Trash2 className="h-3 w-3" /></Button>
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </div>
 

@@ -918,3 +918,31 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 - 外壳页共 7 处用 `baseUiUrl()`（含 `+ #tool=xxx` 与 `+ toolHash()` 深链），加 query 后 `toolHash()` 的 `split(#)[1]` 取值仍正确。
 
 **验证**：前端 `npm run build`（tsc -b 类型检查过）→ 手工同步 `web/dist` 到 `internal/webui/dist` → `make build-go`（`build-web` 里的 `npm ci` 需要网络，CI 不跑 npm，故前端产物需随仓库提交 `internal/webui/dist`）。引擎内嵌版本 1.7.2.29、静态链接、新资源引用 2 处/旧资源 0 残留。
+
+## 2026-12-26 NetLoom(runhooks) v1.7.2.30 需求组「③ 自定义」条目补勾选开关
+
+**用户诉求**：「netloom 插件里面的需求组里面的自定义编写的规则前面也需要勾选开关」
+
+**背景 —— 需求组编辑器三段结构**
+- ① 公共规则 / ② 订阅：每条**都有勾选框**，语义 = 该规则是否**随本组生效**（写进 `rule_ids`/`scripts`）。
+- ③ 自定义（本组私有规则/脚本）：原来**只有编辑/删除按钮，没有勾选框** —— 自定义条目一旦建好就恒随本组生效，无法单独停用。
+
+**改动 1 —— ③ 段加勾选框（`go/web/src/components/groups.tsx`）**
+- 每条自定义规则/脚本前加 `<input type="checkbox">`（`groups-custom-rule-<id>` / `groups-custom-script-<name>`），语义与①②一致：**勾选 = 随本组生效，不勾选 = 保留在本组但不生效**。
+- 关键点：③ 段的**列表来源从「已选中」改成「归属」**。新增模块级 `ownCustomEntries(g)`：`custom_rule_ids`/`custom_scripts` ∪ 旧版 `grp-` 前缀兜底 ∪ 本组已选中的自定义条目。
+  - 不改这一点的话，**取消勾选会让条目从列表里凭空消失，再也勾不回来**（因为原列表就是 `draft.rule_ids.filter(isCustomRule)` 过滤出来的）。
+- 勾选切换 `toggleCustomRule/toggleCustomScript`：从 `rule_ids`/`scripts` 增删（决定是否生效），同时把 id 补进 `custom_rule_ids`/`custom_scripts`（**归属保留**，条目不会因一次取消勾选就掉进「公共规则」列表）。
+- 未勾选的条目整行 `opacity-60` 置灰，hover title 说明「已勾选=随本组生效 / 未勾选=不随本组生效」。
+
+**改动 2 —— 连带修正两处**
+- `saveCustom()`：编辑已有条目时**保持用户当前的勾选状态**（原来无条件 `nextRuleIds = [...new Set([...draft.rule_ids, id])]`，会把已取消勾选的条目偷偷勾回来）。新增条目才默认勾选。
+- 脚本改名：新增 `CustomEdit.origName` 字段区分「编辑」与「改名」；改名时旧名移出、新名**继承旧名的勾选状态**。
+- 组卡片「自定义 N」计数：从「`rule_ids` 里已选中的自定义条数」改为 `ownCustomEntries(g)` 的归属条数 —— 否则取消勾选后计数掉到 0，看起来像条目被删了。
+
+**后端零改动**（关键判断）
+- 组的 `rule_ids` 就是「随本组生效」的开关：`effectiveFrom()` 收集启用组的 `RuleIDs` → `capture.Config.RuleIDs` → `chain.SetActiveRules(cfg.RuleIDs)` → 规则 `Enabled` 按集合重算（`activationManaged` 模式下需求组是**唯一启用源**）。
+- `custom_rule_ids`/`custom_scripts` 只是**归属登记**（用于规则库归类与「本组私有」判定），不影响生效。
+- 所以「勾选」= 在不在 `rule_ids` 里，后端原样承接，无需改 Go 代码。
+
+**验证**：前端 `tsc -b` + `oxlint` 全过 → `npm run build` → 同步 `web/dist` 到 `internal/webui/dist` → `make build-go`（引擎内嵌 1.7.2.30、静态链接无 PT_INTERP、新资源 `index-H2IywYOr.js`/`index-CAwUl6Kp.css` 各 2 处、旧资源 0 残留）。
+行为验证（本地 dist + mock API + Playwright，失败项 0）：③ 段 2 条自定义规则全部列出且各有勾选框；已选中的为勾选态、未选中的为未勾选态；点击可来回切换；**取消勾选后条目仍在列表中不消失**；脚本同样有勾选框；保存后 PUT 的 `rule_ids` 已移除取消勾选的条目、而 `custom_rule_ids` 仍保留归属。
