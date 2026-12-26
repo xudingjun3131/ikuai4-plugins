@@ -17,6 +17,12 @@ type Props = {
   readonly onFilter: (f: FlowFilter) => void
   readonly focusDevice: string | null
   readonly onClearFocus: () => void
+  /** [live-refresh] 实时刷新开关(开=自动更新, 关=冻结列表) */
+  readonly live: boolean
+  readonly onToggleLive: () => void
+  /** 手动立即拉取最新会话 */
+  readonly onRefresh: () => void
+  readonly refreshing: boolean
 }
 
 function timeOf(f: FlowDTO): string {
@@ -37,6 +43,10 @@ export function SessionsPanel({
   onFilter,
   focusDevice,
   onClearFocus,
+  live,
+  onToggleLive,
+  onRefresh,
+  refreshing,
 }: Props) {
   const maxDur = Math.max(1, ...flows.map((f) => durationMs(f)))
 
@@ -48,7 +58,17 @@ export function SessionsPanel({
       arr.push(f)
       m.set(key, arr)
     }
-    return [...m.entries()]
+    // [newest-first] 会话瀑布按时间倒序: 组内最新的会话排在最上面;
+    // 组之间也按各组最新会话的时间倒序(最近有活动的设备排最前)。
+    // 时间无法解析的(占位)排在最后。同毫秒的会话保持原有相对顺序(sort 稳定)。
+    const ts = (f: FlowDTO): number => {
+      const t = Date.parse(f.startedAt)
+      return Number.isNaN(t) ? -1 : t
+    }
+    const entries = [...m.entries()]
+    for (const [, arr] of entries) arr.sort((a, b) => ts(b) - ts(a))
+    entries.sort((a, b) => ts(b[1][0]) - ts(a[1][0]))
+    return entries
   }, [flows])
 
   return (
@@ -59,6 +79,36 @@ export function SessionsPanel({
           <button type="button" onClick={onClearFocus}>查看全网</button>
         </div>
       ) : null}
+
+      <div className="nl-toolbar">
+        <button
+          type="button"
+          className={`nl-live-btn${live ? " is-on" : ""}`}
+          onClick={onToggleLive}
+          data-testid="sessions-live-toggle"
+          title={
+            live
+              ? "实时刷新已开启: 新会话自动出现在最上面"
+              : "实时刷新已关闭: 列表已冻结, 点右侧刷新按钮手动拉取"
+          }
+        >
+          <span className="nl-live-dot" />
+          实时刷新 {live ? "开" : "关"}
+        </button>
+        <button
+          type="button"
+          className="nl-live-refresh"
+          onClick={onRefresh}
+          disabled={refreshing}
+          data-testid="sessions-refresh"
+          title="立即拉取最新会话"
+        >
+          {refreshing ? "刷新中…" : "刷新"}
+        </button>
+        <span className="nl-toolbar-hint">
+          {live ? "新会话自动追加到最上面" : "列表已冻结, 可手动刷新"}
+        </span>
+      </div>
 
       <div className="nl-filter">
         <FilterBar filter={filter} onChange={onFilter} />

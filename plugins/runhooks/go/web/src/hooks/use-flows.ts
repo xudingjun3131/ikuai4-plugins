@@ -117,6 +117,11 @@ export function useFlows(): {
   actionBusy: boolean
   /** [devices-source] 配置层权威设备清单，不随 flows 清空/重启而丢失。 */
   devices: DevicesSnapshot
+  /** [live-refresh] 实时刷新开关: 开=订阅 SSE 自动更新, 关=冻结列表(可手动刷新) */
+  live: boolean
+  setLive: (on: boolean) => void
+  /** 手动重拉会话列表与设备清单(实时关闭时的主要更新途径) */
+  refresh: () => Promise<void>
 } {
   const [flows, setFlows] = useState<readonly FlowDTO[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -130,6 +135,8 @@ export function useFlows(): {
   const [filter, setFilterState] = useState<FlowFilter>(emptyFlowFilter)
   const [actionBusy, setActionBusy] = useState(false)
   const [devices, setDevices] = useState<DevicesSnapshot>(emptyDevicesSnapshot)
+  // [live-refresh] 实时刷新开关, 默认开; 关掉后不再订阅 SSE, 列表冻结在当前快照
+  const [live, setLive] = useState(true)
   const filterRef = useRef(filter)
   filterRef.current = filter
   const esRef = useRef<EventSource | null>(null)
@@ -246,6 +253,9 @@ export function useFlows(): {
   }, [selectedId, detailRefresh])
 
   useEffect(() => {
+    // [live-refresh] 关闭实时刷新时不建立 SSE 连接: 列表冻结在当前快照,
+    // 用户点"刷新"按钮手动拉一次即可。
+    if (!live) return
     const es = new EventSource(eventsURL())
     esRef.current = es
 
@@ -297,7 +307,7 @@ export function useFlows(): {
       es.close()
       esRef.current = null
     }
-  }, [checkVersion, refreshDevices])
+  }, [checkVersion, refreshDevices, live])
 
   // 用户切回标签页 + 60s 兜底：即使 SSE 不重连也能发现版本漂移
   useEffect(() => {
@@ -325,6 +335,26 @@ export function useFlows(): {
     }
   }, [])
 
+  // [live-refresh] 手动刷新: 重新拉会话列表 + 设备清单。实时刷新关闭时,
+  // 这是列表更新的主要途径; 开启时也可用(强制对齐服务端快照)。
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    try {
+      const [list, version] = await Promise.all([
+        fetchFlows(undefined, filterRef.current),
+        fetchVersion(),
+      ])
+      setFlows(list)
+      if (version) bootVersionRef.current = version
+      setError(null)
+      await refreshDevices(true)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "刷新失败")
+    } finally {
+      setLoading(false)
+    }
+  }, [refreshDevices])
+
   // 详情已拉到就优先用它(含完整 body), 否则退回列表精简项(元数据仍可显示)。
   const selected =
     selectedId === null
@@ -345,5 +375,8 @@ export function useFlows(): {
     clear,
     actionBusy,
     devices,
+    live,
+    setLive,
+    refresh,
   }
 }

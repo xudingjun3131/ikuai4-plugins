@@ -5,6 +5,8 @@
     <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
+    <!-- [iframe-cache] iframe URL 用的版本戳, 需与 plugins/runhooks/metadata.json 的 version 一致 -->
+    <meta name="netloom-version" content="1.7.2.29">
     <title>巡流 NetLoom · 局域网流量观测台</title>
     <script src="../../static/js/vue.js"></script>
     <script src="../../static/js/plugin.js"></script>
@@ -402,9 +404,19 @@ var app = new Vue({
         // [v1.1.31] uiUrl 的基础地址(不含 hash)单点计算, mounted/loadInitData/openSettings 共用。
         // [plugin-proxy] proxyReady=1 走同源 /plugin_proxy/runhooks/, 否则直连 http://IP:端口。
         baseUiUrl() {
-            return this.proxyReady
+            // [v1.7.2.29] iframe URL 带版本戳: 引擎重编后内嵌 WebUI 静态资源 hash 会变,
+            // 浏览器缓存的引擎 index.html 仍指向旧 hash 的 js/css -> 404 -> iframe 白屏。
+            // 带上 ?v=<插件版本> 强制浏览器重新拉取引擎 index.html(拿到新 hash)。
+            const base = this.proxyReady
                 ? '/plugin_proxy/runhooks/'
                 : 'http://' + window.location.hostname + ':' + this.apiPort + '/';
+            const v = this.pluginVersion();
+            return base + (v ? '?v=' + encodeURIComponent(v) : '');
+        },
+        // [v1.7.2.29] 从 head 的 meta 取版本戳(与 metadata.json 的 version 同步)
+        pluginVersion() {
+            const m = document.querySelector('meta[name="netloom-version"]');
+            return m ? (m.getAttribute('content') || '') : '';
         },
         // [v1.1.31 ④] 当前 uiUrl 里的工具深链(#tool=xxx)。离线点设置时 openSettings 会设它;
         // setCapture(true) 成功回调、各 save 方法都会触发 loadInitData 重设 uiUrl,

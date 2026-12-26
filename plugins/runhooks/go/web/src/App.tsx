@@ -137,6 +137,10 @@ function App() {
             onFilter={ctx.setFilter}
             focusDevice={focusDevice}
             onClearFocus={() => setFocusDevice(null)}
+            live={ctx.live}
+            onToggleLive={() => ctx.setLive(!ctx.live)}
+            onRefresh={() => { void ctx.refresh() }}
+            refreshing={ctx.loading}
           />
         ) : null}
 

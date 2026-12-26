@@ -898,3 +898,23 @@ admin「还有些插件的比如 openclash 的开机自启动关闭后还是一�
 - runhooks 引擎必须等长 patch（两处 `-X main.Version=` 都要改，`check_engine_version` 取字符串集合）。
 - 设备不接受 SSH，改固件文件只能靠插件 install.sh 以 root 写——**这本身就是应当避免的做法**。
 - Python `re` 不支持 POSIX 字符类 `[[:space:]]`，一律用 `\s`。
+
+## 2026-12-26 NetLoom(runhooks) v1.7.2.29 会话瀑布排序倒序 + 实时刷新开关
+
+**改动 1 —— 会话瀑布时间最新的在最上面**（用户诉求）
+- `go/web/src/components/sessions.tsx` 的 `groups` useMemo 原来只按客户端地址分组、组内**沿用 API 原始顺序**（引擎存储顺序 = 旧的在前）；现在组内按 `startedAt` **倒序**，组之间也按各组最新会话时间**倒序**（最近活动的设备排最前）；时间无法解析的排最后，同毫秒保持原相对顺序（sort 稳定）。
+- 注意：SSE 推送(`flow.added`)本来就是插到列表**头部**的（`upsertFlow` 返回 `[next, ...list]`），所以只有**首屏/筛选后重新拉取**的那份是旧序 —— 这才是用户看到"最新不在最上面"的根因。
+- `traffic-list.tsx`(另一个 tab 的"会话列表")**未改**（用户只要求瀑布）。
+
+**改动 2 —— 实时刷新开关**
+- `go/web/src/hooks/use-flows.ts`：`live` state(默认开) + `setLive` + `refresh()`(手动重拉 flows+devices)；SSE effect 加 `if (!live) return` 与 `live` 依赖 —— 关闭时不建立 EventSource，列表冻结在当前快照。
+- `App.tsx` 把 `live/setLive/refresh` 透传给 `SessionsPanel`。
+- `components/sessions.tsx` 加工具条：实时刷新开关(`data-testid="sessions-live-toggle"`) + 手动刷新按钮(`sessions-refresh`) + 状态提示；`index.css` 补 `.nl-toolbar/.nl-live-btn/.nl-live-dot/.nl-live-refresh` 样式。
+
+**改动 3 —— iframe 版本戳（顺带根治 NetLoom 白屏）**
+- 引擎重编会让内嵌 WebUI 静态资源 hash 变(`index-CvBSHr-m.js` → `index-BnjQypRK.js`, CSS `index-B3BG49Mz.css` → `index-CkxWUAUV.css`)，浏览器缓存的引擎 index.html 会指向旧 hash → 404 → **iframe 白屏**（2026-12-24/25 两次实踩）。
+- 本版在插件外壳页 `html/index.html` 加 `<meta name="netloom-version" content="1.7.2.29">`，`baseUiUrl()` 改成返回 `...?v=<版本>`，强制浏览器重取引擎 index.html 拿到新 hash。
+- ⚠️ 该 meta 的值必须与 `plugins/runhooks/metadata.json` 的 `version` 一致，bump 版本时要同步改（否则版本戳不随版本变化，白屏防护失效）。
+- 外壳页共 7 处用 `baseUiUrl()`（含 `+ #tool=xxx` 与 `+ toolHash()` 深链），加 query 后 `toolHash()` 的 `split(#)[1]` 取值仍正确。
+
+**验证**：前端 `npm run build`（tsc -b 类型检查过）→ 手工同步 `web/dist` 到 `internal/webui/dist` → `make build-go`（`build-web` 里的 `npm ci` 需要网络，CI 不跑 npm，故前端产物需随仓库提交 `internal/webui/dist`）。引擎内嵌版本 1.7.2.29、静态链接、新资源引用 2 处/旧资源 0 残留。

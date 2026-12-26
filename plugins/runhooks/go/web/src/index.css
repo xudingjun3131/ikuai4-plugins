@@ -1302,3 +1302,54 @@
    否则内容长高后溢出 .nl-set, 被外层工具框裁掉且没有滚动条。 */
 .nl-set--single{display:flex;flex-direction:column;}
 .nl-set--single .nl-set-content{width:100%;flex:1;min-height:0;}
+
+/* [live-refresh] 会话瀑布工具条: 实时刷新开关 + 手动刷新 */
+.nl-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.nl-live-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #cfe0d8;
+  background: #ffffff;
+  color: #5b6f63;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.nl-live-btn:hover { border-color: #0f766e; color: #0b4f49; }
+.nl-live-btn.is-on {
+  border-color: #0f766e;
+  background: #e6f4ef;
+  color: #0b4f49;
+  font-weight: 600;
+}
+.nl-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #b9c8bf;
+  flex: none;
+}
+.nl-live-btn.is-on .nl-live-dot {
+  background: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, .15);
+}
+.nl-live-refresh {
+  border: 1px solid #cfe0d8;
+  background: #ffffff;
+  color: #5b6f63;
+  border-radius: 6px;
+  padding: 4px 12px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.nl-live-refresh:hover:not(:disabled) { border-color: #0f766e; color: #0b4f49; }
+.nl-live-refresh:disabled { opacity: .55; cursor: default; }
+.nl-toolbar-hint { font-size: 11px; color: #7b8d81; }
