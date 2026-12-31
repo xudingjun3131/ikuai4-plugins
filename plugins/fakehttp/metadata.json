@@ -2,7 +2,7 @@
   "name": "fakehttp",
   "alias": "FakeHTTP 伪装",
   "manufacturer": "iKuai",
-  "version": "1.0.0.1",
+  "version": "1.0.0.2",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
@@ -11,7 +11,7 @@
     "UPSTREAM"
   ],
   "description": "基于上游 FakeHTTP v0.9.18 的 TCP 流量 HTTP 协议伪装插件，使用新版固件自带的 nftables 与 NFQUEUE 将 TCP 握手伪装为 HTTP/HTTPS 报文以规避 DPI。支持伪装域名、接口、方向、IPv4/IPv6 与 nftables/iptables 切换。实际效果需按运营商与网络拓扑验证。",
-  "releasenotes": "v1.0.0.1 首次发布: 集成上游 FakeHTTP v0.9.18 静态二进制, 适配 iKuai 4.0.318 nftables 内核模块与 /usr/sbin/nft; 新装默认不启动, 页面提供启动停止、开机自启、配置与 nft 规则查看。",
+  "releasenotes": "v1.0.0.2 修复 show 响应中 nft 规则含制表符导致 JSON 解析失败; v1.0.0.1 首次发布: 集成上游 FakeHTTP v0.9.18 静态二进制, 适配 iKuai 4.0.318 nftables 内核模块与 /usr/sbin/nft; 新装默认不启动, 页面提供启动停止、开机自启、配置与 nft 规则查看。",
   "arch": [
     "x86_64"
   ],

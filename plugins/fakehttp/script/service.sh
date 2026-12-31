@@ -177,7 +177,7 @@ set_config() {
     return 0
 }
 
-__json_escape() { printf '%s' "$1" | tr -d '\n\r' | sed 's/\\/_/g; s/"/_/g'; }
+__json_escape() { printf '%s' "$1" | tr -d '\n\r\t' | sed 's/\\/_/g; s/"/_/g'; }
 
 __show_data() {
     local status=0 autostart=0 pid=0 nftver="" rules="" logtail=""
