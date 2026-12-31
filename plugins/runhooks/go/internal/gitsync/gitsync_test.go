@@ -535,9 +535,9 @@ func TestSyncFailureRecordsRedactedError(t *testing.T) {
 	}
 }
 
-// [v1.7.2.33] 回归: 同步必须保留 group.json 声明的 scripts 顺序与 custom_scripts,
-// 不能按文件名字母序重排 scripts, 也不能把 custom_scripts 强制写成全部 scripts
-// (旧版会让 小伴龙svip 这类组同步后和仓库 group.json 对不上)。
+// [v1.7.2.37] 回归: 文件夹 *.js = 组自定义脚本(custom_scripts 一一对应);
+// group.json 的 scripts 是绑定清单(可引用公共/订阅脚本), 不被文件夹内容覆盖;
+// custom_scripts 顺序按声明保留, 未声明文件按字母序补尾并告警。
 func TestSyncPreservesScriptOrderAndCustomScripts(t *testing.T) {
 	e := newTestEnv(t)
 	e.repo.write("小伴龙svip/group.json", `{
@@ -582,10 +582,12 @@ func TestSyncPreservesScriptOrderAndCustomScripts(t *testing.T) {
 	}
 
 	g := groupByName(t, e.groups, "小伴龙svip")
-	if got, want := strings.Join(g.Scripts, ","), "xbl-svip.js,ella-svip.js,extra-z.js"; got != want {
+	// scripts 是绑定清单, 以 group.json 声明为准(extra-z 未声明不绑定)
+	if got, want := strings.Join(g.Scripts, ","), "xbl-svip.js,ella-svip.js"; got != want {
 		t.Fatalf("scripts order = %q, want %q", got, want)
 	}
-	if got, want := strings.Join(g.CustomScripts, ","), "xbl-svip.js"; got != want {
+	// custom_scripts = 声明(过滤到实际文件) + 未声明文件夹文件补尾
+	if got, want := strings.Join(g.CustomScripts, ","), "xbl-svip.js,ella-svip.js,extra-z.js"; got != want {
 		t.Fatalf("custom_scripts = %q, want %q", got, want)
 	}
 
@@ -595,6 +597,13 @@ func TestSyncPreservesScriptOrderAndCustomScripts(t *testing.T) {
 	}
 	if len(gw.CustomScripts) != 0 {
 		t.Fatalf("win10 custom_scripts = %v, want empty (group.json 显式声明 [])", gw.CustomScripts)
+	}
+	// 文件夹里的 sub-* 脚本仍写公共订阅脚本库
+	if src, err := e.gallery.Read("sub-sub-47976438-1.js"); err != nil || src != "// win10\n" {
+		t.Fatalf("win10 sub script should stay public: %q, %v", src, err)
+	}
+	if len(e.gallery.ListInstalled()) != 1 {
+		t.Fatalf("public scripts = %v, want only the sub-* script", e.gallery.ListInstalled())
 	}
 
 	gn := groupByName(t, e.groups, "无声明")
@@ -624,5 +633,40 @@ func TestSyncPreservesScriptOrderAndCustomScripts(t *testing.T) {
 	}
 	if len(res2.GroupsUpdated)+len(res2.GroupsAdded)+len(res2.GroupsRemoved) != 0 {
 		t.Fatalf("second sync should be no-op, got %+v", res2)
+	}
+}
+
+// [v1.7.2.37] 绑定清单可引用公共/订阅脚本(文件夹里没有该文件):
+// scripts 保留引用、不写私有目录、也不写公共库(公共/订阅脚本由订阅层生成)。
+func TestSyncBindingKeepsPublicScriptReference(t *testing.T) {
+	e := newTestEnv(t)
+	e.repo.write("引用组/group.json", `{
+  "id": "grp-ref123",
+  "name": "引用组",
+  "enabled": true,
+  "scripts": ["sub-xyz-1.js", "local1.js"],
+  "custom_scripts": ["local1.js"],
+  "domain_mode": "only",
+  "domains": ["*.ref.example.com"]
+}`)
+	e.repo.write("引用组/local1.js", "// local\n")
+	e.repo.commit("init")
+
+	e.configure(AuthNone)
+	if _, err := e.svc.Sync(context.Background()); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	g := groupByName(t, e.groups, "引用组")
+	if got, want := strings.Join(g.Scripts, ","), "sub-xyz-1.js,local1.js"; got != want {
+		t.Fatalf("scripts binding = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(g.CustomScripts, ","), "local1.js"; got != want {
+		t.Fatalf("custom_scripts = %q, want %q", got, want)
+	}
+	if got := e.gallery.ListGroupInstalled("grp-ref123"); len(got) != 1 || got[0] != "local1.js" {
+		t.Fatalf("private scripts = %v, want [local1.js]", got)
+	}
+	if got := e.gallery.ListInstalled(); len(got) != 0 {
+		t.Fatalf("public scripts = %v, want empty (sub-xyz-1.js 不在文件夹不应落公共库)", got)
 	}
 }

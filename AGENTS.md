@@ -1302,3 +1302,11 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
 - **修法**：`internal/groups/groups.go` 新增 `RuleOwnedBy/OwnedRuleIDs/RuleOwner`（custom_rule_ids ∪ 旧版 grp- 前缀兜底）；`internal/api/rules.go` `GET /api/rules` 默认只返回公共规则，`?group=<gid>` 额外返回该组自定义规则（组不存在 404），`GET/PUT/DELETE /api/rules/<id>` 对组自定义规则必须带正确 `?group=<gid>` 否则 404；`internal/mcp/server.go` `list_rules` 同口径（可选 group 参数）；前端 `groups.tsx` 打开编辑器时按组拉取 `?group=<gid>` 作为编辑器 allRules（公共规则 + 本组自定义规则），保存/删除自定义规则后刷新。新增回归 `internal/api/rules_scope_test.go`（Groups 为 nil 时行为不变，旧用例不受影响）。
 - **构建**：`go test -count=1 ./...` 全绿；`npm run build` 出 `index-C6TqE_vJ.js`；`make build-go` 1.7.2.36（md5 `e107d5223d9ed25ce23317614b184341`）；ipk `plugin-runhooks-x86_64-v1.7.2.36-Build202612311707.ipk`（9,703,411 字节）。
 - **产线数据**：5 条无主遗留规则备份到 `/tmp/netloom-orphan-rules-backup.json` 后经 `DELETE /api/rules/<id>` 清理；清理后规则库 public 规则只剩 10 条 builtin。
+
+
+### 2026-01-01 NetLoom(runhooks) v1.7.2.37 Git 仓库口径定型: 文件夹=组自定义脚本
+
+- **用户口径**：「需求组里面的自定义脚本都属于每个需求组自己，本地仓库需要这些数据，要一一对应；公共库的是公共库的」——仓库文件夹里的 *.js 就是该组自定义脚本（custom_scripts 一一对应）；公共/订阅脚本（如 win10 绑定的订阅脚本 `sub-sub-47976438-1.js`）属于公共订阅脚本库，不进仓库文件夹。
+- **修法**（`internal/gitsync/gitsync.go`）：① `scanRepo` 文件夹顺序按 group.json 的 `custom_scripts` 声明排定（未声明文件按字母序补尾，声明与文件夹不一致时告警）；② `buildGroup` 的 `Scripts`= group.json 的 `scripts` 绑定清单（可引用公共/订阅脚本，不再被文件夹内容覆盖；未声明才回退文件夹），`CustomScripts`= 文件夹文件（排除 `sub-*` 订阅命名）；③ 新增回归 `TestSyncBindingKeepsPublicScriptReference`（绑定引用公共脚本、文件夹无该文件时不落任何库）。
+- **构建**：`go test -count=1 ./...` 全绿；`make build-go` 1.7.2.37（md5 `92a12420165a4c83e1a5c66983181ba9`）；ipk `plugin-runhooks-x86_64-v1.7.2.37-Build202612312345.ipk`（9,702,870 字节）。
+- **配套**：本地镜像仓库 `/Users/xudingjun/ai/netloom`（gitea devops/netloom）已改为「每组 rules.json 镜像该组自定义规则 + 文件夹 js 仅镜像该组自定义脚本（custom_scripts 一一对应）」，公共/订阅脚本不再落仓库；该仓库为后续产线 git 同步的唯一权威源。

@@ -456,13 +456,13 @@ func scanRepo(root string) ([]repoGroup, []string, error) {
 			}
 			byName[se.Name()] = repoScript{name: se.Name(), content: string(data)}
 		}
-		// [v1.7.2.33] scripts 顺序以 group.json 声明的 scripts 为准(与需求组/规则库勾选顺序一致),
-		// 未声明的文件按文件名字母序补在末尾。旧版一律按文件名字母序重排, 会让同步后的
-		// scripts 顺序与仓库 group.json 不一致, 产生「同步后和本地仓库对不上」的偏差。
-		declared := cleanStrings(meta.Scripts)
+		// [v1.7.2.37] 文件夹里的 *.js = 该需求组的自定义脚本(与 custom_scripts 一一对应)。
+		// 顺序以 group.json 声明的 custom_scripts 为准, 未声明的文件按文件名字母序补在末尾;
+		// scripts 是绑定清单(可引用公共/订阅脚本), 不再要求与文件夹一致。
+		declaredCustom := cleanStrings(meta.CustomScripts)
 		var scripts []repoScript
 		used := make(map[string]bool, len(byName))
-		for _, n := range declared {
+		for _, n := range declaredCustom {
 			if sc, ok := byName[n]; ok && !used[n] {
 				scripts = append(scripts, sc)
 				used[n] = true
@@ -482,8 +482,8 @@ func scanRepo(root string) ([]repoGroup, []string, error) {
 		for _, sc := range scripts {
 			fileNames = append(fileNames, sc.name)
 		}
-		if len(declared) > 0 && !sameStringSet(declared, fileNames) {
-			warnings = append(warnings, fmt.Sprintf("%s/group.json 的 scripts 清单与文件夹内实际脚本不一致，以实际脚本文件为准", folder))
+		if len(declaredCustom) > 0 && !sameStringSet(declaredCustom, fileNames) {
+			warnings = append(warnings, fmt.Sprintf("%s/group.json 的 custom_scripts 与文件夹内实际脚本不一致，以文件夹为准(未声明的文件一并写入组私有脚本)", folder))
 		}
 		out = append(out, repoGroup{folder: folder, meta: meta, scripts: scripts})
 	}
@@ -717,29 +717,28 @@ func resolveGroupID(rg repoGroup, existingByID, existingByName map[string]groups
 }
 
 func buildGroup(id string, rg repoGroup, scriptNames []string, old groups.Group, exists bool) groups.Group {
-	scripts := cleanStrings(scriptNames)
-	// [v1.7.2.33] custom_scripts 以 group.json 为准(只保留文件夹内实际存在的脚本),
-	// 不再无条件写成全部 scripts —— 否则同步后本组所有脚本都会被登记为自定义脚本,
-	// 与仓库 group.json 的 custom_scripts 偏差; 未声明该字段时才回退为全部脚本。
-	customScripts := scripts
-	if rg.meta.CustomScripts != nil {
-		exist := make(map[string]bool, len(scripts))
-		for _, n := range scripts {
-			exist[n] = true
+	// [v1.7.2.37] 仓库口径: 文件夹 *.js = 组自定义脚本(custom_scripts 一一对应,
+	// 顺序由 scanRepo 按 group.json 的 custom_scripts 声明排定); group.json 的
+	// scripts 是绑定清单, 可引用公共/订阅脚本(如 win10 的 sub-sub-47976438-1.js),
+	// 不再被文件夹内容覆盖。未声明字段时回退文件夹(兼容旧仓库)。
+	// sub-* 命名保留给订阅脚本(公共订阅脚本库), 不计入组自定义脚本。
+	customScripts := make([]string, 0, len(scriptNames))
+	for _, n := range cleanStrings(scriptNames) {
+		if strings.HasPrefix(n, "sub-") {
+			continue
 		}
-		customScripts = make([]string, 0, len(rg.meta.CustomScripts))
-		for _, n := range cleanStrings(rg.meta.CustomScripts) {
-			if exist[n] {
-				customScripts = append(customScripts, n)
-			}
-		}
+		customScripts = append(customScripts, n)
+	}
+	boundScripts := customScripts
+	if rg.meta.Scripts != nil {
+		boundScripts = cleanStrings(rg.meta.Scripts)
 	}
 	g := groups.Group{
 		ID:            id,
 		Name:          rg.folder,
 		RuleIDs:       cleanStrings(rg.meta.RuleIDs),
 		CustomRuleIDs: cleanStrings(rg.meta.CustomRuleIDs),
-		Scripts:       scripts,
+		Scripts:       boundScripts,
 		CustomScripts: customScripts,
 		Devices:       cleanDevices(rg.meta.Devices),
 		Domains:       cleanStrings(rg.meta.Domains),
