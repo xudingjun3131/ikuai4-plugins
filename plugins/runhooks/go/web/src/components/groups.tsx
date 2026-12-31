@@ -266,6 +266,18 @@ export function GroupsPanel() {
     } catch { /* 非致命 */ }
   }, [])
 
+  // [v1.7.2.36] 规则库分离: /api/rules 默认只返回公共规则; 编辑某需求组时另取
+  // 该组自定义规则(?group=<gid>), 组外自定义规则一律不可见。
+  const [groupRules, setGroupRules] = useState<Rule[]>([])
+  const refreshGroupRules = useCallback(async (gid: string | null) => {
+    if (!gid) { setGroupRules([]); return }
+    try {
+      const res = await fetch(apiURL(`/api/rules?group=${encodeURIComponent(gid)}`))
+      if (!res.ok) { setGroupRules([]); return }
+      setGroupRules(((await res.json()) as { rules?: Rule[] }).rules ?? [])
+    } catch { setGroupRules([]) }
+  }, [])
+
   useEffect(() => { void load(); void loadRefs() }, [load, loadRefs])
 
   // ---- Git 仓库同步 ----
@@ -353,6 +365,7 @@ export function GroupsPanel() {
       const g = (await res.json()) as Group
       setDraft({ ...EMPTY_DRAFT, name: "新需求组" })
       setEditing(g.id)
+      setGroupRules([])
       setError(null); setMsg(null)
       await load()
     } catch (e) { setError(e instanceof Error ? e.message : "创建失败") }
@@ -373,6 +386,7 @@ export function GroupsPanel() {
     })
     setEditing(g.id)
     setError(null); setMsg(null)
+    void refreshGroupRules(g.id)
   }
 
   async function cancelEdit() {
@@ -532,6 +546,7 @@ export function GroupsPanel() {
       }
       setCustomEdit(null)
       await loadRefs(); await load()
+      if (editing) await refreshGroupRules(editing)
     } catch (e) { setError(e instanceof Error ? e.message : "保存失败") }
     finally { setBusy(false) }
   }
@@ -558,6 +573,7 @@ export function GroupsPanel() {
         })
       }
       await loadRefs(); await load()
+      if (editing) await refreshGroupRules(editing)
     } catch (e) { setError(e instanceof Error ? e.message : "删除失败") }
     finally { setBusy(false) }
   }
@@ -570,6 +586,11 @@ export function GroupsPanel() {
   const enabledCount = groups.filter((g) => g.enabled).length
   const totalIssues = groups.reduce((n, g) => n + (g.errors?.length ?? 0), 0)
   const deviceOptions = useMemo(() => mergeDevices(knownDevices, lanDevices), [knownDevices, lanDevices])
+  // [v1.7.2.36] 编辑器可见规则 = 公共规则 + 当前编辑组的自定义规则(groupRules)
+  const editingAllRules = useMemo(() => {
+    const ids = new Set(rules.map((r) => r.id))
+    return [...rules, ...groupRules.filter((r) => !ids.has(r.id))]
+  }, [rules, groupRules])
   // 归属集合: 由各需求组显式登记的 custom_rule_ids/custom_scripts 汇总而成,
   // 并兼容旧版仅靠 grp- 前缀命名的自定义条目(迁移用)。名字不再决定来源。
   const ownedRuleIds = useMemo(() => {
@@ -676,7 +697,7 @@ export function GroupsPanel() {
               <div className="border-t border-border/70 p-3" data-testid={`groups-editor-${g.id}`}>
                 <Editor
                   groupId={g.id} draft={draft} setDraft={setDraft}
-                  rules={visibleRules} allRules={rules} scripts={scripts}
+                  rules={visibleRules} allRules={editingAllRules} scripts={scripts}
                   devices={deviceOptions} deviceInput={deviceInput} setDeviceInput={setDeviceInput}
                   ruleSearch={ruleSearch} setRuleSearch={setRuleSearch}
                   ownedRuleIds={ownedRuleIds} ownedScriptNames={ownedScriptNames}

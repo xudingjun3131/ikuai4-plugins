@@ -499,3 +499,49 @@ func (s *Store) Delete(id string) error {
 	}
 	return fmt.Errorf("需求组不存在")
 }
+
+// [v1.7.2.36] 需求组自定义规则与公共规则库分离的归属判定:
+// 显式登记(custom_rule_ids) ∪ 旧版 grp- 前缀兜底(登记在 rule_ids 里)。
+// 公共规则库 /api/rules 默认只返回不属于任何需求组的规则; 带 ?group=<gid>
+// 时额外返回该组的自定义规则; 组外一律 404。
+
+// RuleOwnedBy 判断规则 id 是否归属该需求组。
+func RuleOwnedBy(g Group, id string) bool {
+	for _, x := range g.CustomRuleIDs {
+		if x == id {
+			return true
+		}
+	}
+	for _, x := range g.RuleIDs {
+		if x == id && strings.HasPrefix(x, "grp-") {
+			return true
+		}
+	}
+	return false
+}
+
+// OwnedRuleIDs 返回所有需求组自定义规则的 id 集合(跨组汇总)。
+func OwnedRuleIDs(list []Group) map[string]bool {
+	out := map[string]bool{}
+	for _, g := range list {
+		for _, id := range g.CustomRuleIDs {
+			out[id] = true
+		}
+		for _, id := range g.RuleIDs {
+			if strings.HasPrefix(id, "grp-") {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}
+
+// RuleOwner 返回拥有该自定义规则的需求组 id(无归属返回 "")。
+func RuleOwner(list []Group, id string) string {
+	for _, g := range list {
+		if RuleOwnedBy(g, id) {
+			return g.ID
+		}
+	}
+	return ""
+}

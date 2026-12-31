@@ -7,10 +7,13 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/GitterBois/runhooks/internal/groups"
 	"github.com/GitterBois/runhooks/internal/rules"
 )
 
-func rulesCollection(chain *rules.Chain, onChange func()) http.HandlerFunc {
+// [v1.7.2.36] 规则库分离: GET /api/rules 默认只返回公共规则(不属于任何需求组);
+// 带 ?group=<gid> 时额外返回该需求组的自定义规则; 其它需求组的自定义规则一律不可见。
+func rulesCollection(gs *groups.Store, chain *rules.Chain, onChange func()) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if chain == nil {
 			http.Error(w, "rules unavailable", http.StatusServiceUnavailable)
@@ -18,7 +21,40 @@ func rulesCollection(chain *rules.Chain, onChange func()) http.HandlerFunc {
 		}
 		switch r.Method {
 		case http.MethodGet:
-			writeJSON(w, http.StatusOK, map[string]any{"rules": chain.List()})
+			list := chain.List()
+			if gs != nil {
+				qGroup := strings.TrimSpace(r.URL.Query().Get("group"))
+				var mine map[string]bool
+				if qGroup != "" {
+					gg, ok := gs.Get(qGroup)
+					if !ok {
+						http.Error(w, "group not found", http.StatusNotFound)
+						return
+					}
+					mine = map[string]bool{}
+					for _, id := range gg.CustomRuleIDs {
+						mine[id] = true
+					}
+					for _, id := range gg.RuleIDs {
+						if strings.HasPrefix(id, "grp-") {
+							mine[id] = true
+						}
+					}
+				}
+				owned := groups.OwnedRuleIDs(gs.List())
+				out := make([]rules.Rule, 0, len(list))
+				for _, rr := range list {
+					if owned[rr.ID] {
+						if mine != nil && mine[rr.ID] {
+							out = append(out, rr)
+						}
+						continue
+					}
+					out = append(out, rr)
+				}
+				list = out
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"rules": list})
 		case http.MethodPost:
 			var rule rules.Rule
 			if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
@@ -62,7 +98,7 @@ func rulesCollection(chain *rules.Chain, onChange func()) http.HandlerFunc {
 	}
 }
 
-func rulesItem(chain *rules.Chain, onChange func()) http.HandlerFunc {
+func rulesItem(gs *groups.Store, chain *rules.Chain, onChange func()) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if chain == nil {
 			http.Error(w, "rules unavailable", http.StatusServiceUnavailable)
@@ -72,6 +108,13 @@ func rulesItem(chain *rules.Chain, onChange func()) http.HandlerFunc {
 		if id == "" || strings.Contains(id, "/") {
 			http.NotFound(w, r)
 			return
+		}
+		// [v1.7.2.36] 需求组自定义规则只对归属组可见: 未带正确 ?group=<gid> 一律 404。
+		if gs != nil {
+			if owner := groups.RuleOwner(gs.List(), id); owner != "" && strings.TrimSpace(r.URL.Query().Get("group")) != owner {
+				http.NotFound(w, r)
+				return
+			}
 		}
 		list := chain.List()
 		idx := -1

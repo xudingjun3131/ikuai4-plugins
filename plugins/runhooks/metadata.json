@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.7.2.35",
+  "version": "1.7.2.36",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.7.2.35 修复 1.7.2.34 脚本库分离的两个边界问题: 订阅生成脚本(sub-*.js 如 win10-百度云加速 组的 sub-sub-47976438-1.js)仍归属公共订阅脚本库, 仓库同步不再把它搬进组私有目录; 公共脚本列表为空时 /api/scripts 与 MCP list_scripts 返回空数组而不是 null, 避免本地镜像同步脚本解析失败。",
+  "releasenotes": "v1.7.2.36 需求组自定义规则与公共规则库分离: GET /api/rules 默认只返回公共规则, 带 group 参数额外返回该组自定义规则, 组自定义规则的单条读取/修改/删除必须带正确归属组参数否则 404(其它需求组不可见); MCP list_rules 同口径(可选 group); 需求组编辑器改为打开时按组拉取自定义规则; 修复规则库里出现其它需求组自定义规则(如洪恩/叽里呱啦遗留规则)的泄漏。",
   "arch": [
     "x86_64"
   ],

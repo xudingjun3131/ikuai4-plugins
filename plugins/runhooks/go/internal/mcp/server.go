@@ -244,10 +244,13 @@ func registerTools(ms *mcp.Server, deps Deps) {
 		return textResult(string(b)), payload, nil
 	})
 
+	type listRulesIn struct {
+		Group string `json:"group,omitempty" jsonschema:"需求组 id; 省略时只返回公共规则(各组自定义规则不在公共列表)"`
+	}
 	mcp.AddTool(ms, &mcp.Tool{
 		Name:        "list_rules",
-		Description: "List MITM rewrite/block/map rules",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+		Description: "List public MITM rewrite/block/map rules (demand-group custom rules excluded; pass group id to include that group's)",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listRulesIn) (*mcp.CallToolResult, any, error) {
 		type rulesOut struct {
 			Rules any `json:"rules"`
 			Count int `json:"count"`
@@ -256,6 +259,36 @@ func registerTools(ms *mcp.Server, deps Deps) {
 		n := 0
 		if deps.Rules != nil {
 			rl := deps.Rules.List()
+			if deps.Groups != nil {
+				owned := groups.OwnedRuleIDs(deps.Groups.List())
+				var mine map[string]bool
+				if qg := strings.TrimSpace(in.Group); qg != "" {
+					gg, ok := deps.Groups.Get(qg)
+					if !ok {
+						return nil, nil, fmt.Errorf("group %q not found", qg)
+					}
+					mine = map[string]bool{}
+					for _, id := range gg.CustomRuleIDs {
+						mine[id] = true
+					}
+					for _, id := range gg.RuleIDs {
+						if strings.HasPrefix(id, "grp-") {
+							mine[id] = true
+						}
+					}
+				}
+				scoped := make([]rules.Rule, 0, len(rl))
+				for _, rr := range rl {
+					if owned[rr.ID] {
+						if mine != nil && mine[rr.ID] {
+							scoped = append(scoped, rr)
+						}
+						continue
+					}
+					scoped = append(scoped, rr)
+				}
+				rl = scoped
+			}
 			list = rl
 			n = len(rl)
 		}

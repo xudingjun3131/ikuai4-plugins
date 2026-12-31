@@ -1294,3 +1294,11 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
 - 修法：`gitsync` 中 `sub-` 前缀脚本仍走 `gallery.Read/Add` 公共目录，其余写 `ReadGroup/AddGroup` 私有目录并清理同名公共副本；`/api/scripts`、MCP `list_scripts` 空列表返回 `[]`；`sync.py` 加 `or []` 并已提交/推送 gitea（commit `6fd127a`，含 1.7.2.34 适配）。新增 gitsync 订阅脚本地回归。
 - 构建：`go test` 相关包+全量通过；`make build-go` 1.7.2.35（md5 `816bbbc09a4bbfb6473672651b81c3ad`）；ipk `plugin-runhooks-x86_64-v1.7.2.35-Build*.ipk`；前端 bundle 与 1.7.2.34 相同（`index-C2syjc6E.js`）。
 - 产线数据修复：1.7.2.34 的 git-sync 曾把 `sub-sub-47976438-1.js` 搬进 `grp-94aba87daa` 私有目录，升级 1.7.2.35 后删除私有副本并再次 git-sync 写回公共目录；12 个历史无主脚本已本地备份到 `/tmp/netloom-orphan-scripts-backup.json` 后经 API 删除。
+
+
+### 2026-01-01 NetLoom(runhooks) v1.7.2.36 需求组自定义规则与公共规则库分离
+
+- **用户反馈**：「公共规则库里面还有好几个洪恩的脚本，还有叽里呱啦的脚本啊」——规则库 public 列表仍出现 `hen-h5-no-cache` / `hen-sw-block` / `hen-h5-html-no-store`（洪恩）、`jll-svip`（叽里呱啦）、`imp-42713540` 等 5 条无主遗留规则（不在任何 group.custom_rule_ids，历史迭代残留，与 12 个孤儿脚本同源）。
+- **修法**：`internal/groups/groups.go` 新增 `RuleOwnedBy/OwnedRuleIDs/RuleOwner`（custom_rule_ids ∪ 旧版 grp- 前缀兜底）；`internal/api/rules.go` `GET /api/rules` 默认只返回公共规则，`?group=<gid>` 额外返回该组自定义规则（组不存在 404），`GET/PUT/DELETE /api/rules/<id>` 对组自定义规则必须带正确 `?group=<gid>` 否则 404；`internal/mcp/server.go` `list_rules` 同口径（可选 group 参数）；前端 `groups.tsx` 打开编辑器时按组拉取 `?group=<gid>` 作为编辑器 allRules（公共规则 + 本组自定义规则），保存/删除自定义规则后刷新。新增回归 `internal/api/rules_scope_test.go`（Groups 为 nil 时行为不变，旧用例不受影响）。
+- **构建**：`go test -count=1 ./...` 全绿；`npm run build` 出 `index-C6TqE_vJ.js`；`make build-go` 1.7.2.36（md5 `e107d5223d9ed25ce23317614b184341`）；ipk `plugin-runhooks-x86_64-v1.7.2.36-Build202612311707.ipk`（9,703,411 字节）。
+- **产线数据**：5 条无主遗留规则备份到 `/tmp/netloom-orphan-rules-backup.json` 后经 `DELETE /api/rules/<id>` 清理；清理后规则库 public 规则只剩 10 条 builtin。
