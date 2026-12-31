@@ -87,6 +87,7 @@ REST 同样走代理前缀：`/plugin_proxy/runhooks/api/capture/policy`、`/plu
 - 规则：`list_rules`、`add_host_block_rule`
 - 订阅：`list_subscriptions`、`add_subscription`、`set_subscription`、`update_subscription`、`remove_subscription`
 - 需求组：`list_groups`、`get_group`、`create_group`、`update_group`、`delete_group`、`set_group_enabled`、`add_group_domains`、`remove_group_domains`
+- 需求组 Git 同步：`get_group_git_sync`、`set_group_git_sync`、`run_group_git_sync`
 - 调试：`rest_send`、`rest_from_flow`
 
 `list_flows` 支持 `device`、`rule_id`、`subscription_id`，返回每条流量的 `attribution.device`、`attribution.rule_ids`、`attribution.subscription_ids`。
@@ -116,6 +117,29 @@ REST 同样走代理前缀：`/plugin_proxy/runhooks/api/capture/policy`、`/plu
 ```
 
 注意：`domain_mode` 为 `only` 但 `domains` 为空 = 一个域名都不记录（不是全选）；`domain_mode=all` 时 `domains` 不生效（写入仍会回显 `warnings`）。未启用的组只保存、不参与条件。
+
+## 需求组 Git 仓库同步
+
+需求组可从 Git 仓库同步（纯 Go 实现，设备无需安装 git），仓库约定「一个需求组一个顶层文件夹」：
+
+```
+<需求组名称>/group.json   # 组元数据: id / enabled / rule_ids / custom_rule_ids / devices / domain_mode / domains / capture_mode / scripts ...
+<需求组名称>/<script>.js  # 该组绑定的脚本, 与文件夹内实际脚本文件一一对应
+```
+
+- 文件夹名 = 需求组名称（以文件夹名为准，`group.json` 的 `name` 不一致时回显 warning）。
+- 同步时按 `group.json` 的 `id` 匹配已有组（改名后仍更新原组）；没有合法 `id` 时复用本地同名组，或按文件夹名生成确定性 ID。
+- 文件夹内 `*.js` 逐个写入脚本库并登记为组脚本；脚本/组配置未变化时不重复写入。
+- 上次同步管理的组/脚本记在账本里：仓库里删掉的组会删除；删掉的脚本在不再被任何需求组引用后才从脚本库移除。
+- 认证方式：`none`（公开仓库）/ `basic`（用户名 + 密码/访问令牌，HTTPS）/ `ssh`（私钥 PEM 或 OpenSSH 格式，可带口令；地址没带用户名时用配置里的 `username`，默认 `git`）。密钥只写不读，`get_group_git_sync` 只返回 `has_password` / `has_private_key` / `has_passphrase`；更新配置时密钥字段留空表示保持原值。
+
+工具：
+
+- `get_group_git_sync`：读配置（密钥掩码标记）与最近一次同步结果。
+- `set_group_git_sync {url?, branch?, auth_type?, username?, password?, private_key?, passphrase?}`：局部更新配置，省略字段保持原值；保存即校验（basic 需用户名+密码，ssh 需可解析的私钥）。
+- `run_group_git_sync`：立即拉取仓库并同步，返回 `groups_added/updated/removed`、`scripts_written/removed`、`warnings`、commit。
+
+REST（WebUI 同款）：`GET/PUT /api/groups/git-sync`、`POST /api/groups/git-sync/run`。配置与账本落在 `<dataDir>/git-sync/config.json`（0600）。
 
 ## 条件语义
 

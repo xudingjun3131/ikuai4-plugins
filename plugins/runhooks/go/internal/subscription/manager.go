@@ -1022,11 +1022,14 @@ func (m *Manager) applyAll() {
 				next[s.FileName] = hashText(s.Source)
 			}
 		}
-		// 删除本次不再生成的 sub-*.js
+		// 删除本次不再生成的 sub-*.js。
+		// [v1.7.2.32] 只删订阅自己生成过的(prev 里留有生成记录): 需求组 Git 同步
+		// 写入的脚本名可能同样以 sub- 开头(如 sub-sub-47976438-1.js), 不是订阅
+		// 生成的不能被这里当成过期订阅产物清掉。
 		if entries, err := os.ReadDir(scriptsDir); err == nil {
 			for _, e := range entries {
 				name := e.Name()
-				if !e.IsDir() && strings.HasPrefix(name, "sub-") && strings.HasSuffix(name, ".js") && !want[name] {
+				if !e.IsDir() && strings.HasPrefix(name, "sub-") && strings.HasSuffix(name, ".js") && !want[name] && prev[name] != "" {
 					_ = os.Remove(filepath.Join(scriptsDir, name))
 				}
 			}

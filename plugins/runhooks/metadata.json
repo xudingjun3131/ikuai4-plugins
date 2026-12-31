@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.7.2.31",
+  "version": "1.7.2.32",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.7.2.31 MCP 补全需求组工具: 规则/订阅/脚本一直能从 MCP 增删, 唯独需求组没有写入口 —— capture_policy 的 domains / groups 是需求组算出来的派生值, 只有网页控制台的需求组页面能写, AI 建好规则也挂不进组、加不了域名。本次新增 8 个 MCP 工具: list_groups、get_group、create_group、update_group、delete_group、set_group_enabled、add_group_domains、remove_group_domains; 建组与加域名写成功即生效(填了域名自动切到仅这些域名并进解密白名单), 返回里带实时错误与合并后的生效条件; 局部更新未提交字段保持原值, 显式空数组才是清空。",
+  "releasenotes": "v1.7.2.32 需求组新增从 Git 仓库同步: 需求组页面新增「Git 仓库同步」入口, 配置仓库地址、分支与认证方式后一键把仓库里的需求组与脚本同步到引擎。支持三种认证: 公开仓库无认证、HTTPS 用户名密码(密码/访问令牌)、SSH 私钥(PEM/OpenSSH 格式, 支持私钥口令)。仓库约定一个需求组一个顶层文件夹, 文件夹名 = 需求组名称, group.json 为组配置, 文件夹内 *.js 为该组绑定脚本(逐个一一对应); 同步时按组 id 匹配已有组(改名仍更新原组), 脚本写入脚本库并热重载, 仓库中删除的组/脚本会随之清理; 密钥只写不读, 接口与 MCP 只回是否已设置。MCP 新增 get_group_git_sync、set_group_git_sync、run_group_git_sync 三个工具。",
   "arch": [
     "x86_64"
   ],

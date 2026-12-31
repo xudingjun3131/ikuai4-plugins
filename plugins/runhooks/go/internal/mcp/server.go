@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/GitterBois/runhooks/internal/capture"
+	"github.com/GitterBois/runhooks/internal/gitsync"
 	"github.com/GitterBois/runhooks/internal/groups"
 	"github.com/GitterBois/runhooks/internal/rest"
 	"github.com/GitterBois/runhooks/internal/rules"
@@ -30,6 +31,8 @@ type Deps struct {
 	// [v1.7.2.31] Groups 需求组存储: capture_policy.domains / groups 的唯一
 	// 写入口(经 groups.Store 合并启用组后统一下发)。
 	Groups *groups.Store
+	// [v1.7.2.32] GitSync 需求组 Git 仓库同步服务(配置读写 + 立即同步)。
+	GitSync *gitsync.Service
 	// OnRulesChange / OnScriptChange notify the engine of out-of-band rule /
 	// script changes made via MCP (reverse proxy listeners, script reload).
 	OnRulesChange  func()
@@ -329,6 +332,7 @@ func registerTools(ms *mcp.Server, deps Deps) {
 	registerCaptureTools(ms, deps)
 	registerMaintenanceTools(ms, deps)
 	registerGroupTools(ms, deps)
+	registerGitSyncTools(ms, deps)
 	_ = strings.Builder{} // keep import if needed
 }
 

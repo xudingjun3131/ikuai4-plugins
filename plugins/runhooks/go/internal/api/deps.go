@@ -5,6 +5,7 @@ import (
 	"github.com/GitterBois/runhooks/internal/bookmark"
 	"github.com/GitterBois/runhooks/internal/breakpoint"
 	"github.com/GitterBois/runhooks/internal/capture"
+	"github.com/GitterBois/runhooks/internal/gitsync"
 	"github.com/GitterBois/runhooks/internal/groups"
 	"github.com/GitterBois/runhooks/internal/mcp"
 	"github.com/GitterBois/runhooks/internal/netcond"
@@ -40,4 +41,5 @@ type Deps struct {
 	Capture        *capture.Policy
 	Keys           *apikey.Store
 	Groups         *groups.Store
+	GitSync        *gitsync.Service
 }

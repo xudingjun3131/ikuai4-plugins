@@ -55,6 +55,10 @@ func NewMux(d Deps) *http.ServeMux {
 	// [groups v1.6] 需求组: 规则/脚本/设备/域名收进一个组, 多组勾选共用抓包条件。
 	mux.HandleFunc("/api/groups", groupsCollection(d.Groups, d.Capture))
 	mux.HandleFunc("/api/groups/", groupsItem(d.Groups))
+	// [groups-git-sync] 需求组从 Git 仓库同步: 配置读写 + 立即同步。
+	// 精确路径优先于 /api/groups/ 前缀匹配, 不会落到 groupsItem。
+	mux.HandleFunc("/api/groups/git-sync", groupGitSyncHandler(d.GitSync))
+	mux.HandleFunc("/api/groups/git-sync/run", groupGitSyncRunHandler(d.GitSync))
 	// [apikey] v1.1.49.9: key management (UI session / local only — the
 	// handlers refuse API-key-authed callers, see authkeys.go).
 	if d.Keys != nil {

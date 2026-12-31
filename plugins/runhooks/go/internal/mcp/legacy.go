@@ -41,6 +41,9 @@ func (s *legacyHTTP) Handler() http.HandlerFunc {
 					{"name": "list_groups", "description": "List 需求组 with errors and effective capture config"},
 					{"name": "create_group", "description": "Create a 需求组 (rules/scripts/devices/domains)"},
 					{"name": "add_group_domains", "description": "Append domains to a 需求组 whitelist"},
+					{"name": "get_group_git_sync", "description": "Get 需求组 Git repo sync config (secrets masked)"},
+					{"name": "set_group_git_sync", "description": "Update 需求组 Git repo sync config (basic auth or SSH key)"},
+					{"name": "run_group_git_sync", "description": "Sync 需求组 and scripts from the configured Git repo"},
 				},
 				"mcp": map[string]string{
 					"stdio": "runhooks -mcp-stdio",

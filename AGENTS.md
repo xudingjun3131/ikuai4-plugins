@@ -1189,3 +1189,35 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
 - **版本**：`1.0.0.1 → 1.0.0.2`（仅注入版本号重编引擎）；releasenotes 不含 `" \ 反引号 $ 换行`。
 - **同类隐患**：`grep -L __show_data plugins/*/script/service.sh` 仍列出 frps/mds/npc/nps/smartdns/socks5/vnt
   7 个，非本轮范围，未动。
+
+## 2026-12-31 NetLoom(runhooks) v1.7.2.32 需求组从 Git 仓库同步（用户名密码 / SSH 私钥）
+
+**用户诉求**：「需求组需要新增从 git 仓库同步的同步，需要支持用户名密码和 ssh 两种方式。因为 ssh 方式，那么需要有私钥哦。」
+
+**仓库约定**（与本地镜像仓库 `devops/netloom` 一致）：根目录「一个需求组一个顶层文件夹」，
+文件夹名 = 需求组名称，文件夹内 `group.json` 为组元数据（id/enabled/rule_ids/custom_rule_ids/devices/domain_mode/domains/capture_mode 等），`*.js` 为该组绑定脚本（逐个一一对应，不合并不去重）。
+
+**改动**
+- 新增 `go/internal/gitsync`（纯 Go `github.com/go-git/go-git/v5 v5.16.3`，设备无需安装 git；只升该版本，最新版要求 go 1.26 而构建机是 go 1.25）：
+  - `Config` 持久化在 `<dataDir>/git-sync/config.json`（0600）：url/branch/auth_type(none|basic|ssh)/username/password/private_key/passphrase + 最近一次同步结果 + ledger（managed_groups 文件夹名→组 ID、managed_scripts）。
+  - 认证：basic → `http.BasicAuth`；ssh → `gitssh.PublicKeys{User: sshUser(cfg), Signer, HostKeyCallback: InsecureIgnoreHostKey()}`（私钥支持 PEM/OpenSSH 与口令，`ssh.ParsePrivateKey` 失败再试 `ParsePrivateKeyWithPassphrase`）。
+  - 同步：每次清空 `git-sync/repo` 重新 `PlainCloneContext`（分支取 ReferenceName + SingleBranch）→ 扫描带 `group.json` 的顶层文件夹（以文件夹名为组名；脚本清单以文件夹内实际 `*.js` 为准，与 group.json 声明不一致给 warning）→ 脚本逐个写入 `script.Gallery`（内容相同不重写）→ `groups.Store.Create/Update/Delete`（按 group.json id 匹配已有组，改名仍更新原组；无合法 id 时复用本地同名组或按文件夹名生成确定性 grp-<sha1 前10位>）→ 账本里消失的组删除、不再被任何组引用的旧同步脚本从脚本库移除 → `onScriptChange` 热重载脚本。
+  - 密钥只写不读：View 只回 `has_password/has_private_key/has_passphrase`；PUT/MCP 密钥留空 = 保持原值；错误信息 `redact` 掉密码/口令。
+- REST：`GET/PUT /api/groups/git-sync`、`POST /api/groups/git-sync/run`（`internal/api/groups_gitsync.go`；精确路径注册在 `/api/groups/` 前缀之前不会落进 groupsItem）。`api.Deps` 加 `GitSync`；`app.go` 在 `groups.NewStore` 之后、`mcp.New` 之前构造 `gitsync.NewService(cfg.DataDir, groupsStore, gallery, reloadScripts, log)` 并注入两边。
+- MCP：新增 `get_group_git_sync`、`set_group_git_sync`（局部更新，省略字段保持原值）、`run_group_git_sync` 三个工具（`internal/mcp/gitsync_tools.go`，`Deps.GitSync`），`legacy.go` 清单与 `go/docs/mcp.md` 同步更新。
+- WebUI：需求组工具条加「Git 仓库同步」按钮，打开右侧抽屉配置仓库地址/分支/认证方式（无认证 / 用户名密码 / SSH 私钥+可选口令）、仅保存配置、立即同步（先保存再同步）、显示最近一次同步结果与提示；密钥框重新打开恒为空且提示「已保存，留空不修改」。
+- 顺带修复订阅清理误删：`subscription.Manager.applyAll` 原来删除所有不在 want 里的 `sub-*.js`，会把 git 同步写入的 `sub-sub-47976438-1.js`（真机上由订阅 sub-sub-47976438 生成、被 win10-百度云加速组引用）当过期订阅产物删掉 → 改为只删 `script-gen.json` 里有生成记录的（`prev[name] != ""`）。
+- 版本 `1.7.2.31 → 1.7.2.32`；`html/index.html` 的 `netloom-version` 同步改 1.7.2.32（原停留在 1.7.2.30）。
+
+**踩坑**
+- go-git `PublicKeys.User` 直接作为 SSH 登录名：曾无条件用默认 `git`，地址是 `ssh://gitea@...` 时认证被拒（`attempted methods [none publickey]`）→ 用户名优先级必须是「地址里的 user（`ssh://user@host` 或 `user@host:path`）> 配置 username > git」，见 `sshUser()`。
+- 订阅层 `applyAll` 的 `sub-*.js` 清理与 git 同步脚本命名空间冲突（见上）；下次同步重复写同一脚本就是这个在删。
+- `go get github.com/go-git/go-git/v5@latest` 会拉 v5.19.5 并把 `go.mod` 顶到 `go 1.26.0`（构建机 go 1.25.0 编不了），必须钉 `@v5.16.3`（要求 go 1.23.0，go.mod 保持 1.25.0）。
+- 构建机 root 非交互 shell 的 PATH 没有 go，需 `export PATH=$PATH:/usr/local/go/bin`；构建机没有 rsync，用 `tar | ssh tar -x`；`/api/groups/git-sync` 是把 `git-sync` 当组 ID 的常见误路由点（精确路径已注册，不落 groupsItem）。
+
+**验证**
+- 构建机 `go vet ./...`、`go test ./...` 25 包全绿；新增单测：`gitsync`（本地 repo 同步/幂等/改名保 id/删组删脚本/仍被引用脚本保留/名称不一致与缺 group.json 提示/配置校验与密钥掩码/加密私钥口令/sshUser/cloneURL/失败脱敏）、`mcp`（工具暴露/局部更新/密钥不回显/非法配置）；`gofmt` 改动文件干净。
+- 真实仓库联调（构建机 + 编译后的引擎 binary + Playwright）：配置 gitea `ssh://gitea@git.itgank.com:2222/devops/netloom.git` + 私钥，REST 同步返回 9 组 36 脚本（组名与脚本数逐组一一对应：爱奇艺／奇异果TV 24、洪恩svip 5、小伴龙svip 2、其余各 1、学信网替换规则 0），第二次同步零变更；`/tmp/gs-data/scripts` 实际落盘 36 个文件（含 `sub-sub-47976438-1.js`）。
+- WebUI 无头 Chromium 实测：打开抽屉 → 填 SSH 地址/私钥 → 立即同步 → 提示「同步完成: 新增 9 组 / 更新 0 组 / 删除 0 组，写入脚本 36 个 / 移除 0 个」、页面出现 9 张需求组卡片；刷新后私钥框为空且 placeholder 显示「已保存，留空不修改」，URL 保留，0 page error。
+- 打包：`1.7.2.32` 内嵌字符串 3 处、旧版本 0；新资源 `index-BDdg9cd2.js`/`index-DjGio3EW.css` 各 2 处、旧 `index-H2IywYOr.js`/`index-CAwUl6Kp.css` 0；PT_INTERP 为空；ipk 内二进制与源二进制 MD5 一致（`a20bf22e21c58175ace3f148dabd6306`），大小 25,313,464（+3.6MB from go-git），ipk ~9.7MB。
+- **未做**：真机升级（10.10.10.1）未验证；HTTPS 用户名密码仅走配置/单测，未对真实 HTTPS 私仓联调（SSH 已对真实 gitea 联调通过）；未 push（按 §3.3 由用户推送）。

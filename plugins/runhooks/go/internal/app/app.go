@@ -18,6 +18,7 @@ import (
 	"github.com/GitterBois/runhooks/internal/ca"
 	"github.com/GitterBois/runhooks/internal/capture"
 	"github.com/GitterBois/runhooks/internal/config"
+	"github.com/GitterBois/runhooks/internal/gitsync"
 	"github.com/GitterBois/runhooks/internal/groups"
 	"github.com/GitterBois/runhooks/internal/mcp"
 	"github.com/GitterBois/runhooks/internal/netcond"
@@ -222,12 +223,20 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		return nil, fmt.Errorf("app: groups: %w", err)
 	}
 
+	// [v1.7.2.32] 需求组从 Git 仓库同步: 配置 + 账本落在 <dataDir>/git-sync/,
+	// 同步写入脚本后经 reloadScripts 热重载(引擎 slot 同步), 组变更经
+	// groups.Store.Update/Create/Delete 内部 applyLocked 立即生效。
+	gitSyncSvc, err := gitsync.NewService(cfg.DataDir, groupsStore, gallery, reloadScripts, log)
+	if err != nil {
+		return nil, fmt.Errorf("app: groups git sync: %w", err)
+	}
+
 	// [v1.7.2.31] mcp 构造挪到 groupsStore 之后, 以便把需求组 store 交给 MCP
 	// 的需求组工具(此前 mcp.New 在前、groupsStore 在后, Deps 里根本拿不到)。
 	mcpSrv := mcp.New(mcp.Deps{
 		Store: sink, REST: restSvc, Rules: chain,
 		Capture: capturePolicy, Subs: subs, Version: version,
-		Scripts: gallery, Groups: groupsStore,
+		Scripts: gallery, Groups: groupsStore, GitSync: gitSyncSvc,
 		OnRulesChange: func() {
 			eng.SetRulesSlot(chain)
 			eng.SetPolicy(chain)
@@ -302,6 +311,7 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		Capture:        capturePolicy,
 		Keys:           keysStore,
 		Groups:         groupsStore,
+		GitSync:        gitSyncSvc,
 	}
 	a.apiSrv = api.NewServer(cfg.APIAddr, apiDeps)
 	if cfg.APILanAddr != "" {

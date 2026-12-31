@@ -69,6 +69,71 @@ type CustomEdit =
 
 const EMPTY_DRAFT: Draft = { name: "", rule_ids: [], scripts: [], custom_rule_ids: [], custom_scripts: [], devices: [], domain_mode: "only", domains: "", capture_mode: "proxy_record" }
 
+// [v1.7.2.32] 需求组 Git 仓库同步: 一个需求组一个顶层文件夹, 文件夹名=需求组名,
+// group.json 为组配置, 文件夹内 *.js 为该组绑定脚本。密钥只写不读(服务端不回传)。
+type GitSyncResult = {
+  commit?: string
+  branch?: string
+  synced_at: number
+  groups_added: string[]
+  groups_updated: string[]
+  groups_removed: string[]
+  scripts_written: string[]
+  scripts_removed: string[]
+  warnings: string[]
+}
+type GitSyncConfig = {
+  url: string
+  branch: string
+  auth_type: string
+  username: string
+  has_password: boolean
+  has_private_key: boolean
+  has_passphrase: boolean
+  last_sync_at: number
+  last_status: string
+  last_error?: string
+  last_result?: GitSyncResult
+}
+type GitSyncForm = {
+  url: string
+  branch: string
+  auth_type: string
+  username: string
+  password: string
+  private_key: string
+  passphrase: string
+}
+const EMPTY_SYNC_FORM: GitSyncForm = { url: "", branch: "main", auth_type: "none", username: "", password: "", private_key: "", passphrase: "" }
+
+function SyncResultSummary({ r }: { r: GitSyncResult }) {
+  const row = (label: string, list: string[]) => list?.length ? (
+    <div className="mt-1 flex flex-wrap items-start gap-1">
+      <span className="text-muted-foreground">{label} {list.length}:</span>
+      {list.map((x) => <span key={x} className="rounded bg-primary/10 px-1 font-mono text-[10px] text-foreground">{x}</span>)}
+    </div>
+  ) : null
+  const total = r.groups_added.length + r.groups_updated.length + r.groups_removed.length + r.scripts_written.length + r.scripts_removed.length
+  return (
+    <div className="mt-1 text-[10px] text-muted-foreground" data-testid="groups-git-sync-result">
+      {total === 0 ? <div>仓库内容与本地一致，无变更</div> : null}
+      {row("新增需求组", r.groups_added)}
+      {row("更新需求组", r.groups_updated)}
+      {row("删除需求组", r.groups_removed)}
+      {row("写入脚本", r.scripts_written)}
+      {row("移除脚本", r.scripts_removed)}
+      {r.warnings?.length ? (
+        <div className="mt-1">
+          <span className="text-amber-600 dark:text-amber-400">提示 {r.warnings.length}:</span>
+          <ul className="mt-0.5 list-disc space-y-0.5 pl-4 text-[10px] text-amber-700 dark:text-amber-300">
+            {r.warnings.map((w, i) => <li key={i} className="break-all">{w}</li>)}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 const SOURCE_LABEL: Record<string, string> = {
   config: "配置", rule: "规则", script: "脚本", runtime: "运行", subscription: "订阅",
 }
@@ -202,6 +267,79 @@ export function GroupsPanel() {
   }, [])
 
   useEffect(() => { void load(); void loadRefs() }, [load, loadRefs])
+
+  // ---- Git 仓库同步 ----
+  const [syncOpen, setSyncOpen] = useState(false)
+  const [syncCfg, setSyncCfg] = useState<GitSyncConfig | null>(null)
+  const [syncForm, setSyncForm] = useState<GitSyncForm>(EMPTY_SYNC_FORM)
+  const [syncBusy, setSyncBusy] = useState(false)
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const [syncMsg, setSyncMsg] = useState<string | null>(null)
+
+  const applySyncCfg = useCallback((cfg: GitSyncConfig) => {
+    setSyncCfg(cfg)
+    // 密钥字段服务端不回传: 这里始终清空, 留空保存 = 保持已存密钥不变
+    setSyncForm({
+      url: cfg.url ?? "",
+      branch: cfg.branch || "main",
+      auth_type: cfg.auth_type || "none",
+      username: cfg.username ?? "",
+      password: "",
+      private_key: "",
+      passphrase: "",
+    })
+  }, [])
+
+  const loadSyncCfg = useCallback(async () => {
+    try {
+      const res = await fetch(apiURL("/api/groups/git-sync"))
+      if (!res.ok) return
+      const j = (await res.json()) as { config?: GitSyncConfig }
+      if (j.config) applySyncCfg(j.config)
+    } catch { /* 非致命 */ }
+  }, [applySyncCfg])
+
+  function openSync() {
+    setSyncOpen(true); setSyncError(null); setSyncMsg(null)
+    void loadSyncCfg()
+  }
+
+  async function putSyncForm(): Promise<GitSyncConfig | null> {
+    const res = await fetch(apiURL("/api/groups/git-sync"), {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(syncForm),
+    })
+    if (!res.ok) { setSyncError(await res.text()); return null }
+    const j = (await res.json()) as { config?: GitSyncConfig }
+    if (j.config) applySyncCfg(j.config)
+    return j.config ?? null
+  }
+
+  async function saveSync() {
+    setSyncBusy(true); setSyncError(null); setSyncMsg(null)
+    try {
+      const cfg = await putSyncForm()
+      if (cfg) setSyncMsg("Git 同步配置已保存")
+    } catch (e) { setSyncError(e instanceof Error ? e.message : "保存失败") }
+    finally { setSyncBusy(false) }
+  }
+
+  async function runSync() {
+    setSyncBusy(true); setSyncError(null); setSyncMsg(null)
+    try {
+      const cfg = await putSyncForm()
+      if (!cfg) return
+      const res = await fetch(apiURL("/api/groups/git-sync/run"), { method: "POST" })
+      if (!res.ok) { setSyncError(await res.text()); await loadSyncCfg(); return }
+      const j = (await res.json()) as { result?: GitSyncResult; config?: GitSyncConfig }
+      if (j.config) applySyncCfg(j.config)
+      const r = j.result
+      setSyncMsg(r
+        ? `同步完成: 新增 ${r.groups_added.length} 组 / 更新 ${r.groups_updated.length} 组 / 删除 ${r.groups_removed.length} 组，写入脚本 ${r.scripts_written.length} 个 / 移除 ${r.scripts_removed.length} 个`
+        : "同步完成")
+      await load(); await loadRefs()
+    } catch (e) { setSyncError(e instanceof Error ? e.message : "同步失败") }
+    finally { setSyncBusy(false) }
+  }
 
   // 新建即落一条未勾选的空组, 这样组内自定义规则/脚本立刻有归属 ID 可用。
   async function startNew() {
@@ -456,6 +594,7 @@ export function GroupsPanel() {
       <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2" data-testid="groups-toolbar">
         <span className="text-xs font-semibold text-foreground">需求组</span>
         <Button size="sm" onClick={() => void startNew()} data-testid="groups-new"><Plus className="mr-1 h-3 w-3" /> 新建需求组</Button>
+        <Button size="sm" variant="outline" onClick={openSync} data-testid="groups-git-sync-open"><RefreshCw className="mr-1 h-3 w-3" /> Git 仓库同步</Button>
         <span className="ml-auto text-[11px] text-muted-foreground">勾选多个组 → 条件取并集，共同决定代理分析的流量</span>
       </div>
 
@@ -580,6 +719,87 @@ export function GroupsPanel() {
               <Button size="sm" disabled={busy} onClick={() => void saveCustom()} data-testid="groups-custom-save"><Save className="mr-1 h-3 w-3" /> 保存并加入本组</Button>
               <Button size="xs" variant="ghost" onClick={() => setCustomEdit(null)}>取消</Button>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {syncOpen ? (
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={() => setSyncOpen(false)} data-testid="groups-git-sync-drawer">
+          <div className="flex h-full w-full max-w-[560px] flex-col overflow-auto border-l border-border bg-card p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-2 flex items-center gap-2">
+              <span className="text-sm font-semibold text-foreground">需求组 Git 仓库同步</span>
+              <Button size="icon-xs" variant="ghost" className="ml-auto" onClick={() => setSyncOpen(false)} data-testid="groups-git-sync-close"><X className="h-3.5 w-3.5" /></Button>
+            </div>
+            <p className="mb-3 text-[11px] text-muted-foreground">
+              仓库根目录「一个需求组一个文件夹」：文件夹名 = 需求组名称，文件夹内 group.json 为组配置，*.js 为该组绑定脚本（逐个数一一对应）。仓库中删除的组 / 脚本，同步时会随之清理。
+            </p>
+            <label className="mb-1 block text-[11px] text-muted-foreground">仓库地址</label>
+            <input className="nl-set-input mb-3 h-8 w-full" placeholder="https://host/org/repo.git 或 ssh://git@host:2222/org/repo.git 或 git@host:org/repo.git"
+              value={syncForm.url} onChange={(e) => setSyncForm({ ...syncForm, url: e.target.value })} data-testid="groups-git-sync-url" />
+            <label className="mb-1 block text-[11px] text-muted-foreground">分支</label>
+            <input className="nl-set-input mb-3 h-8 w-40" placeholder="main"
+              value={syncForm.branch} onChange={(e) => setSyncForm({ ...syncForm, branch: e.target.value })} data-testid="groups-git-sync-branch" />
+            <div className="mb-2">
+              <span className="mb-1 block text-[11px] text-muted-foreground">认证方式</span>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-foreground">
+                <label className="flex items-center gap-1"><input type="radio" checked={syncForm.auth_type === "none"} onChange={() => setSyncForm({ ...syncForm, auth_type: "none" })} data-testid="groups-git-sync-auth-none" /> 无认证（公开仓库）</label>
+                <label className="flex items-center gap-1"><input type="radio" checked={syncForm.auth_type === "basic"} onChange={() => setSyncForm({ ...syncForm, auth_type: "basic" })} data-testid="groups-git-sync-auth-basic" /> 用户名密码</label>
+                <label className="flex items-center gap-1"><input type="radio" checked={syncForm.auth_type === "ssh"} onChange={() => setSyncForm({ ...syncForm, auth_type: "ssh" })} data-testid="groups-git-sync-auth-ssh" /> SSH 私钥</label>
+              </div>
+            </div>
+            {syncForm.auth_type === "basic" ? (
+              <div className="mb-3 space-y-2">
+                <div>
+                  <label className="mb-1 block text-[11px] text-muted-foreground">用户名</label>
+                  <input className="nl-set-input h-8 w-full" value={syncForm.username}
+                    onChange={(e) => setSyncForm({ ...syncForm, username: e.target.value })} data-testid="groups-git-sync-username" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-muted-foreground">密码 / 访问令牌</label>
+                  <input type="password" className="nl-set-input h-8 w-full" autoComplete="new-password" placeholder={syncCfg?.has_password ? "已保存，留空不修改" : ""}
+                    value={syncForm.password} onChange={(e) => setSyncForm({ ...syncForm, password: e.target.value })} data-testid="groups-git-sync-password" />
+                </div>
+              </div>
+            ) : null}
+            {syncForm.auth_type === "ssh" ? (
+              <div className="mb-3 space-y-2">
+                <div>
+                  <label className="mb-1 block text-[11px] text-muted-foreground">SSH 用户名（可选，默认 git；地址里已带用户名时以地址为准）</label>
+                  <input className="nl-set-input h-8 w-full" placeholder="git" value={syncForm.username}
+                    onChange={(e) => setSyncForm({ ...syncForm, username: e.target.value })} data-testid="groups-git-sync-ssh-username" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-muted-foreground">私钥（PEM / OpenSSH 格式）</label>
+                  <textarea className="h-28 w-full resize-y rounded border border-border bg-background/50 p-2 font-mono text-[11px] text-foreground"
+                    placeholder={syncCfg?.has_private_key ? "已保存，留空不修改" : "-----BEGIN OPENSSH PRIVATE KEY-----"}
+                    value={syncForm.private_key} onChange={(e) => setSyncForm({ ...syncForm, private_key: e.target.value })} data-testid="groups-git-sync-private-key" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-muted-foreground">私钥口令（可选）</label>
+                  <input type="password" className="nl-set-input h-8 w-full" autoComplete="new-password" placeholder={syncCfg?.has_passphrase ? "已保存，留空不修改" : ""}
+                    value={syncForm.passphrase} onChange={(e) => setSyncForm({ ...syncForm, passphrase: e.target.value })} data-testid="groups-git-sync-passphrase" />
+                </div>
+              </div>
+            ) : null}
+            {syncError ? <p className="mt-2 break-all text-xs text-destructive" data-testid="groups-git-sync-error">{syncError}</p> : null}
+            {syncMsg && !syncError ? <p className="mt-2 text-xs text-emerald-500" data-testid="groups-git-sync-msg">{syncMsg}</p> : null}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button size="sm" disabled={syncBusy} onClick={() => void runSync()} data-testid="groups-git-sync-run"><RefreshCw className="mr-1 h-3 w-3" /> {syncBusy ? "同步中…" : "立即同步"}</Button>
+              <Button size="sm" variant="outline" disabled={syncBusy} onClick={() => void saveSync()} data-testid="groups-git-sync-save"><Save className="mr-1 h-3 w-3" /> 仅保存配置</Button>
+              <span className="ml-auto text-[10px] text-muted-foreground">立即同步会先保存上面的配置</span>
+            </div>
+            {syncCfg?.last_status ? (
+              <div className="mt-4 rounded border border-border bg-background/40 p-2 text-[11px]" data-testid="groups-git-sync-last">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-foreground">最近一次同步</span>
+                  <span className={syncCfg.last_status === "success" ? "text-emerald-500" : "text-destructive"}>{syncCfg.last_status === "success" ? "成功" : "失败"}</span>
+                  <span className="text-muted-foreground">{syncCfg.last_sync_at ? new Date(syncCfg.last_sync_at * 1000).toLocaleString() : ""}</span>
+                  {syncCfg.last_result?.commit ? <span className="font-mono text-[10px] text-muted-foreground">{syncCfg.last_result.commit.slice(0, 8)}</span> : null}
+                </div>
+                {syncCfg.last_error ? <p className="mt-1 break-all text-destructive">{syncCfg.last_error}</p> : null}
+                {syncCfg.last_result ? <SyncResultSummary r={syncCfg.last_result} /> : null}
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}
