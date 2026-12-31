@@ -1,0 +1,4 @@
+Repository: https://github.com/MikeWang000000/FakeSIP
+Reference tag: 0.9.1
+Reference commit: d4440ae146e5d9ecd1fa33b47661b4d8c7eb4641
+Local engine: independent Go implementation using AF_PACKET, not a direct build of the upstream C sources.

@@ -1,0 +1,13 @@
+.vscode
+build
+docs/
+
+# 冒烟测试产物与 Python 缓存（非源码，含测试 CA 私钥，禁止入库）
+.smoke-data/
+__pycache__/
+*.pyc
+
+output-*/
+
+# 引擎本地构建产物(正式二进制在 bins/, 由 make build-go 输出到那里)
+plugins/*/go/openclash

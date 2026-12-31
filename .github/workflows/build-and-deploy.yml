@@ -1,0 +1,111 @@
+name: Build and Deploy to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'plugins/**'
+      - 'build.py'
+      - '.github/workflows/build-and-deploy.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'plugins/**'
+      - 'build.py'
+      - '.github/workflows/build-and-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          
+      - name: Build plugins
+        run: |
+          python build.py plugins build
+          
+      - name: List build output
+        run: |
+          echo "Build directory contents:"
+          ls -lah build/
+          echo "IPK directory contents:"
+          ls -lah build/ipk/
+          
+      - name: Fetch GEOIP data for plugins (reqable)
+        run: |
+          mkdir -p build/geoip
+          # 从 jsdelivr 镜像取 geolite2-country-ipv4.csv(起,止,国家码),
+          # 随本仓库 Pages 一起发布 → 设备从下载 ipk 的同一 CDN 取, 必然可达
+          curl -sL --retry 3 --max-time 300 -o build/geoip/geolite2-country-ipv4.csv \
+            https://cdn.jsdelivr.net/gh/sapics/ip-location-db@main/geolite2-country/geolite2-country-ipv4.csv
+          ls -lah build/geoip/
+          head -2 build/geoip/geolite2-country-ipv4.csv
+
+      - name: Fetch MetaCubeXD dashboard (openclash 面板同源更新通道)
+        run: |
+          set -e
+          mkdir -p build/dashboard
+          # 设备往往不能直连 github.com → 把上游最新面板资产随本仓库 Pages 发布,
+          # 引擎 /api/dashboard/update 优先从这里拉(与装 ipk 同一 CDN), GitHub 仅作回退。
+          # 匿名调 api.github.com 在 CI 共享出口常撞 60/h 限流(403 → tag 为空 → set -e
+          # 阻断整个发布, 2026-12-04 run 47293341668 实踩)。用 Actions 自动注入的
+          # GITHUB_TOKEN 走认证通道(1000/h), 消除这类与插件内容无关的发布失败。
+          tag=$(curl -fsSL --retry 3 --retry-all-errors --max-time 60 \
+            -H "Authorization: Bearer ${{ github.token }}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/MetaCubeX/metacubexd/releases/latest | jq -r '.tag_name')
+          [ -n "$tag" ] && [ "$tag" != "null" ]
+          echo "metacubexd latest: $tag"
+          curl -fsSL --retry 3 --max-time 300 -o build/dashboard/mxd.tgz \
+            "https://github.com/MetaCubeX/metacubexd/releases/download/${tag}/compressed-dist.tgz"
+          # 完整性门禁: 必须是合法 tgz 且含 index.html, 否则本次发布直接失败(不产出坏清单)
+          tar -tzf build/dashboard/mxd.tgz | grep -q 'index.html'
+          sha=$(sha256sum build/dashboard/mxd.tgz | awk '{print $1}')
+          size=$(stat -c %s build/dashboard/mxd.tgz)
+          printf '{"version":"%s","file":"mxd.tgz","size":%s,"sha256":"%s"}\n' \
+            "$tag" "$size" "$sha" > build/dashboard/mxd.json
+          cat build/dashboard/mxd.json
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-builds
+          path: build/
+          retention-days: 30
+
+      - name: Deploy to gh-pages branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: peaceiris/actions-gh-pages@v3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./build
+          publish_branch: gh-pages
+          # [repo-size] 必须 force_orphan: true —— 原来 false 会让每次发布都在
+          # gh-pages 上追加一个提交, 把**历次构建的全部 ipk**(约 28 个插件 x
+          # ~20-28MB ≈ 433MB/次)全部留在分支历史里。98 次发布累积 ≈ 100GB,
+          # 直接把仓库顶到 GitHub 尺寸配额上限, 之后所有推送(含减少体积的
+          # 强制推送)都会被 pre-receive 钩子拒绝。改成 orphan 后, gh-pages
+          # 每次发布只保留当前这一份构建, 历史里不留旧 ipk。
+          force_orphan: true
+          commit_message: 'Deploy plugins build ${{ github.sha }}'
+          user_name: 'github-actions[bot]'
+          user_email: 'github-actions[bot]@users.noreply.github.com'

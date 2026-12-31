@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>NetFence</title>
+<script src="../../static/js/vue.js"></script>
+<script src="../../static/js/plugin.js"></script>
+<script src="../../static/js/element.js"></script>
+<link rel="stylesheet" href="../../static/css/plugin.css">
+<link rel="stylesheet" href="../../static/css/element.css">
+<style>
+/* ===== NetFence · 插件页视觉层 v1.2.0 (2026-12-01) =====
+   以本页为视觉母版: 全套固件静态资源 + :root 变量、白底/无阴影/无圆角卡片、
+   header → actions → KPI → 分区标题 → 等宽分段 tab → 卡片化面板, 8px 刻度。
+   v1.2.0 变更: 新增第 9 个「防绕过/分类」tab, 栅格 8→9 列; 其余 DOM / Vue
+   绑定 / 既有文案逐字未动, 只在新 tab 内追加控件。 */
+:root{
+  --nf-bg:#fff;--nf-line:#e5eaf1;--nf-soft:#f4f7fb;
+  --nf-ink:#1f2733;--nf-sub:#576273;--nf-mute:#8a95a6;
+  --nf-primary:#2f6fed;--nf-primary-soft:#eef4ff;--nf-ok:#2e9e5b;
+  --nf-warn:#c98218;--nf-bad:#d94a4a;--nf-r:10px;
+}
+*{box-sizing:border-box;}
+body{background:#fff!important;padding:0!important;margin:0!important;color:var(--nf-ink);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:13px;line-height:1.6;}
+#nf-app>.nf-card{background:#fff;border:0!important;border-radius:0!important;
+  box-shadow:none!important;padding:20px 22px 28px;margin:0!important;max-width:1440px;}
+/* 头部: 标题左 / 状态 pill 右 */
+.nf-header{display:flex;justify-content:space-between;align-items:center;gap:18px;
+  flex-wrap:wrap;padding-bottom:16px;border-bottom:1px solid var(--nf-line);}
+.nf-header b{font-size:19px;font-weight:700;letter-spacing:.3px;color:var(--nf-ink);}
+.nf-header .sub{display:block;font-size:12px;color:var(--nf-mute);margin-top:4px;}
+.nf-status{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;}
+#nf-app .el-tag{border-radius:999px;height:24px;line-height:22px;margin:0;white-space:nowrap;
+  border:1px solid var(--nf-line);background:var(--nf-soft);color:var(--nf-sub);padding:0 10px;}
+/* 操作区: 按钮一行, 说明独立成块(完整显示, 无悬停交互) */
+.nf-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px;}
+#nf-app .btn{height:32px!important;line-height:30px;padding:0 14px!important;margin:0!important;
+  border-radius:7px!important;font-size:12px;white-space:nowrap;transition:background .15s,color .15s;}
+#nf-app .btn_default{background:#fff;border:1px solid #d7dee8;color:var(--nf-sub);cursor:pointer;}
+#nf-app .btn_default:hover{background:var(--nf-primary-soft);border-color:#b9cdf5;color:var(--nf-primary);}
+#nf-app .btn_green{background:var(--nf-ok);border-color:var(--nf-ok);color:#fff;}
+#nf-app .btn_red{background:var(--nf-bad);border-color:var(--nf-bad);color:#fff;}
+#nf-app .btn_blue{background:var(--nf-primary);border-color:var(--nf-primary);color:#fff;}
+#nf-app .btn_green:hover,#nf-app .btn_red:hover,#nf-app .btn_blue:hover{filter:brightness(.94);}
+#nf-app .btn:disabled{opacity:.5;cursor:not-allowed;}
+.nf-actions-hint{flex-basis:100%;order:9;margin-top:6px!important;
+  font-size:12px!important;color:var(--nf-sub)!important;line-height:1.75;
+  background:var(--nf-soft);border:1px solid var(--nf-line);border-left:3px solid var(--nf-primary);
+  border-radius:6px;padding:9px 13px;white-space:normal;overflow:visible;text-overflow:clip;
+  max-height:none;transition:none;}
+/* KPI: 五等宽网格 */
+.nf-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:18px;}
+.nf-kpi{min-width:0;background:var(--nf-soft);border:1px solid var(--nf-line);
+  border-radius:var(--nf-r);padding:12px 14px;}
+.nf-kpi .n{font-size:24px;font-weight:700;line-height:1.2;color:var(--nf-ink);
+  font-variant-numeric:tabular-nums;}
+.nf-kpi .l{font-size:11px;color:var(--nf-mute);margin-top:4px;}
+/* 分区标题: 主色竖条 + 尾部细线 */
+.nf-section{display:flex;align-items:center;gap:10px;margin:26px 0 12px;
+  font-size:15px;font-weight:700;color:var(--nf-ink);letter-spacing:.3px;}
+.nf-section::before{content:'';width:3px;height:16px;background:var(--nf-primary);border-radius:2px;}
+.nf-section::after{content:'';flex:1;height:1px;background:var(--nf-line);}
+/* tab: 等宽分段控件 */
+.nf-tabs{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px;
+  padding:4px;background:var(--nf-soft);border:1px solid var(--nf-line);border-radius:9px;}
+.nf-tab{padding:9px 6px;font-size:12px;color:var(--nf-sub);cursor:pointer;user-select:none;
+  text-align:center;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  transition:background .15s,color .15s;}
+.nf-tab:hover{color:var(--nf-primary);}
+.nf-tab.on{color:#fff;background:var(--nf-primary);font-weight:600;}
+/* 面板 */
+.nf-panel{border:1px solid var(--nf-line);border-radius:0 0 var(--nf-r) var(--nf-r);
+  padding:16px 18px;background:#fff;margin-top:10px;}
+/* 说明块: 完整展示, 不再单行省略或悬停 */
+.nf-tip{background:var(--nf-primary-soft);border:1px solid #dbe6fb;
+  border-left:3px solid var(--nf-primary);border-radius:6px;padding:10px 13px;
+  font-size:12px;color:var(--nf-sub);line-height:1.8;margin:0 0 14px;
+  white-space:normal;overflow:visible;text-overflow:clip;max-height:none;}
+.nf-tip>b,.nf-tip>strong{color:var(--nf-ink);}
+/* 表单行 */
+.nf-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px;}
+.nf-row>label:not(.el-checkbox){min-width:76px!important;font-size:12px;color:var(--nf-sub);font-weight:600;}
+#nf-app .nf-row input:not([type=checkbox]):not([type=radio]),
+#nf-app .nf-row select,
+#nf-app .nf-row textarea{height:32px!important;border:1px solid #d7dee8!important;
+  border-radius:7px!important;padding:0 10px!important;font-size:12px!important;
+  background:#fff;outline:none;box-sizing:border-box;transition:border-color .15s,box-shadow .15s;color:var(--nf-ink);}
+#nf-app .nf-panel>textarea{width:100%;height:150px;border:1px solid #d7dee8;border-radius:7px;
+  padding:10px 12px;font-size:12px;background:#fff;outline:none;box-sizing:border-box;
+  font-family:ui-monospace,Menlo,Consolas,monospace;line-height:1.65;color:var(--nf-ink);resize:vertical;}
+#nf-app .nf-row textarea{height:150px!important;padding:10px 12px!important;
+  font-family:ui-monospace,Menlo,Consolas,monospace;line-height:1.65;}
+#nf-app .nf-row input:focus,#nf-app .nf-row textarea:focus,#nf-app .nf-row select:focus,
+#nf-app .nf-panel>textarea:focus{border-color:var(--nf-primary)!important;box-shadow:0 0 0 3px rgba(47,111,237,.12);}
+#nf-app input::placeholder,#nf-app textarea::placeholder{color:#b6bfcc;}
+.nf-row>span[style*="color:#909399"]{font-size:11px!important;color:var(--nf-mute)!important;}
+/* 表格: 卡片化 + 圆角 + 表头层次 */
+.nf-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;
+  border:1px solid var(--nf-line);border-radius:8px;overflow:hidden;background:#fff;}
+.nf-table th,.nf-table td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--nf-line);}
+.nf-table th{color:var(--nf-mute);font-weight:600;background:var(--nf-soft);font-size:11px;letter-spacing:.3px;}
+.nf-table tbody tr:last-child td{border-bottom:none;}
+.nf-table tbody tr:hover{background:#f8fafc;}
+.nf-table td.mono{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--nf-sub);}
+/* 离线空状态 */
+.nf-offline{margin-top:12px;padding:32px;text-align:center;color:var(--nf-mute);font-size:13px;
+  line-height:1.9;background:var(--nf-soft);border:1px dashed var(--nf-line);border-radius:var(--nf-r);}
+/* 代码块 */
+.nf-pre{background:#1c2430;color:#dbe4ef;border-radius:8px;padding:13px 15px;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;
+  white-space:pre-wrap;word-break:break-all;max-height:300px;overflow:auto;margin-top:4px;}
+/* 滚动条 */
+#nf-app ::-webkit-scrollbar{width:8px;height:8px;}
+#nf-app ::-webkit-scrollbar-thumb{background:#c8d0dc;border-radius:8px;}
+/* 响应式 */
+@media (max-width:1180px){
+  .nf-kpis{grid-template-columns:repeat(3,minmax(0,1fr));}
+  .nf-tabs{grid-template-columns:repeat(4,minmax(0,1fr));}
+}
+@media (max-width:820px){
+  #nf-app>.nf-card{padding:16px 14px 24px;}
+  .nf-header{flex-direction:column;align-items:flex-start;}
+  .nf-status{justify-content:flex-start;}
+  .nf-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .nf-tabs{display:flex;overflow-x:auto;flex-wrap:nowrap;padding:4px;}
+  .nf-tab{flex:0 0 auto;padding:9px 14px;}
+  .nf-row>label:not(.el-checkbox){min-width:100%!important;}
+}
+</style>
+</head>
+<body>
+<div id="nf-app">
+  <div class="nf-card">
+    <div class="nf-header">
+      <div>
+        <b>NetFence</b>
+        <span class="sub">域名过滤 · 应用识别 · 统一策略 · 威胁情报 · 行为审计</span>
+      </div>
+      <div class="nf-status">
+        <el-tag size="small" :type="status===1?'success':'info'">{{ status===1?'运行中':'已停止' }}</el-tag>
+        <el-tag size="small" type="info">{{ version }}</el-tag>
+        <el-tag size="small" :type="apiUp===1?'success':'warning'">{{ apiUp===1?'引擎在线':'引擎离线' }}</el-tag>
+      </div>
+    </div>
+
+    <div class="nf-actions">
+      <button v-if="status!==1" type="button" class="btn btn_green rounded height26" @click="startEngine">启动防护</button>
+      <button v-else type="button" class="btn btn_red rounded height26" @click="stopEngine">停止防护</button>
+      <button type="button" class="btn btn_default rounded height26" @click="loadStatus">刷新状态</button>
+      <button type="button" class="btn btn_default rounded height26" @click="doReload">重载配置</button>
+      <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;cursor:pointer;">
+        <input type="checkbox" :checked="autostart===1" @change="setAuto">开机自启
+      </label>
+      <span class="nf-actions-hint">默认策略只审计不拦截, 安装后不会断网; 确认分类与策略无误后再启用管控规则。引擎管理口仅监听 127.0.0.1, 页面经同源代理访问, 不产生跨域与混合内容。功能边界: 本插件侧重 DNS 层过滤、防绕过、安全搜索与威胁情报; 五元组 ACL、MAC 黑白名单、终端限速请用官方「ACL规则 / MAC访问控制 / 流控」, 避免重复配置互相覆盖。</span>
+    </div>
+
+    <div v-if="dnsConflict" class="nf-row" style="margin-top:10px;padding:9px 13px;background:#fdf6e8;border:1px solid #f0dfb8;border-left:3px solid #c98218;border-radius:6px;font-size:12px;color:#8a5a10;">
+      共存冲突提示: {{ dnsConflict }} 多套 DNS 劫持同时启用会按规则顺序互相抢流量, 过滤表现时好时坏, 建议只保留一套(本插件 DNS 拦截与 AdGuardHome / Clash / OpenClash / SK5 的 DNS 劫持不要同时开)。
+    </div>
+
+    <div class="nf-kpis">
+      <div class="nf-kpi"><div class="n">{{ total }}</div><div class="l">行为记录(24h)</div></div>
+      <div class="nf-kpi"><div class="n">{{ blocked }}</div><div class="l">已拦截</div></div>
+      <div class="nf-kpi"><div class="n">{{ rules }}</div><div class="l">策略规则</div></div>
+      <div class="nf-kpi"><div class="n">{{ lists }}</div><div class="l">过滤域名</div></div>
+      <div class="nf-kpi"><div class="n">{{ threat }}</div><div class="l">威胁情报 IP</div></div>
+    </div>
+
+    <span class="nf-section">管控台</span>
+    <div class="nf-tabs">
+      <div class="nf-tab" :class="{on:tab==='audit'}" @click="tab='audit';loadAudit()">行为审计</div>
+      <div class="nf-tab" :class="{on:tab==='policy'}" @click="tab='policy';loadPolicy()">策略规则</div>
+      <div class="nf-tab" :class="{on:tab==='probe'}" @click="tab='probe'">策略调试</div>
+      <div class="nf-tab" :class="{on:tab==='lists'}" @click="tab='lists';loadLists()">过滤列表</div>
+      <div class="nf-tab" :class="{on:tab==='apps'}" @click="tab='apps';loadApps()">应用识别</div>
+      <div class="nf-tab" :class="{on:tab==='threat'}" @click="tab='threat';loadThreat()">威胁情报</div>
+      <div class="nf-tab" :class="{on:tab==='acl'}" @click="tab='acl';loadACL()">防火墙规则</div>
+      <div class="nf-tab" :class="{on:tab==='ports'}" @click="tab='ports'">服务与端口</div>
+      <div class="nf-tab" :class="{on:tab==='bypass'}" @click="tab='bypass';loadBypass()">防绕过/分类</div>
+    </div>
+
+    <div v-if="status!==1" class="nf-offline">
+      引擎未启动, 管控数据暂不可用。点上方「启动防护」后即可查看行为审计、策略与规则预览。
+    </div>
+
+    <div v-else>
+      <div class="nf-panel" v-show="tab==='audit'">
+        <div class="nf-row">
+          <button type="button" class="btn btn_blue rounded height26" @click="loadAudit">刷新</button>
+          <button type="button" class="btn btn_default rounded height26" @click="clearAudit">清空审计</button>
+          <span style="font-size:12px;color:#909399;">最近 {{ audit.length }} 条</span>
+          <span style="font-size:11px;color:#909399;">时段策略时区: 北京时间 UTC+8; 策略调试为预演, 不写入审计</span>
+        </div>
+        <table class="nf-table">
+          <thead><tr><th>时间</th><th>客户端</th><th>域名</th><th>应用</th><th>分类</th><th>动作</th><th>依据</th></tr></thead>
+          <tbody>
+            <tr v-for="(d,i) in audit" :key="i">
+              <td class="mono">{{ fmtTime(d.at) }}</td>
+              <td class="mono">{{ d.client_ip }}</td>
+              <td class="mono">{{ d.domain }}</td>
+              <td>{{ d.app || '-' }}</td>
+              <td>{{ d.category }}</td>
+              <td :style="d.action==='block'?'color:#f56c6c;font-weight:600;':'color:#67c23a;'">{{ d.action }}</td>
+              <td class="mono">{{ d.rule_id }}</td>
+            </tr>
+            <tr v-if="!audit.length"><td colspan="7" style="text-align:center;color:#909399;padding:24px;">暂无记录</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="nf-panel" v-show="tab==='policy'">
+        <div class="nf-tip">统一策略表: 主体(用户组/IP/MAC) × 客体(应用/分类/域名) × 时间段 → 动作。按优先级从小到大匹配, 命中即停。留空字段表示匹配全部。MAC 主体按 ARP 表自动识别客户端(10 秒缓存); 动作语义: allow 放行 / block 返回空应答 / audit 只记录 / redirect 返回 sinkhole 地址(A→0.0.0.0, AAAA→::)。</div>
+        <div class="nf-row" style="margin-top:12px;">
+          <button type="button" class="btn btn_blue rounded height26" @click="loadPolicy">重新载入</button>
+          <button type="button" class="btn btn_green rounded height26" @click="savePolicy">保存并生效</button>
+          <span style="font-size:11px;color:#909399;">JSON 编辑, 保存后自动热重载</span>
+        </div>
+        <textarea v-model="policyText" style="width:100%;" spellcheck="false"></textarea>
+        <div v-if="policyErr" style="font-size:12px;color:#f56c6c;margin-top:6px;">{{ policyErr }}</div>
+      </div>
+
+      <div class="nf-panel" v-show="tab==='probe'">
+        <div class="nf-tip">输入一个域名与客户端 IP, 预演六层流水线会给出什么裁决, 用来验证策略是否符合预期(不会真的发起请求)。</div>
+        <div class="nf-row" style="margin-top:12px;">
+          <label>客户端IP</label><input v-model="probeIP" placeholder="192.168.1.23" style="width:160px;">
+          <label>域名</label><input v-model="probeDomain" placeholder="v.douyin.com" style="width:220px;">
+          <label>目标IP</label><input v-model="probeDst" placeholder="可选" style="width:140px;">
+          <button type="button" class="btn btn_blue rounded height26" @click="probe">裁决预演</button>
+        </div>
+        <div v-if="probeResult" class="nf-pre">{{ probeResult }}</div>
+      </div>
+
+      <div class="nf-panel" v-show="tab==='lists'">
+        <div class="nf-tip">支持 AdGuard(||domain^)、hosts(0.0.0.0 domain)、纯域名三种格式, @@ 开头为例外白名单。可直接在这里新增/编辑列表文件, 保存后立即热重载生效。</div>
+        <div class="nf-row" style="margin-top:12px;">
+          <label>文件名</label><input v-model="listName" placeholder="ads.txt" style="width:150px;">
+          <span style="font-size:11px;color:#909399;">当前文件: {{ listFiles.join(', ') || '(无)' }}</span>
+        </div>
+        <textarea v-model="listBody" style="width:100%;" spellcheck="false" placeholder="||ads.example.com^&#10;||tracker.example^"></textarea>
+        <div class="nf-row" style="margin-top:8px;">
+          <button type="button" class="btn btn_green rounded height26" @click="saveList">保存并生效</button>
+          <button type="button" class="btn btn_default rounded height26" @click="delList">删除该文件</button>
+          <button type="button" class="btn btn_blue rounded height26" @click="loadLists">刷新</button>
+          <span style="font-size:12px;color:#909399;">生效域名 {{ listDomains.length }} 条</span>
+          <span v-if="listMsg" style="font-size:12px;" :style="listErr?'color:#f56c6c;':'color:#67c23a;'">{{ listMsg }}</span>
+        </div>
+        <div class="nf-pre">{{ listDomains.slice(0,200).join('\n') || '(空)' }}</div>
+      </div>
+
+      <div class="nf-panel" v-show="tab==='apps'">
+        <div class="nf-tip">应用特征库存于 app-signatures.json, 按域名/SNI/Host 后缀识别。可在文件里追加自定义特征(借鉴 OpenAppFilter 可自定义协议签名的思路); 与内置同名的应用会覆盖内置条目及其特征域名, 不再重复显示。</div>
+        <table class="nf-table" style="margin-top:12px;">
+          <thead><tr><th>应用</th><th>分类</th><th>特征域名</th></tr></thead>
+          <tbody><tr v-for="(a,i) in apps" :key="i"><td>{{ a.app }}</td><td>{{ a.category }}</td><td class="mono">{{ a.domains.join(', ') }}</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="nf-panel" v-show="tab==='threat'">
+        <div class="nf-tip">每行一个 IP 或 CIDR, 命中即拦截(含 DNS 应答里解析到的地址)。借鉴 CrowdSec 协同封禁与 Suricata IP 信誉表形态。保存后立即热重载, 断网不影响本地裁决; 订阅源可用「刷新订阅」从 feeds.conf 更新。</div>
+        <div class="nf-row" style="margin-top:12px;">
+          <label>文件名</label><input v-model="threatName" placeholder="feed.txt" style="width:150px;">
+          <span style="font-size:11px;color:#909399;">当前文件: {{ threatFiles.join(', ') || '(无)' }}</span>
+        </div>
+        <textarea v-model="threatBody" style="width:100%;" spellcheck="false" placeholder="203.0.113.0/24"></textarea>
+        <div class="nf-row" style="margin-top:8px;">
+          <button type="button" class="btn btn_green rounded height26" @click="saveThreat">保存并生效</button>
+          <button type="button" class="btn btn_default rounded height26" @click="delThreat">删除该文件</button>
+          <button type="button" class="btn btn_blue rounded height26" @click="loadThreat">刷新</button>
+          <button type="button" class="btn btn_default rounded height26" @click="refreshFeeds">刷新订阅</button>
+          <span style="font-size:12px;color:#909399;">生效 {{ threatIPs.length }} 条</span>
+          <span v-if="threatMsg" style="font-size:12px;" :style="threatErr?'color:#f56c6c;':'color:#67c23a;'">{{ threatMsg }}</span>
+        </div>
+        <div class="nf-pre">{{ threatIPs.join('\n') || '(空)' }}</div>
+      </div>
+
+      <div class="nf-panel" v-show="tab==='acl'">
+        <div class="nf-tip" style="border-left-color:#e6a23c;">下方是按探测到的后端渲染出的防火墙规则集(nftables / iptables-legacy 两者都给预览)。<strong>默认仅预览</strong>; 下发需二次确认(只 drop 明确列入的 IP/CIDR, 自带放行兜底, 不会切断网络); 可随时按自有表/自有链整链撤销。加固固件无 nft 二进制、内核无 nf_tables, 引擎会自动改用 iptables-legacy(只用内建 DROP/RETURN, 无需扩展 so)。域名级过滤走用户态 DNS, 不需要内核模块。<strong>停止防护或卸载插件会同时撤销已下发规则</strong>, 不留内核残留。通用五元组/MAC/端口级管控建议用官方「ACL规则」, 本页主要承载威胁情报 IP 的批量封禁。</div>
+        <div class="nf-row" style="margin-top:12px;">
+          <button type="button" class="btn btn_blue rounded height26" @click="loadACL">重新渲染</button>
+          <button type="button" class="btn btn_green rounded height26" @click="applyACL(true)">下发到内核</button>
+          <button type="button" class="btn btn_red rounded height26" @click="applyACL(false)">撤销下发</button>
+          <span style="font-size:12px;" :style="aclApplied?'color:#67c23a;':'color:#909399;'">当前状态: {{ aclApplied ? '已下发到内核' : '仅预览, 未下发' }}</span>
+          <span v-if="aclMsg" style="font-size:12px;" :style="aclErr?'color:#f56c6c;':'color:#67c23a;'">{{ aclMsg }}</span>
+        </div>
+        <div class="nf-pre">{{ aclText }}</div>
+      </div>
+
+      <div class="nf-panel" v-show="tab==='ports'">
+        <div class="nf-row">
+          <label>管理口</label><input v-model.number="apiPort" type="number" style="width:100px;">
+          <label>DNS口</label><input v-model.number="dnsPort" type="number" style="width:100px;">
+          <label>上游DNS</label><input v-model="upstream" style="width:160px;">
+        </div>
+        <div class="nf-row">
+          <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;">
+            <input type="checkbox" v-model="dnsEnable">启用 DNS 拦截(保存后由 service.sh 自动下发 LAN 53 → DNS 口重定向并撤销, 无需手工配规则)
+          </label>
+          <span style="font-size:11px;" :style="dnsRedirect?'color:#67c23a;':'color:#e6a23c;'">
+            重定向状态: {{ dnsRedirect ? '已下发' : (dnsEnable ? '未下发(检查 iptables 权限)' : '未启用') }}
+          </span>
+        </div>
+        <div class="nf-row"><button type="button" class="btn btn_green rounded height26" @click="savePorts">保存并重启</button>
+          <span style="font-size:11px;color:#909399;">写完立即重读再重启, 避免改端口不生效</span></div>
+      </div>
+
+      <!-- v1.2.0 防绕过 / 分类管控 -->
+      <div class="nf-panel" v-show="tab==='bypass'">
+        <div class="nf-tip">借鉴 GitHub 上成熟产品的「防绕过」能力: hagezi/dns-blocklists 的 DoH/VPN/Tor/Proxy Bypass 分类清单、oneoffdallas/dohservers 公共 DoH 服务器表、AdGuardHome 的强制安全搜索与封堵加密 DNS。本版内置一小段真实上游域名作开箱即用的种子, 完整清单(上万条)可用既有「刷新订阅」从 feeds.conf 拉取。两个开关默认全关, 首装不断网。</div>
+        <div class="nf-kpis" style="margin-top:12px;">
+          <div class="nf-kpi"><div class="n">{{ (bypassInfo.categories||{}).encrypted_dns || 0 }}</div><div class="l">加密 DNS 端点</div></div>
+          <div class="nf-kpi"><div class="n">{{ (bypassInfo.categories||{}).proxy_bypass || 0 }}</div><div class="l">VPN/代理/Tor</div></div>
+          <div class="nf-kpi"><div class="n">{{ safeSearchCount() }}</div><div class="l">安全搜索重写</div></div>
+          <div class="nf-kpi"><div class="n">{{ (controls.extra_bypass_domains||[]).length }}</div><div class="l">自定义域名</div></div>
+          <div class="nf-kpi"><div class="n">{{ aclBackend==='iptables-legacy'?'iptables':(aclBackend==='nftables'?'nft':'-') }}</div><div class="l">防火墙后端</div></div>
+        </div>
+        <span class="nf-section" style="margin-top:16px;">管控开关</span>
+        <div class="nf-row">
+          <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;">
+            <input type="checkbox" v-model="controls.block_bypass">封堵加密 DNS / VPN / 代理 / Tor 绕过(bypass 层拦截)
+          </label>
+          <label class="el-checkbox" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#606266;">
+            <input type="checkbox" v-model="controls.safe_search">强制安全搜索(DNS CNAME 重写)
+          </label>
+        </div>
+        <div class="nf-row" style="margin-top:8px;">
+          <button type="button" class="btn btn_green rounded height26" @click="saveControls">保存并热重载</button>
+          <button type="button" class="btn btn_blue rounded height26" @click="loadBypass">重新读取</button>
+          <span v-if="bypassMsg" style="font-size:12px;" :style="bypassErr?'color:#f56c6c;':'color:#67c23a;'">{{ bypassMsg }}</span>
+        </div>
+        <div class="nf-row" style="margin-top:8px;"><label style="min-width:130px;">自定义防绕过域名(每行一个)</label></div>
+        <textarea v-model="bypassExtraText" style="width:100%;" spellcheck="false" placeholder="myvpn.example.com&#10;internal-doh.example.net"></textarea>
+        <div class="nf-tip" style="margin-top:8px;">域名支持子域后缀匹配, 大小写与末尾点自动归一化; 只允许小写字母/数字/点/连字符, 非法域名保存时会被拒绝(不会静默丢弃)。</div>
+        <span class="nf-section" style="margin-top:16px;">内置分类与上游清单</span>
+        <table class="nf-table" style="margin-top:8px;">
+          <thead><tr><th>域名</th><th>分类</th><th>标签</th></tr></thead>
+          <tbody><tr v-for="(e,i) in (bypassInfo.entries||[]).slice(0,60)" :key="i">
+            <td class="mono">{{ e.domain }}</td><td>{{ e.category }}</td><td>{{ e.label }}</td>
+          </tr></tbody>
+        </table>
+        <div class="nf-pre">{{ fmtLists() }}</div>
+        <div class="nf-tip" style="margin-top:8px;border-left-color:#e6a23c;">加固固件无 nft 二进制、内核无 nf_tables 子系统, 防火墙规则已改为自动探测后端并走 iptables-legacy(只用内建 DROP/RETURN, 无需任何 libxt 扩展)。封堵出站 853(DoT/DoQ) 属于端口层动作, 需在设备防火墙另行配置, 本版不自动下发以免断网。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+var app = new Vue({
+  el: '#nf-app',
+  data: {
+    status:0, autostart:0, apiUp:0, version:'-', total:0, blocked:0, rules:0, lists:0, threat:0,
+    dnsConflict:'', aclApplied:0,
+    tab:'audit', audit:[], policyText:'[]', policyErr:'', policyRev:0, apps:[], listDomains:[], threatIPs:[],
+    aclText:'', aclMsg:'', aclErr:false, listFiles:[], threatFiles:[],
+    listName:'ads.txt', listBody:'', listMsg:'', listErr:false,
+    threatName:'feed.txt', threatBody:'', threatMsg:'', threatErr:false,
+    probeIP:'192.168.1.23', probeDomain:'v.douyin.com', probeDst:'', probeResult:'',
+    apiPort:18111, dnsPort:18110, upstream:'223.5.5.5:53', dnsEnable:false, dnsRedirect:0, loading:false,
+    controls:{safe_search:false, block_bypass:false, extra_bypass_domains:[]},
+    bypassInfo:{categories:{}, entries:[], safe_search_targets:{}, upstream_lists:{}},
+    bypassExtraText:'', bypassMsg:'', bypassErr:false, aclBackend:'-'
+  },
+  mounted(){ this.loadStatus(); this.loadAudit(); this.loadBypass(); this.timer=setInterval(()=>this.loadStatus(), 15000); },
+  beforeDestroy(){ clearInterval(this.timer); },
+  methods: {
+    // [plugin-proxy] 优先同源前缀(固件 /plugin_proxy/netfence/ 带登录态),
+    // 旧固件回退直连引擎端口; 页面自身是 iframe, 直连 http 可能被混合内容拦, 故仅作兜底。
+    apiBase(){
+      return '/plugin_proxy/netfence';
+    },
+    api(path, opt){
+      var base = this.apiBase();
+      return fetch(base + path, opt).catch(()=>{
+        return fetch('http://' + window.location.hostname + ':' + this.apiPort + path, opt);
+      });
+    },
+    call(action, param, cb){
+      var self=this;
+      AjaxPost('/Action/call', {func_name:'plugin_netfence', action:action, param:param||{}}, function(res){
+        cb && cb(res, self);
+      });
+    },
+    loadStatus(){
+      var self=this;
+      this.call('show', {TYPE:'data'}, function(res){
+        var d = (res && (res.Data || res.results)) || {};
+        self.status = d.status||0; self.autostart = d.autostart||0; self.apiUp = d.apiUp||0;
+        self.version = d.version || '-'; self.total = d.total||0; self.blocked = d.blocked||0;
+        self.rules = d.rules||0; self.lists = d.lists||0; self.threat = d.threat||0;
+        if (d.apiPort) self.apiPort = d.apiPort;
+        if (d.dnsPort) self.dnsPort = d.dnsPort;
+        self.dnsEnable = d.dnsEnable === 1;
+        self.dnsRedirect = d.dnsRedirect || 0;
+        self.dnsConflict = d.dnsConflict || '';
+        self.aclApplied = d.aclApplied || 0;
+      });
+    },
+    startEngine(){ var s=this; this.call('start',{},function(){ setTimeout(()=>s.loadStatus(),600); }); },
+    stopEngine(){ var s=this; this.call('stop',{},function(){ setTimeout(()=>s.loadStatus(),600); }); },
+    doReload(){ var s=this; this.call('reload',{},function(){ setTimeout(()=>s.loadStatus(),400); });
+                this.api('/api/reload',{method:'POST'}).catch(()=>{}); },
+    setAuto(e){ var v=e.target.checked?1:0; var s=this; this.call('set_auto_start',{enabled:v},function(){ s.loadStatus(); }); },
+    savePorts(){
+      var s=this;
+      this.call('set_ports',{apiPort:this.apiPort,dnsPort:this.dnsPort,upstream:this.upstream,dnsEnable:this.dnsEnable?1:0},
+        function(){ setTimeout(()=>s.loadStatus(),900); });
+    },
+    loadAudit(){
+      var s=this;
+      this.api('/api/audit?limit=100').then(r=>r.json()).then(d=>{ s.audit = Array.isArray(d)?d:[]; }).catch(()=>{ s.audit=[]; });
+    },
+    loadPolicy(){
+      var s=this;
+      this.api('/api/policy').then(r=>{
+        s.policyRev = parseInt(r.headers.get('X-Policy-Rev')||'0',10) || 0;
+        return r.json();
+      }).then(d=>{ s.policyText = JSON.stringify(d,null,2); s.policyErr=''; }).catch(e=>{ s.policyErr='读取失败: '+e; });
+    },
+    savePolicy(){
+      var s=this, parsed;
+      try { parsed = JSON.parse(this.policyText); } catch(e){ this.policyErr='JSON 语法错误: '+e.message; return; }
+      if (!Array.isArray(parsed)) { this.policyErr='策略必须是数组'; return; }
+      // [D11] 带版本号提交, 落后于服务端时返回 409, 不静默覆盖手工改动
+      this.api('/api/policy',{method:'PUT',headers:{'Content-Type':'application/json','X-Policy-Rev':String(this.policyRev)},body:JSON.stringify(parsed)})
+        .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status+(r.status===409?'(策略版本冲突, 请重新载入)':''));
+                   s.policyRev = parseInt(r.headers.get('X-Policy-Rev')||s.policyRev,10)||s.policyRev;
+                   s.policyErr=''; s.loadStatus(); })
+        .catch(e=>{ s.policyErr='保存失败: '+e; });
+    },
+    probe(){
+      var s=this;
+      // [D6] 服务端强制 dry_run, 预演不写行为审计
+      this.api('/api/decide',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({client_ip:this.probeIP,domain:this.probeDomain,dst_ip:this.probeDst,dry_run:true})})
+        .then(r=>r.json()).then(d=>{ s.probeResult = JSON.stringify(d,null,2); }).catch(e=>{ s.probeResult='请求失败: '+e; });
+    },
+    loadLists(){
+      var s=this;
+      this.api('/api/lists').then(r=>r.json()).then(d=>{ s.listDomains = d.domains||[]; s.listFiles = d.files||[]; }).catch(()=>{ s.listDomains=[]; });
+    },
+    saveList(){
+      var s=this;
+      this.api('/api/lists',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({name:this.listName,body:this.listBody})})
+        .then(async r=>{ var d=await r.json(); if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+                         s.listMsg='已保存并生效: '+(d.entries||0)+' 条'; s.listErr=false; s.loadLists(); s.loadStatus(); })
+        .catch(e=>{ s.listMsg='保存失败: '+e.message; s.listErr=true; });
+    },
+    delList(){
+      var s=this;
+      this.api('/api/lists?name='+encodeURIComponent(this.listName),{method:'DELETE'})
+        .then(async r=>{ var d=await r.json(); if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+                         s.listMsg='已删除'; s.listErr=false; s.loadLists(); s.loadStatus(); })
+        .catch(e=>{ s.listMsg='删除失败: '+e.message; s.listErr=true; });
+    },
+    loadApps(){
+      var s=this;
+      this.api('/api/apps').then(r=>r.json()).then(d=>{ s.apps = Array.isArray(d)?d:[]; }).catch(()=>{ s.apps=[]; });
+    },
+    loadThreat(){
+      var s=this;
+      this.api('/api/threat').then(r=>r.json()).then(d=>{ s.threatIPs = d.ips||[]; s.threatFiles = d.files||[]; }).catch(()=>{ s.threatIPs=[]; });
+    },
+    saveThreat(){
+      var s=this;
+      this.api('/api/threat',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({name:this.threatName,body:this.threatBody})})
+        .then(async r=>{ var d=await r.json(); if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+                         s.threatMsg='已保存并生效: '+(d.ips||0)+' 条'; s.threatErr=false; s.loadThreat(); s.loadStatus(); })
+        .catch(e=>{ s.threatMsg='保存失败: '+e.message; s.threatErr=true; });
+    },
+    delThreat(){
+      var s=this;
+      this.api('/api/threat?name='+encodeURIComponent(this.threatName),{method:'DELETE'})
+        .then(async r=>{ var d=await r.json(); if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+                         s.threatMsg='已删除'; s.threatErr=false; s.loadThreat(); s.loadStatus(); })
+        .catch(e=>{ s.threatMsg='删除失败: '+e.message; s.threatErr=true; });
+    },
+    refreshFeeds(){
+      var s=this;
+      this.api('/api/reload',{method:'POST'}).catch(()=>{});
+      s.threatMsg='已触发订阅刷新(见服务日志)'; s.threatErr=false;
+      this.call('refresh_feeds',{},function(){ setTimeout(()=>{ s.loadThreat(); s.loadLists(); },1200); });
+    },
+    loadACL(){
+      var s=this;
+      this.api('/api/acl?format=text').then(r=>r.text()).then(t=>{ s.aclText = t; }).catch(e=>{ s.aclText='渲染失败: '+e; });
+    },
+    applyACL(on){
+      var s=this;
+      var opt = on
+        ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})}
+        : {method:'DELETE'};
+      this.api('/api/acl/apply',opt)
+        .then(async r=>{ var d=await r.json(); if(!r.ok || d.ok===false) throw new Error(d.error||('HTTP '+r.status));
+                         s.aclMsg = on ? '已下发到内核' : '已撤销下发'; s.aclErr=false; s.loadACL(); })
+        .catch(e=>{ s.aclMsg=(on?'下发':'撤销')+'失败: '+e.message+' (检查后端探测与 iptables 权限)'; s.aclErr=true; });
+    },
+    clearAudit(){
+      var s=this;
+      this.api('/api/audit',{method:'DELETE'}).then(()=>s.loadAudit()).catch(()=>{});
+    },
+    // ---- v1.2.0 防绕过 / 分类管控 ----
+    loadBypass(){
+      var s=this;
+      this.api('/api/bypass').then(r=>r.json()).then(d=>{
+        s.bypassInfo = d || {};
+        var c = (d && d.controls) || {};
+        s.controls = {safe_search:!!c.safe_search, block_bypass:!!c.block_bypass,
+                      extra_bypass_domains:c.extra_bypass_domains||[]};
+        s.bypassExtraText = (s.controls.extra_bypass_domains||[]).join('\n');
+        s.bypassMsg=''; s.bypassErr=false;
+      }).catch(e=>{ s.bypassMsg='读取失败: '+e; s.bypassErr=true; });
+      this.api('/api/acl').then(r=>r.json()).then(d=>{ s.aclBackend=(d&&d.backend)||'-'; }).catch(()=>{});
+    },
+    saveControls(){
+      var s=this;
+      var extras = (this.bypassExtraText||'').split('\n').map(function(x){return x.trim();}).filter(Boolean);
+      var body = {safe_search:!!this.controls.safe_search, block_bypass:!!this.controls.block_bypass,
+                  extra_bypass_domains:extras};
+      this.api('/api/controls',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+        .then(async r=>{
+          var t=await r.text(), d={}; try{ d=JSON.parse(t); }catch(e){}
+          if(!r.ok) throw new Error(d.error || t || ('HTTP '+r.status));
+          s.bypassMsg='已保存并热重载'; s.bypassErr=false; s.loadBypass(); s.loadStatus();
+        })
+        .catch(e=>{ s.bypassMsg='保存失败: '+e.message; s.bypassErr=true; });
+    },
+    safeSearchCount(){
+      var t=this.bypassInfo.safe_search_targets||{}, n=0;
+      for(var k in t){ if(Object.prototype.hasOwnProperty.call(t,k)) n++; }
+      return n;
+    },
+    fmtLists(){
+      var l=this.bypassInfo.upstream_lists||{}, a=[];
+      for(var k in l){ if(Object.prototype.hasOwnProperty.call(l,k)) a.push(k+' = '+l[k]); }
+      return a.length ? a.join('\n') : '(无)';
+    },
+    fmtTime(t){ if(!t) return '-'; try { return new Date(t).toLocaleString('zh-CN',{hour12:false}); } catch(e){ return t; } }
+  }
+});
+</script>
+</body>
+</html>

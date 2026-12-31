@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TVBox 聚合</title>
+<script src="../../static/js/vue.js"></script>
+<script src="../../static/js/plugin.js"></script>
+<script src="../../static/js/element.js"></script>
+<link rel="stylesheet" href="../../static/css/plugin.css">
+<link rel="stylesheet" href="../../static/css/element.css">
+<style>
+:root{
+  --tv-bg:#fff;--tv-line:#e5eaf1;--tv-soft:#f4f7fb;
+  --tv-ink:#1f2733;--tv-sub:#576273;--tv-mute:#8a95a6;
+  --tv-primary:#2f6fed;--tv-primary-soft:#eef4ff;--tv-ok:#2e9e5b;
+  --tv-warn:#c98218;--tv-bad:#d94a4a;--tv-r:8px;
+}
+*{box-sizing:border-box;}
+html,body{overflow:auto!important;height:auto!important;}
+body{background:#fff!important;padding:0!important;margin:0!important;color:var(--tv-ink);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:13px;line-height:1.6;}
+#tv-app>.tv-card{background:#fff;border:0!important;border-radius:0!important;
+  box-shadow:none!important;padding:20px 22px 28px;margin:0!important;max-width:1440px;}
+.tv-header{display:flex;justify-content:space-between;align-items:center;gap:18px;
+  flex-wrap:wrap;padding-bottom:16px;border-bottom:1px solid var(--tv-line);}
+.tv-header b{font-size:19px;font-weight:700;letter-spacing:.3px;color:var(--tv-ink);}
+.tv-header .sub{display:block;font-size:12px;color:var(--tv-mute);margin-top:4px;}
+.tv-status{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;}
+.tv-tag{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;
+  font-size:12px;border:1px solid var(--tv-line);background:var(--tv-soft);color:var(--tv-sub);white-space:nowrap;}
+.tv-tag.ok{background:#e9f7ef;border-color:#bfe6cd;color:var(--tv-ok);}
+.tv-tag.bad{background:#fdecec;border-color:#f3c4c4;color:var(--tv-bad);}
+.tv-tag.warn{background:#fff6e6;border-color:#f0d9ae;color:var(--tv-warn);}
+.tv-tag.active{background:var(--tv-primary-soft);border-color:#b9cdf5;color:var(--tv-primary);font-weight:600;}
+.tv-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px;}
+#tv-app .btn{height:32px!important;line-height:30px;padding:0 14px!important;margin:0!important;
+  border-radius:7px!important;font-size:12px;white-space:nowrap;transition:background .15s,color .15s;cursor:pointer;}
+#tv-app .btn_default{background:#fff;border:1px solid #d7dee8;color:var(--tv-sub);}
+#tv-app .btn_default:hover{background:var(--tv-primary-soft);border-color:#b9cdf5;color:var(--tv-primary);}
+#tv-app .btn_green{background:var(--tv-ok);border-color:var(--tv-ok);color:#fff;}
+#tv-app .btn_red{background:var(--tv-bad);border-color:var(--tv-bad);color:#fff;}
+#tv-app .btn_blue{background:var(--tv-primary);border-color:var(--tv-primary);color:#fff;}
+#tv-app .btn_green:hover,#tv-app .btn_red:hover,#tv-app .btn_blue:hover{filter:brightness(.94);}
+#tv-app .btn:disabled{opacity:.45;cursor:not-allowed;filter:none;}
+.tv-actions-hint{flex-basis:100%;order:9;margin-top:6px!important;
+  font-size:12px!important;color:var(--tv-sub)!important;line-height:1.75;
+  background:var(--tv-soft);border:1px solid var(--tv-line);border-left:3px solid var(--tv-primary);
+  border-radius:6px;padding:9px 13px;white-space:normal;overflow:visible;text-overflow:clip;max-height:none;}
+/* 入口地址卡 */
+.tv-entry{margin-top:18px;border:1px solid #d6e3fb;background:linear-gradient(180deg,#f6f9ff 0%,#eef4ff 100%);
+  border-radius:10px;padding:14px 16px;}
+.tv-entry-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;font-weight:700;color:var(--tv-ink);}
+.tv-entry-head .tv-entry-badge{font-size:11px;font-weight:600;color:var(--tv-primary);background:#fff;border:1px solid #c6d8fa;
+  border-radius:999px;padding:1px 9px;}
+.tv-urlrow{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap;}
+.tv-urlrow code{flex:1 1 320px;min-width:0;display:block;background:#fff;border:1px solid #c6d8fa;border-radius:7px;
+  padding:9px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;color:#173a8a;
+  white-space:nowrap;overflow-x:auto;word-break:normal;}
+.tv-entry-tip{margin-top:10px;font-size:12px;color:var(--tv-sub);line-height:1.75;}
+.tv-entry-tip b{color:var(--tv-ink);}
+/* KPI */
+.tv-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px;}
+.tv-kpi{min-width:0;background:var(--tv-soft);border:1px solid var(--tv-line);border-radius:var(--tv-r);padding:12px 14px;}
+.tv-kpi .k{font-size:11px;color:var(--tv-mute);display:flex;align-items:center;gap:6px;}
+.tv-kpi .v{font-size:16px;font-weight:700;line-height:1.35;margin-top:4px;color:var(--tv-ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.tv-kpi .s{font-size:11px;color:var(--tv-sub);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.tv-kpi .v.ok{color:var(--tv-ok);}
+.tv-kpi .v.bad{color:var(--tv-bad);}
+/* 分区 */
+.tv-section{display:flex;align-items:center;gap:10px;margin:24px 0 12px;
+  font-size:15px;font-weight:700;color:var(--tv-ink);letter-spacing:.3px;}
+.tv-section::before{content:'';width:3px;height:16px;background:var(--tv-primary);border-radius:2px;}
+.tv-section::after{content:'';flex:1;height:1px;background:var(--tv-line);}
+.tv-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;
+  padding:4px;background:var(--tv-soft);border:1px solid var(--tv-line);border-radius:9px;}
+.tv-tab{padding:9px 6px;font-size:12px;color:var(--tv-sub);cursor:pointer;user-select:none;
+  text-align:center;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .15s,color .15s;}
+.tv-tab:hover{color:var(--tv-primary);}
+.tv-tab.on{color:#fff;background:var(--tv-primary);font-weight:600;}
+.tv-tab .cnt{opacity:.85;font-size:11px;margin-left:3px;}
+.tv-panel{border:1px solid var(--tv-line);border-radius:0 0 var(--tv-r) var(--tv-r);
+  padding:14px 16px 16px;background:#fff;margin-top:10px;}
+.tv-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;}
+.tv-toolbar input[type=text]{height:32px;border:1px solid #d7dee8;border-radius:7px;padding:0 10px;
+  font-size:12px;width:240px;max-width:100%;outline:none;color:var(--tv-ink);background:#fff;}
+.tv-toolbar input[type=text]:focus{border-color:var(--tv-primary);box-shadow:0 0 0 3px rgba(47,111,237,.12);}
+.tv-chips{display:flex;gap:6px;flex-wrap:wrap;}
+.tv-chip{border:1px solid #d7dee8;border-radius:999px;padding:3px 11px;cursor:pointer;font-size:12px;
+  background:#fff;color:var(--tv-sub);transition:background .15s,color .15s;user-select:none;}
+.tv-chip:hover{border-color:#b9cdf5;color:var(--tv-primary);}
+.tv-chip.on{background:var(--tv-primary);border-color:var(--tv-primary);color:#fff;font-weight:600;}
+.tv-count{margin-left:auto;font-size:11px;color:var(--tv-mute);}
+.tv-tablewrap{overflow-x:auto;border:1px solid var(--tv-line);border-radius:8px;}
+.tv-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;background:#fff;min-width:720px;}
+.tv-table th,.tv-table td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--tv-line);vertical-align:middle;}
+.tv-table th{color:var(--tv-mute);font-weight:600;background:var(--tv-soft);font-size:11px;letter-spacing:.3px;white-space:nowrap;}
+.tv-table tbody tr:last-child td{border-bottom:none;}
+.tv-table tbody tr:hover{background:#f8fafc;}
+.tv-table tbody tr.is-active{background:#f2f7ff;}
+.tv-table td.name{max-width:340px;}
+.tv-table td.name .nm{display:block;color:var(--tv-ink);font-weight:600;word-break:break-all;}
+.tv-table td.name .sub{display:block;color:var(--tv-mute);font-size:11px;margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:330px;}
+.tv-table td.num{font-variant-numeric:tabular-nums;white-space:nowrap;}
+.tv-table td.grp{color:var(--tv-sub);white-space:nowrap;}
+.tv-badge{display:inline-block;font-size:10px;line-height:16px;padding:0 6px;border-radius:4px;margin-right:5px;
+  vertical-align:1px;}
+.tv-badge.cur{background:var(--tv-primary);color:#fff;}
+.tv-badge.multi{background:#fff3d6;color:#9a6a13;border:1px solid #f0d9ae;}
+.tv-badge.child{background:#eef1f7;color:#5a6a85;}
+.tv-badge.live{background:#e9f7ef;color:var(--tv-ok);border:1px solid #bfe6cd;}
+.tv-empty{padding:28px 12px;text-align:center;color:var(--tv-mute);font-size:12px;border:1px dashed var(--tv-line);border-radius:8px;}
+.tv-pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px;flex-wrap:wrap;}
+.tv-pager .info{font-size:11px;color:var(--tv-mute);margin-right:auto;}
+.tv-pager button{height:28px;line-height:26px;padding:0 11px;border-radius:6px;border:1px solid #d7dee8;
+  background:#fff;color:var(--tv-sub);font-size:12px;cursor:pointer;}
+.tv-pager button:hover:not(:disabled){border-color:#b9cdf5;color:var(--tv-primary);}
+.tv-pager button:disabled{opacity:.4;cursor:not-allowed;}
+/* 通用块 */
+.tv-tip{background:var(--tv-primary-soft);border:1px solid #dbe6fb;border-left:3px solid var(--tv-primary);
+  border-radius:6px;padding:10px 13px;font-size:12px;color:var(--tv-sub);line-height:1.8;margin:0 0 12px;}
+.tv-tip.warn{background:#fff8ec;border-color:#f0d9ae;border-left-color:var(--tv-warn);color:#8a5d12;}
+.tv-tip.bad{background:#fdecec;border-color:#f3c4c4;border-left-color:var(--tv-bad);color:var(--tv-bad);}
+.tv-tip code{background:#e3ecfb;padding:1px 4px;border-radius:3px;font-family:ui-monospace,Menlo,Consolas,monospace;}
+.tv-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px;}
+.tv-row>label:not(.tv-check){min-width:96px;font-size:12px;color:var(--tv-sub);font-weight:600;}
+.tv-row select{height:32px;border:1px solid #d7dee8;border-radius:7px;padding:0 10px;font-size:12px;min-width:140px;
+  background:#fff;color:var(--tv-ink);outline:none;}
+.tv-check{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--tv-sub);cursor:pointer;user-select:none;}
+.tv-hint{font-size:11px;color:var(--tv-mute);}
+.tv-pre{background:#1c2430;color:#dbe4ef;border-radius:8px;padding:13px 15px;font-family:ui-monospace,Menlo,Consolas,monospace;
+  font-size:11.5px;line-height:1.65;white-space:pre-wrap;word-break:break-all;max-height:280px;overflow:auto;margin-top:8px;}
+.tv-msg{margin-top:10px;padding:9px 12px;border-radius:6px;font-size:12px;display:none;border:1px solid var(--tv-line);}
+.tv-msg.ok{display:block;background:#e9f7ef;border-color:#bfe6cd;color:var(--tv-ok);}
+.tv-msg.err{display:block;background:#fdecec;border-color:#f3c4c4;color:var(--tv-bad);}
+.tv-progress{margin-top:10px;font-size:12px;color:var(--tv-sub);}
+.tv-progress .bar{height:6px;background:var(--tv-soft);border-radius:999px;overflow:hidden;margin-top:6px;border:1px solid var(--tv-line);}
+.tv-progress .bar>i{display:block;height:100%;background:var(--tv-primary);border-radius:999px;transition:width .3s;}
+#tv-app ::-webkit-scrollbar{width:8px;height:8px;}
+#tv-app ::-webkit-scrollbar-thumb{background:#c8d0dc;border-radius:8px;}
+@media (max-width:1180px){.tv-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media (max-width:820px){
+  #tv-app>.tv-card{padding:16px 14px 24px;}
+  .tv-header{flex-direction:column;align-items:flex-start;}
+  .tv-status{justify-content:flex-start;}
+  .tv-tabs{display:flex;overflow-x:auto;flex-wrap:nowrap;padding:4px;}
+  .tv-tab{flex:0 0 auto;padding:9px 14px;}
+  .tv-row>label:not(.tv-check){min-width:100%;}
+  .tv-toolbar input[type=text]{flex:1 1 100%;width:auto;}
+}
+</style>
+</head>
+<body>
+<div id="tv-app">
+  <div class="tv-card">
+    <div class="tv-header">
+      <div>
+        <b>TVBox 聚合</b>
+        <span class="sub">一个入口地址 · 点播仓库与直播源在后台切换 · 不用把全量地址塞进 TVBox</span>
+      </div>
+      <div class="tv-status">
+        <span class="tv-tag" :class="procStatus===1?'ok':'bad'">{{ procStatus===1?'服务运行中':'服务已停止' }}</span>
+        <span class="tv-tag">v{{ st.version||procVersion||'-' }}</span>
+        <span class="tv-tag" :class="apiUp?'ok':'bad'">{{ apiUp?'引擎在线':(procStatus===1?'引擎异常':'引擎离线') }}</span>
+        <span class="tv-tag" v-if="st.refreshing" >刷新中…</span>
+      </div>
+    </div>
+
+    <div class="tv-actions">
+      <button v-if="procStatus!==1" type="button" class="btn btn_green rounded height26" @click="ctl(true)" :disabled="busy" data-testid="tv-start">启动服务</button>
+      <button v-else type="button" class="btn btn_red rounded height26" @click="ctl(false)" :disabled="busy" data-testid="tv-stop">停止服务</button>
+      <button type="button" class="btn btn_default rounded height26" @click="loadAll" data-testid="tv-refresh-ui">刷新状态</button>
+      <button type="button" class="btn btn_blue rounded height26" @click="refreshNow" :disabled="busy||!apiUp||refreshing" data-testid="tv-refresh-src">{{ refreshing ? '正在刷新源目录…' : '立即刷新源目录' }}</button>
+      <label class="tv-check"><input type="checkbox" :checked="autostart===1" @change="setAuto" :disabled="busy" data-testid="tv-autostart">开机自启</label>
+      <div class="tv-actions-hint">
+        顶部按钮管理插件进程与源目录刷新。<b>源目录</b>会自动收录并检测 tvbox.clbug.com 与 iptv.clbug.com 上的点播仓库、直播源（多仓自动展开子源），默认每 12 小时刷新一次；
+        检测结果只作可用性参考，失效源不会出现在可切换列表中。
+      </div>
+    </div>
+
+    <div class="tv-entry">
+      <div class="tv-entry-head">
+        TVBox 唯一入口地址
+        <span class="tv-entry-badge">复制后填入 TVBox / FongMi 的配置地址</span>
+      </div>
+      <div class="tv-urlrow">
+        <code data-testid="tv-config-url">{{ configUrl || '服务启动后显示' }}</code>
+        <button type="button" class="btn btn_blue rounded height26" @click="copyUrl" :disabled="!configUrl" data-testid="tv-copy">复制地址</button>
+      </div>
+      <div class="tv-entry-tip">
+        手机、电视盒子需与路由器处于<b>同一局域网</b>，且本插件服务处于运行状态。
+        <b>切换点播源</b>后，在 TVBox 里重新加载配置（或重启应用）即可生效；<b>切换直播源</b>后在直播页重新进入即生效。
+        也可把该地址换成 <code>/tvbox/live.m3u</code> 单独当直播源使用。
+      </div>
+    </div>
+
+    <div class="tv-kpis">
+      <div class="tv-kpi">
+        <div class="k">当前生效 · 点播源</div>
+        <div class="v" :class="activeVod&&activeVod.status==='ok'?'ok':'bad'" :title="activeVod?activeVod.name:''">{{ activeVod ? activeVod.name : '未选择' }}</div>
+        <div class="s">{{ activeVod ? (activeVod.status==='ok' ? (activeVod.sites||0)+' 个站点 · '+ (activeVod.latencyMs||0) +'ms' : '当前不可用') : '请在「点播源」标签中选择' }}</div>
+      </div>
+      <div class="tv-kpi">
+        <div class="k">当前生效 · 直播源</div>
+        <div class="v" :class="activeLive&&activeLive.status==='ok'?'ok':'bad'" :title="activeLive?activeLive.name:''">{{ activeLive ? activeLive.name : '未选择' }}</div>
+        <div class="s">{{ activeLive ? (activeLive.status==='ok' ? (activeLive.channels||0)+' 个频道 · '+ (activeLive.latencyMs||0) +'ms' : '当前不可用') : '请在「直播源」标签中选择' }}</div>
+      </div>
+      <div class="tv-kpi">
+        <div class="k">可用点播仓库</div>
+        <div class="v">{{ counts.vodOk||0 }} <span style="font-size:12px;font-weight:400;color:var(--tv-mute)">/ {{ counts.vodTotal||0 }}</span></div>
+        <div class="s">共检测 {{ counts.vodTotal||0 }} 条，可用 {{ counts.vodOk||0 }} 条</div>
+      </div>
+      <div class="tv-kpi">
+        <div class="k">可用直播源</div>
+        <div class="v">{{ counts.liveOk||0 }} <span style="font-size:12px;font-weight:400;color:var(--tv-mute)">/ {{ counts.liveTotal||0 }}</span></div>
+        <div class="s">共检测 {{ counts.liveTotal||0 }} 条，可用 {{ counts.liveOk||0 }} 条</div>
+      </div>
+    </div>
+
+    <div class="tv-progress" v-if="refreshing">
+      {{ progress.message||'正在刷新源目录…' }}（{{ progress.done||0 }} / {{ progress.total||0 }}）
+      <div class="bar"><i :style="{width: barWidth}"></i></div>
+    </div>
+    <div class="tv-msg" :class="msgType" v-if="msg">{{ msg }}</div>
+
+    <div class="tv-section">源目录与切换</div>
+    <div class="tv-tabs">
+      <div class="tv-tab" :class="{on:tab==='vod'}" @click="openTab('vod')">点播源<span class="cnt">{{ (st.counts&&st.counts.vodTotal)||0 }}</span></div>
+      <div class="tv-tab" :class="{on:tab==='live'}" @click="openTab('live')">直播源<span class="cnt">{{ (st.counts&&st.counts.liveTotal)||0 }}</span></div>
+      <div class="tv-tab" :class="{on:tab==='unknown'}" @click="openTab('unknown')">失效/未识别<span class="cnt">{{ unknownTotal }}</span></div>
+      <div class="tv-tab" :class="{on:tab==='settings'}" @click="openTab('settings')">同步设置</div>
+    </div>
+
+    <!-- 点播源 -->
+    <div class="tv-panel" v-show="tab==='vod'">
+      <div class="tv-tip">
+        每个<b>点播仓库</b>即一条 TVBox 配置地址（含站点列表/spider）。选择后 TVBox 的入口地址会把当前选中的仓库配置作为 <code>sites</code> 输出，其余仓库仍留在后台随时切换。
+        标「多仓」的是仓库聚合入口，会自动展开其下子源，请选择具体子源。
+      </div>
+      <div class="tv-toolbar">
+        <input type="text" v-model.trim="q" placeholder="搜索名称 / 分组 / 地址" data-testid="tv-q">
+        <div class="tv-chips">
+          <span class="tv-chip" :class="{on:stFilter==='ok'}" @click="stFilter='ok'">可用</span>
+          <span class="tv-chip" :class="{on:stFilter==='all'}" @click="stFilter='all'">全部</span>
+        </div>
+        <span class="tv-count">匹配 {{ vodFiltered.length }} 条 · 每页 {{ pageSize }} 条</span>
+      </div>
+      <div class="tv-tablewrap" v-if="vodFiltered.length">
+        <table class="tv-table">
+          <thead><tr><th style="width:42%">名称</th><th>分组</th><th>规模</th><th>延迟</th><th>状态</th><th style="width:112px">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="s in vodPage" :key="s.id" :class="{ 'is-active': s.id===activeVodId }">
+              <td class="name">
+                <span class="nm">
+                  <span class="tv-badge cur" v-if="s.id===activeVodId">当前</span>
+                  <span class="tv-badge multi" v-if="s.repoCount>0 && !(s.sites>0)">多仓</span>
+                  <span class="tv-badge child" v-if="s.parentId">子源</span>
+                  {{ s.name }}
+                </span>
+                <span class="sub" :title="s.url">{{ s.url }}</span>
+              </td>
+              <td class="grp">{{ s.group }}</td>
+              <td class="num">{{ s.sites>0 ? s.sites+' 站' : (s.repoCount>0 ? s.repoCount+' 仓' : '-') }}</td>
+              <td class="num">{{ s.latencyMs||0 }}ms</td>
+              <td>
+                <span class="tv-tag" :class="s.status==='ok'?'ok':'bad'">{{ s.status==='ok'?'可用':'失效' }}</span>
+              </td>
+              <td>
+                <span v-if="s.repoCount>0 && !(s.sites>0)" class="tv-hint">多仓入口</span>
+                <button v-else-if="s.status==='ok' && s.id!==activeVodId" type="button" class="btn btn_blue rounded height26" @click="select('vod',s)" :disabled="busy">设为当前</button>
+                <span v-else-if="s.id===activeVodId" class="tv-tag active">使用中</span>
+                <span v-else class="tv-hint">不可用</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tv-empty" v-else>没有匹配的点播源，试试清空搜索条件或点「立即刷新源目录」。</div>
+      <div class="tv-pager" v-if="vodFiltered.length>pageSize">
+        <span class="info">第 {{ page }} / {{ vodPageCount }} 页</span>
+        <button type="button" @click="page=Math.max(1,page-1)" :disabled="page<=1">上一页</button>
+        <button type="button" @click="page=Math.min(vodPageCount,page+1)" :disabled="page>=vodPageCount">下一页</button>
+      </div>
+    </div>
+
+    <!-- 直播源 -->
+    <div class="tv-panel" v-show="tab==='live'">
+      <div class="tv-tip">
+        每个<b>直播源</b>即一份 M3U/TXT 播放列表（含 iptv.clbug.com 的 IPv4/IPv6/FM/国际频道分类，以及 clbug 页面上的直播地址）。
+        选择后入口配置里的 <code>lives</code> 指向内置代理 <code>/tvbox/live.m3u</code>，TVBox 每次进入直播页都会取到当前选中的那份列表。
+      </div>
+      <div class="tv-toolbar">
+        <input type="text" v-model.trim="q" placeholder="搜索名称 / 分组 / 地址" data-testid="tv-q-live">
+        <div class="tv-chips">
+          <span class="tv-chip" :class="{on:stFilter==='ok'}" @click="stFilter='ok'">可用</span>
+          <span class="tv-chip" :class="{on:stFilter==='all'}" @click="stFilter='all'">全部</span>
+        </div>
+        <span class="tv-count">匹配 {{ liveFiltered.length }} 条 · 每页 {{ pageSize }} 条</span>
+      </div>
+      <div class="tv-tablewrap" v-if="liveFiltered.length">
+        <table class="tv-table">
+          <thead><tr><th style="width:42%">名称</th><th>分组</th><th>频道</th><th>延迟</th><th>状态</th><th style="width:112px">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="s in livePage" :key="s.id" :class="{ 'is-active': s.id===activeLiveId }">
+              <td class="name">
+                <span class="nm">
+                  <span class="tv-badge cur" v-if="s.id===activeLiveId">当前</span>
+                  {{ s.name }}
+                </span>
+                <span class="sub" :title="s.url">{{ s.url }}</span>
+              </td>
+              <td class="grp">{{ s.group }}</td>
+              <td class="num">{{ s.channels||0 }} 台</td>
+              <td class="num">{{ s.latencyMs||0 }}ms</td>
+              <td><span class="tv-tag" :class="s.status==='ok'?'ok':'bad'">{{ s.status==='ok'?'可用':'失效' }}</span></td>
+              <td>
+                <button v-if="s.status==='ok' && s.id!==activeLiveId" type="button" class="btn btn_blue rounded height26" @click="select('live',s)" :disabled="busy">设为当前</button>
+                <span v-else-if="s.id===activeLiveId" class="tv-tag active">使用中</span>
+                <span v-else class="tv-hint">不可用</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tv-empty" v-else>没有匹配的直播源，试试清空搜索条件或点「立即刷新源目录」。</div>
+      <div class="tv-pager" v-if="liveFiltered.length>pageSize">
+        <span class="info">第 {{ page }} / {{ livePageCount }} 页</span>
+        <button type="button" @click="page=Math.max(1,page-1)" :disabled="page<=1">上一页</button>
+        <button type="button" @click="page=Math.min(livePageCount,page+1)" :disabled="page>=livePageCount">下一页</button>
+      </div>
+    </div>
+
+    <!-- 失效/未识别 -->
+    <div class="tv-panel" v-show="tab==='unknown'">
+      <div class="tv-tip">
+        这些是 clbug 页面上维护、但当前抓取判定为无效的地址（站点失效、被墙/超时、防盗链返回图片、单路流地址或非 TVBox 配置等）。
+        它们不参与切换，会随每次刷新重试；如上游恢复会自动出现在「点播源 / 直播源」中。
+      </div>
+      <div class="tv-toolbar">
+        <input type="text" v-model.trim="q" placeholder="搜索名称 / 地址 / 失败原因" data-testid="tv-q-unknown">
+        <span class="tv-count">共 {{ unknownFiltered.length }} 条</span>
+      </div>
+      <div class="tv-tablewrap" v-if="unknownFiltered.length">
+        <table class="tv-table">
+          <thead><tr><th style="width:38%">名称 / 地址</th><th>来源</th><th>失败原因</th></tr></thead>
+          <tbody>
+            <tr v-for="s in unknownFiltered.slice(0, 120)" :key="s.id">
+              <td class="name">
+                <span class="nm">{{ s.name }}</span>
+                <span class="sub" :title="s.url">{{ s.url }}</span>
+              </td>
+              <td class="grp">{{ s.group }}</td>
+              <td style="color:var(--tv-sub);word-break:break-all;">{{ s.error||'检测失败' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tv-empty" v-else>没有失效或未识别的地址。</div>
+      <div class="tv-hint" v-if="unknownFiltered.length>120" style="margin-top:8px;">仅展示前 120 条，可用搜索框筛选。</div>
+    </div>
+
+    <!-- 同步设置 -->
+    <div class="tv-panel" v-show="tab==='settings'">
+      <div class="tv-tip">
+        源目录默认每 12 小时自动刷新一次（页面地址与探测结果都在变化，刷新后新的可用源自动出现）。
+        切换点播/直播源、刷新设置立即写入数据卷配置目录。
+      </div>
+      <div class="tv-row">
+        <label>自动刷新间隔</label>
+        <select v-model.number="form.refreshHours" data-testid="tv-refresh-hours">
+          <option :value="1">每 1 小时</option>
+          <option :value="3">每 3 小时</option>
+          <option :value="6">每 6 小时</option>
+          <option :value="12">每 12 小时</option>
+          <option :value="24">每 24 小时</option>
+          <option :value="48">每 48 小时</option>
+        </select>
+        <label class="tv-check"><input type="checkbox" v-model="form.autoRefresh" data-testid="tv-auto-refresh">启用自动刷新</label>
+        <button type="button" class="btn btn_blue rounded height26" @click="saveSettings" :disabled="busy||!apiUp" data-testid="tv-save-settings">保存设置</button>
+      </div>
+      <div class="tv-row"><label>上次刷新</label><span class="tv-hint" style="font-size:12px;">{{ lastRefreshText }}</span></div>
+      <div class="tv-row"><label>上次结果</label><span class="tv-hint" style="font-size:12px;">{{ st.lastRefreshResult||'-' }}</span></div>
+      <div class="tv-row" v-if="st.lastError"><label>刷新告警</label><span style="font-size:12px;color:var(--tv-warn);">{{ st.lastError }}</span></div>
+      <div class="tv-row">
+        <label>运行日志</label>
+        <button type="button" class="btn btn_default rounded height26" @click="loadLogs" data-testid="tv-load-logs">刷新日志</button>
+        <span class="tv-hint">最近 100 行，刷新/切换失败时用于排查</span>
+      </div>
+      <pre class="tv-pre" v-if="logs">{{ logs }}</pre>
+      <div class="tv-tip" style="margin-top:14px;">
+        <b>排查提示</b>：手机/电视打不开入口地址时，先确认设备与路由器在同一网段，且插件服务为「服务运行中」；
+        入口只监听路由器 lan1 地址（{{ st.bindAddr || 'lan1' }}:{{ st.port || 19093 }}），WAN 侧默认不可达。
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+var API = '/plugin_proxy/tvbox/api';
+var FUNC = 'plugin_tvbox';
+function req(path, method, body){
+  return fetch(API + path, {method: method || 'GET', headers: {'Content-Type': 'application/json'},
+    body: body ? JSON.stringify(body) : undefined})
+    .then(function(r){
+      return r.text().then(function(t){
+        if(!r.ok){
+          var m = t;
+          try{ var j = JSON.parse(t); if(j && j.error) m = j.error; }catch(e){}
+          throw new Error('HTTP ' + r.status + (m ? ': ' + String(m).slice(0,160) : ''));
+        }
+        if(!t) throw new Error('接口返回空响应 (HTTP ' + r.status + ')');
+        try{ return JSON.parse(t); }catch(e){ throw new Error('接口返回非 JSON (HTTP ' + r.status + '): ' + t.slice(0,120)); }
+      });
+    });
+}
+function call(action, param){
+  return new Promise(function(resolve, reject){
+    AjaxPost('/Action/call', {func_name: FUNC, action: action, param: param || {}}, function(res){
+      var code = (res && res.code !== undefined) ? res.code : (res && res.Result);
+      if(code !== undefined && code !== null && code % 10000 !== 0){
+        reject(new Error((res.message || res.ErrMsg || '操作失败') + ' (code=' + code + ')'));
+        return;
+      }
+      var d = (res && (res.Data || res.results)) || {};
+      if(typeof d === 'string'){ try{ d = JSON.parse(d); }catch(e){ reject(new Error('插件状态响应不合法')); return; } }
+      resolve(d);
+    }, function(){ reject(new Error('固件插件接口请求失败')); });
+  });
+}
+new Vue({
+  el: '#tv-app',
+  data: {
+    tab: 'vod',
+    procStatus: 0, autostart: 0, procVersion: '',
+    apiUp: false, st: {}, busy: false,
+    msg: '', msgType: 'ok',
+    vodItems: [], liveItems: [], unknownItems: [],
+    q: '', stFilter: 'ok', page: 1, pageSize: 50,
+    form: {refreshHours: 12, autoRefresh: true},
+    logs: ''
+  },
+  computed: {
+    configUrl: function(){ return (this.st && this.st.configUrl) ? this.st.configUrl : ''; },
+    activeVod: function(){
+      var st = this.st || {};
+      if(st.activeVod && st.activeVod.id) return st.activeVod;
+      if(st.activeVodId){
+        for(var i=0;i<this.vodItems.length;i++) if(this.vodItems[i].id===st.activeVodId) return this.vodItems[i];
+      }
+      return st.activeVod || null;
+    },
+    activeLive: function(){
+      var st = this.st || {};
+      if(st.activeLive && st.activeLive.id) return st.activeLive;
+      return st.activeLive || null;
+    },
+    counts: function(){ return (this.st && this.st.counts) || {}; },
+    activeVodId: function(){ var a = this.st && this.st.activeVod; return (a && a.id) || a || ''; },
+    activeLiveId: function(){ var a = this.st && this.st.activeLive; return (a && a.id) || a || ''; },
+    refreshing: function(){ return !!(this.st && this.st.refreshing); },
+    progress: function(){ return (this.st && this.st.progress) || {}; },
+    barWidth: function(){
+      var p = this.progress || {};
+      var t = p.total || 0, d = p.done || 0;
+      if(t <= 0) return '30%';
+      return Math.min(100, Math.round(d * 100 / t)) + '%';
+    },
+    vodFiltered: function(){ return this.filterItems(this.vodItems); },
+    liveFiltered: function(){ return this.filterItems(this.liveItems); },
+    unknownFiltered: function(){
+      var q = (this.q || '').toLowerCase();
+      return this.unknownItems.filter(function(s){
+        if(!q) return true;
+        return (s.name||'').toLowerCase().indexOf(q)>=0 || (s.url||'').toLowerCase().indexOf(q)>=0 || (s.error||'').toLowerCase().indexOf(q)>=0;
+      });
+    },
+    unknownTotal: function(){ return this.unknownItems.length; },
+    vodPageCount: function(){ return Math.max(1, Math.ceil(this.vodFiltered.length / this.pageSize)); },
+    livePageCount: function(){ return Math.max(1, Math.ceil(this.liveFiltered.length / this.pageSize)); },
+    vodPage: function(){ return this.slicePage(this.vodFiltered); },
+    livePage: function(){ return this.slicePage(this.liveFiltered); },
+    lastRefreshText: function(){
+      var t = this.st && this.st.lastRefresh;
+      if(!t) return '尚未刷新';
+      var d = new Date(t * 1000);
+      function p(n){ return n < 10 ? '0' + n : '' + n; }
+      return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    }
+  },
+  watch: {
+    q: function(){ this.page = 1; },
+    stFilter: function(){ this.page = 1; }
+  },
+  created: function(){
+    var h = (location.hash || '').replace('#', '');
+    if(h === 'vod' || h === 'live' || h === 'unknown' || h === 'settings'){
+      this.tab = h;
+      if(h === 'settings'){ this._settingsInited = true; }
+    }
+    this.loadAll();
+    var self = this;
+    this._timer = setInterval(function(){
+      self.loadStatus();
+      if(self.st && self.st.refreshing){ self.loadSources('vod'); self.loadSources('live'); self.loadSources('unknown'); }
+    }, 3000);
+  },
+  beforeDestroy: function(){ if(this._timer) clearInterval(this._timer); },
+  methods: {
+    filterItems: function(items){
+      var q = (this.q || '').toLowerCase();
+      var onlyOk = this.stFilter === 'ok';
+      return items.filter(function(s){
+        if(onlyOk && s.status !== 'ok') return false;
+        if(!q) return true;
+        return (s.name||'').toLowerCase().indexOf(q)>=0 || (s.url||'').toLowerCase().indexOf(q)>=0 || (s.group||'').toLowerCase().indexOf(q)>=0;
+      });
+    },
+    slicePage: function(list){
+      var p = Math.min(this.page, Math.max(1, Math.ceil(list.length / this.pageSize)));
+      var start = (p - 1) * this.pageSize;
+      return list.slice(start, start + this.pageSize);
+    },
+    show: function(m, t){
+      this.msg = m; this.msgType = t || 'ok';
+      var self = this;
+      clearTimeout(this._msgTimer);
+      this._msgTimer = setTimeout(function(){ self.msg = ''; }, 5000);
+    },
+    openTab: function(t){
+      this.tab = t; this.page = 1;
+      if(t === 'vod' || t === 'live' || t === 'unknown') this.loadSources(t);
+    },
+    loadAll: function(){
+      this.loadProc();
+      this.loadStatus();
+      this.loadSources('vod'); this.loadSources('live'); this.loadSources('unknown');
+    },
+    loadProc: function(){
+      var self = this;
+      return call('show', {TYPE: 'data'}).then(function(d){
+        self.autostart = d.autostart || 0;
+        self.procStatus = d.status || 0;
+        self.procVersion = String(d.version || '').replace(/^tvboxd\s+/, '');
+        if(!self.apiUp && d.detail && typeof d.detail === 'object' && !d.detail.ok){
+          // 引擎离线时无 detail，保留 proc 状态即可
+        }
+      }).catch(function(e){
+        self.procStatus = 0;
+        self.show('插件状态读取失败: ' + e.message, 'err');
+      });
+    },
+    loadStatus: function(){
+      var self = this;
+      return req('/status').then(function(d){
+        d.configUrl = d.configUrl || '';
+        self.st = d; self.apiUp = true; self.procStatus = 1;
+        if(d && d.refreshHours && !self._settingsInited){
+          self.form.refreshHours = d.refreshHours;
+          self.form.autoRefresh = !!d.autoRefresh;
+          self._settingsInited = true;
+        }
+        if(d && d.lastRefresh) self._lastRefreshSeen = d.lastRefresh;
+      }).catch(function(e){
+        self.apiUp = false;
+        self.st = {configUrl: '', error: e.message};
+      });
+    },
+    loadSources: function(kind){
+      var self = this;
+      return req('/sources?kind=' + kind).then(function(d){
+        if(kind === 'vod') self.vodItems = d.items || [];
+        else if(kind === 'live') self.liveItems = d.items || [];
+        else self.unknownItems = d.items || [];
+      }).catch(function(e){ /* 静默，状态栏已体现离线 */ });
+    },
+    select: function(kind, s){
+      var self = this;
+      self.busy = true;
+      req('/select', 'POST', {kind: kind, id: s.id}).then(function(d){
+        if(d.status) self.st = d.status;
+        self.show('已切换' + (kind === 'vod' ? '点播' : '直播') + '源为「' + s.name + '」' + (kind === 'vod' ? '，请在 TVBox 里重新加载配置' : '，重新进入直播页即生效'), 'ok');
+        self.loadSources('vod'); self.loadSources('live');
+      }).catch(function(e){ self.show('切换失败: ' + e.message, 'err'); }).then(function(){ self.busy = false; });
+    },
+    refreshNow: function(){
+      var self = this;
+      self.busy = true;
+      req('/refresh', 'POST', {}).then(function(d){
+        if(d.status) self.st = d.status;
+        self.show(d.message || '已开始刷新', 'ok');
+      }).catch(function(e){ self.show('触发刷新失败: ' + e.message, 'err'); }).then(function(){ self.busy = false; });
+    },
+    saveSettings: function(){
+      var self = this;
+      self.busy = true;
+      req('/settings', 'POST', {refreshHours: self.form.refreshHours, autoRefresh: !!self.form.autoRefresh}).then(function(d){
+        if(d.status) self.st = d.status;
+        self.show('设置已保存', 'ok');
+      }).catch(function(e){ self.show('保存失败: ' + e.message, 'err'); }).then(function(){ self.busy = false; });
+    },
+    loadLogs: function(){
+      var self = this;
+      req('/logs?lines=100').then(function(d){ self.logs = (d.lines || []).join('\n') || '暂无日志'; })
+        .catch(function(e){ self.logs = '日志读取失败: ' + e.message; });
+    },
+    copyUrl: function(){
+      var url = this.configUrl;
+      if(!url) return;
+      var self = this;
+      function done(){ self.show('入口地址已复制，粘贴到 TVBox 配置地址即可', 'ok'); }
+      if(navigator.clipboard && window.isSecureContext){
+        navigator.clipboard.writeText(url).then(done).catch(function(){ self.fallbackCopy(url); done(); });
+      } else { this.fallbackCopy(url); done(); }
+    },
+    fallbackCopy: function(text){
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+      document.body.appendChild(ta); ta.select();
+      try{ document.execCommand('copy'); }catch(e){}
+      document.body.removeChild(ta);
+    },
+    setAuto: function(e){
+      var v = e.target.checked ? 1 : 0, old = this.autostart, self = this;
+      self.busy = true;
+      call('set_auto_start', {enabled: v}).then(function(){
+        self.autostart = v; self.show(v ? '已开启开机自启' : '已关闭开机自启', 'ok');
+      }).catch(function(err){
+        self.autostart = old; e.target.checked = old === 1; self.show('开机自启保存失败: ' + err.message, 'err');
+      }).then(function(){ self.busy = false; });
+    },
+    ctl: function(on){
+      var self = this;
+      self.busy = true;
+      call(on ? 'start' : 'stop').then(function(){
+        self.show(on ? '服务已启动' : '服务已停止', 'ok');
+        self.loadAll();
+      }).catch(function(e){ self.show('操作失败: ' + e.message, 'err'); }).then(function(){ self.busy = false; });
+    }
+  }
+});
+</script>
+</body>
+</html>

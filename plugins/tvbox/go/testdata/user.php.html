@@ -1,0 +1,1529 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TVBox 配置查看</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    background:
+      radial-gradient(circle at top, rgba(49, 130, 206, .18), transparent 32%),
+      linear-gradient(180deg, #0b1020 0%, #111827 100%);
+    color: #e5edf7;
+    min-height: 100vh;
+    padding: 28px 16px 40px;
+  }
+
+  .page {
+    max-width: 1180px;
+    margin: 0 auto;
+  }
+
+  .hero {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+
+  .hero-text h1 {
+    font-size: 1.9rem;
+    color: #8ec5ff;
+    margin-bottom: 8px;
+    letter-spacing: 1px;
+  }
+
+  .hero-text p {
+    color: #96a6bf;
+    font-size: .95rem;
+  }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 18px;
+    padding: 14px;
+    background: rgba(15, 23, 42, .72);
+    border: 1px solid rgba(148, 163, 184, .18);
+    border-radius: 14px;
+    backdrop-filter: blur(8px);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 9px 16px;
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+    color: #fff;
+    text-decoration: none;
+    font-size: .9rem;
+    font-weight: 600;
+    transition: transform .12s ease, opacity .15s ease, background .15s ease;
+    white-space: nowrap;
+  }
+
+  .btn:hover { opacity: .92; }
+  .btn:active { transform: translateY(1px); }
+  .btn-primary { background: #2563eb; }
+  .btn-primary:hover { background: #1d4ed8; }
+  .btn-success { background: #059669; }
+  .btn-success:hover { background: #047857; }
+  .btn-ghost {
+    background: rgba(148, 163, 184, .12);
+    color: #dbeafe;
+    border: 1px solid rgba(148, 163, 184, .24);
+  }
+  .btn-ghost:hover { background: rgba(148, 163, 184, .2); }
+  .btn-sm { padding: 6px 12px; font-size: .82rem; }
+
+  .counter {
+    margin-left: auto;
+    color: #94a3b8;
+    font-size: .86rem;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    border-radius: 16px;
+    border: 1px solid rgba(148, 163, 184, .18);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .28);
+    background: rgba(15, 23, 42, .84);
+    backdrop-filter: blur(12px);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 760px;
+  }
+
+  thead th {
+    text-align: left;
+    padding: 14px 16px;
+    color: #9fb4d1;
+    font-size: .84rem;
+    font-weight: 700;
+    background: rgba(30, 41, 59, .92);
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
+  tbody tr { border-top: 1px solid rgba(51, 65, 85, .9); }
+  tbody tr:hover { background: rgba(30, 41, 59, .72); }
+
+  td {
+    padding: 14px 16px;
+    vertical-align: middle;
+    font-size: .9rem;
+  }
+
+  .td-index {
+    width: 60px;
+    text-align: center;
+    color: #64748b;
+  }
+
+  .td-name {
+    min-width: 220px;
+    font-weight: 600;
+  }
+
+  .url-text {
+    display: inline-block;
+    max-width: 100%;
+    color: #7dd3fc;
+    font-family: Consolas, 'Courier New', monospace;
+    font-size: .84rem;
+    line-height: 1.6;
+    word-break: break-all;
+  }
+
+  .td-status {
+    width: 150px;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .td-action {
+    width: 170px;
+    white-space: nowrap;
+  }
+
+  .td-action .btn { margin-right: 6px; }
+  .status-ok { color: #4ade80; font-size: .8rem; }
+  .status-fail { color: #f87171; font-size: .8rem; }
+  .status-none { color: #64748b; font-size: .8rem; }
+  .status-checking { color: #fbbf24; font-size: .8rem; }
+  .spin { display: inline-block; animation: spin .8s linear infinite; }
+
+  .empty {
+    padding: 48px 24px;
+    text-align: center;
+    color: #94a3b8;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 提交表单位置样式 */
+  .submit-section {
+    margin-bottom: 24px;
+    padding: 20px;
+    background: rgba(15, 23, 42, .72);
+    border: 1px solid rgba(148, 163, 184, .18);
+    border-radius: 14px;
+    backdrop-filter: blur(8px);
+  }
+  
+  .form-group {
+    margin-bottom: 16px;
+  }
+  
+  .form-group label {
+    display: block;
+    margin-bottom: 6px;
+    color: #9fb4d1;
+    font-weight: 600;
+  }
+  
+  .form-control {
+    width: 100%;
+    padding: 10px 14px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, .24);
+    background: rgba(30, 41, 59, .5);
+    color: #e2e8f0;
+    font-size: 1rem;
+  }
+  
+  .form-control:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+  }
+
+  .message {
+    padding: 10px 16px;
+    border-radius: 6px;
+    margin-bottom: 16px;
+    font-size: 0.9rem;
+    font-weight: 500;
+  }
+  .message.success { background: #1c4532; color: #9ae6b4; border: 1px solid #276749; }
+  .message.error { background: #742a2a; color: #fed7d7; border: 1px solid #9b2c2c; }
+
+  @media (max-width: 720px) {
+    body { padding: 20px 12px 28px; }
+    .hero { flex-direction: column; }
+    .toolbar { padding: 12px; }
+    .counter { width: 100%; margin-left: 0; }
+    .form-group { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="hero">
+    <div class="hero-text">
+      <h1>TVBox 配置查看</h1>
+      <p>配置查看、连通性检测和一键复制。</p>
+    </div>
+    <!-- <a href="index.php" class="btn btn-ghost">返回管理界面</a> -->
+  </div>
+
+    <div class="message ">
+      </div>
+  
+  <!-- 新增提交表单 -->
+  <div class="submit-section">
+    <h3 style="margin-bottom: 16px; color: #8ec5ff;">提交新配置</h3>
+    <form id="submitForm">
+      <div class="form-group">
+        <label for="configName">配置名称</label>
+        <input type="text" id="configName" name="name" class="form-control" placeholder="例如：我的TV接口" required>
+      </div>
+      <div class="form-group">
+        <label for="configUrl">配置URL</label>
+        <input type="url" id="configUrl" name="url" class="form-control" placeholder="例如：http://example.com/tvbox.json" required>
+      </div>
+      <button type="submit" class="btn btn-success">提交审核</button>
+      <br>
+      <p style="margin-top:10px;">审核成功后，会显示在配置列表和tvbox配置列表中</p>
+    </form>
+  </div>
+
+  <div class="toolbar">
+    <button type="button" class="btn btn-primary" onclick="checkAll()">⚡ 全部检测</button>
+   <a target="_blank" href="https://pan.wpcoder.cn/?dir=tvbox"><button type="button" class="btn btn-primary">tvbox下载</button></a> 
+      <a target="_blank" href="https://iptv.clbug.com/"><button type="button" class="btn btn-primary">IPTV直播源</button></a> 
+   
+   
+   
+    <span class="counter" id="counterLabel">共 105 条</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="td-index">#</th>
+          <th class="td-name">名称</th>
+          <th>链接 URL</th>
+          <th class="td-status">状态</th>
+          <th class="td-action">操作</th>
+        </tr>
+      </thead>
+      <tbody id="tbody">
+        <tr data-url="http://影视仓.com/">
+          <td class="td-index row-num">1</td>
+          <td class="td-name">影视仓</td>
+          <td><span class="url-text">http://影视仓.com/</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://tvbox.xn--4kq62z5rby2qupq9ub.top/">
+          <td class="td-index row-num">2</td>
+          <td class="td-name">王二小接口</td>
+          <td><span class="url-text">http://tvbox.xn--4kq62z5rby2qupq9ub.top/</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://9280.kstore.vip/newwex.json">
+          <td class="td-index row-num">3</td>
+          <td class="td-name">王二小</td>
+          <td><span class="url-text">https://9280.kstore.vip/newwex.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://jihulab.com/ymz1231/xymz/-/raw/main/ymshaoer">
+          <td class="td-index row-num">4</td>
+          <td class="td-name">少儿频道</td>
+          <td><span class="url-text">https://jihulab.com/ymz1231/xymz/-/raw/main/ymshaoer</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://700sjro44343.vicp.fun/eggp/0211/tv.json">
+          <td class="td-index row-num">5</td>
+          <td class="td-name">二月红接口</td>
+          <td><span class="url-text">https://700sjro44343.vicp.fun/eggp/0211/tv.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://tv.999888987.xyz">
+          <td class="td-index row-num">6</td>
+          <td class="td-name">王二小放牛娃</td>
+          <td><span class="url-text">http://tv.999888987.xyz</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://qist.wyfc.qzz.io/fty.json">
+          <td class="td-index row-num">7</td>
+          <td class="td-name">饭太硬</td>
+          <td><span class="url-text">https://qist.wyfc.qzz.io/fty.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://宝盒接口.top">
+          <td class="td-index row-num">8</td>
+          <td class="td-name">宝盒接口</td>
+          <td><span class="url-text">http://宝盒接口.top</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://qist.wyfc.qzz.io/xiaosa/api.json">
+          <td class="td-index row-num">9</td>
+          <td class="td-name">潇洒</td>
+          <td><span class="url-text">https://qist.wyfc.qzz.io/xiaosa/api.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://9280.kstore.space/newwex.json">
+          <td class="td-index row-num">10</td>
+          <td class="td-name">牛二</td>
+          <td><span class="url-text">https://9280.kstore.space/newwex.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="#">
+          <td class="td-index row-num">11</td>
+          <td class="td-name">tvbox使用问题&amp;配置源失效请关注公众号 bcoder 进行留言</td>
+          <td><span class="url-text">#</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://fty.888484.xyz/tv">
+          <td class="td-index row-num">12</td>
+          <td class="td-name">饭太硬</td>
+          <td><span class="url-text">http://fty.888484.xyz/tv</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://www.iyouhun.com/tv/wex">
+          <td class="td-index row-num">13</td>
+          <td class="td-name">新接口</td>
+          <td><span class="url-text">https://www.iyouhun.com/tv/wex</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://tv.203511.xyz/0821.json">
+          <td class="td-index row-num">14</td>
+          <td class="td-name">荐片</td>
+          <td><span class="url-text">https://tv.203511.xyz/0821.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://124.223.214.31:8/api.json">
+          <td class="td-index row-num">15</td>
+          <td class="td-name">my interface</td>
+          <td><span class="url-text">http://124.223.214.31:8/api.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://47.96.82.41:5188/api.json">
+          <td class="td-index row-num">16</td>
+          <td class="td-name">软件</td>
+          <td><span class="url-text">http://47.96.82.41:5188/api.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gist.githubusercontent.com/ph7368/20ee6c7b64d77d82f8f4162cdd04ad61/raw/gistfile1.txt">
+          <td class="td-index row-num">17</td>
+          <td class="td-name">ok</td>
+          <td><span class="url-text">https://gist.githubusercontent.com/ph7368/20ee6c7b64d77d82f8f4162cdd04ad61/raw/gistfile1.txt</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://xn--6orr3pi6g9uu.top/">
+          <td class="td-index row-num">18</td>
+          <td class="td-name">xn--6orr3pi6g9uu</td>
+          <td><span class="url-text">http://xn--6orr3pi6g9uu.top/</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://6800.kstore.vip/fish.json">
+          <td class="td-index row-num">19</td>
+          <td class="td-name">摸鱼儿</td>
+          <td><span class="url-text">https://6800.kstore.vip/fish.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://700sjro44343.vicp.fun/eggp/0615/tv.php">
+          <td class="td-index row-num">20</td>
+          <td class="td-name">https://700sjro44343.vicp.fun/eggp/0615/tv.php</td>
+          <td><span class="url-text">https://700sjro44343.vicp.fun/eggp/0615/tv.php</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://www.xn--sss604efuw.net/tv">
+          <td class="td-index row-num">21</td>
+          <td class="td-name">http://www.xn--sss604efuw.net/tv</td>
+          <td><span class="url-text">http://www.xn--sss604efuw.net/tv</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://9280.kstore.space/wex.json">
+          <td class="td-index row-num">22</td>
+          <td class="td-name">牛儿</td>
+          <td><span class="url-text">https://9280.kstore.space/wex.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://550.3vcn.work/wdjyys.json">
+          <td class="td-index row-num">23</td>
+          <td class="td-name">金鹰</td>
+          <td><span class="url-text">http://550.3vcn.work/wdjyys.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://raw.gitcode.com/jvftibcs-jbduyh/021/raw/main/18.json">
+          <td class="td-index row-num">24</td>
+          <td class="td-name">66</td>
+          <td><span class="url-text">https://raw.gitcode.com/jvftibcs-jbduyh/021/raw/main/18.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gitee.com/fuleishu/fulei/raw/master/fuleixyx.json">
+          <td class="td-index row-num">25</td>
+          <td class="td-name">2</td>
+          <td><span class="url-text">https://gitee.com/fuleishu/fulei/raw/master/fuleixyx.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://9280.kstore.vip/aiwex.json">
+          <td class="td-index row-num">26</td>
+          <td class="td-name">1</td>
+          <td><span class="url-text">https://9280.kstore.vip/aiwex.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://xhztv.top/dc">
+          <td class="td-index row-num">27</td>
+          <td class="td-name">liu123</td>
+          <td><span class="url-text">http://xhztv.top/dc</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://www.mayi520.org/">
+          <td class="td-index row-num">28</td>
+          <td class="td-name">蚂蚁</td>
+          <td><span class="url-text">https://www.mayi520.org/</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://raw.giteeusercontent.com/junge8888/little-second-brother-999/raw/master/aiwex.json">
+          <td class="td-index row-num">29</td>
+          <td class="td-name">GG影视</td>
+          <td><span class="url-text">https://raw.giteeusercontent.com/junge8888/little-second-brother-999/raw/master/aiwex.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://fty.333232.xyz/tv">
+          <td class="td-index row-num">30</td>
+          <td class="td-name">饭太硬</td>
+          <td><span class="url-text">http://fty.333232.xyz/tv</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://raw.liucn.cc/box/dc.txt">
+          <td class="td-index row-num">31</td>
+          <td class="td-name">多个多仓</td>
+          <td><span class="url-text">http://raw.liucn.cc/box/dc.txt</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://m.ytdrying.com/play/166997/1-1.html">
+          <td class="td-index row-num">32</td>
+          <td class="td-name">https://m.ytdrying.com/play/166997/1-1.html</td>
+          <td><span class="url-text">https://m.ytdrying.com/play/166997/1-1.html</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://124.223.214.31:16/8888">
+          <td class="td-index row-num">33</td>
+          <td class="td-name">【8月8日】最新【影视仓】高清【1080P】高速接口地址【支持弹幕】</td>
+          <td><span class="url-text">http://124.223.214.31:16/8888</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gh-proxy.org/https://raw.github.com/tly824/TM-TY/main/8.10.json">
+          <td class="td-index row-num">34</td>
+          <td class="td-name">5</td>
+          <td><span class="url-text">https://gh-proxy.org/https://raw.github.com/tly824/TM-TY/main/8.10.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://ghfast.top/raw.githubusercontent.com/yigedashu/xwck/refs/heads/main/shiba1.txt">
+          <td class="td-index row-num">35</td>
+          <td class="td-name">11</td>
+          <td><span class="url-text">https://ghfast.top/raw.githubusercontent.com/yigedashu/xwck/refs/heads/main/shiba1.txt</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://raw.githubusercontent.com/xyq254245/xyqonlinerule/main/XYQTVBox.json">
+          <td class="td-index row-num">36</td>
+          <td class="td-name">香雅情</td>
+          <td><span class="url-text">https://raw.githubusercontent.com/xyq254245/xyqonlinerule/main/XYQTVBox.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://tv.nxog.top/apitv.php?id=2">
+          <td class="td-index row-num">37</td>
+          <td class="td-name">tvbox</td>
+          <td><span class="url-text">https://tv.nxog.top/apitv.php?id=2</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://xn--dkw0c.e.nxog.top/apitv.php?id=20">
+          <td class="td-index row-num">38</td>
+          <td class="td-name">我的欧歌</td>
+          <td><span class="url-text">https://xn--dkw0c.e.nxog.top/apitv.php?id=20</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://dxawi.github.io/0/0.json">
+          <td class="td-index row-num">39</td>
+          <td class="td-name">我</td>
+          <td><span class="url-text">https://dxawi.github.io/0/0.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://9280.kstore.space/wex.json">
+          <td class="td-index row-num">40</td>
+          <td class="td-name">https://9280.kstore.space/wex.json</td>
+          <td><span class="url-text">https://9280.kstore.space/wex.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://cyuan.netlify.app/tvbox/lives/18+/18+2023.txt">
+          <td class="td-index row-num">41</td>
+          <td class="td-name">帆帆帆帆</td>
+          <td><span class="url-text">https://cyuan.netlify.app/tvbox/lives/18+/18+2023.txt</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://qist.wyfc.qzz.io/jsm.json">
+          <td class="td-index row-num">42</td>
+          <td class="td-name">vv</td>
+          <td><span class="url-text">https://qist.wyfc.qzz.io/jsm.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://yqx.imgos.cn/yqx/tv/yqx2.json">
+          <td class="td-index row-num">43</td>
+          <td class="td-name">御制(无采集)-加速</td>
+          <td><span class="url-text">https://yqx.imgos.cn/yqx/tv/yqx2.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://pz.v88.qzz.io?format=2&amp;source=full">
+          <td class="td-index row-num">44</td>
+          <td class="td-name">01</td>
+          <td><span class="url-text">https://pz.v88.qzz.io?format=2&amp;source=full</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://d.kstore.dev/download/14782/%E5%BD%B1%E8%A7%86%E4%BB%93.json">
+          <td class="td-index row-num">45</td>
+          <td class="td-name">00000</td>
+          <td><span class="url-text">https://d.kstore.dev/download/14782/%E5%BD%B1%E8%A7%86%E4%BB%93.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://raw.githubusercontent.com/supermeguo/BoxRes/main/Myuse/catcr.json">
+          <td class="td-index row-num">46</td>
+          <td class="td-name">apple</td>
+          <td><span class="url-text">https://raw.githubusercontent.com/supermeguo/BoxRes/main/Myuse/catcr.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://xn--flwh.v.nxog.top/m">
+          <td class="td-index row-num">47</td>
+          <td class="td-name">歐哥</td>
+          <td><span class="url-text">https://xn--flwh.v.nxog.top/m</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://a.nxog.top?mm=328&amp;ou=%E8%A3%85%F0%9F%85%B1">
+          <td class="td-index row-num">48</td>
+          <td class="td-name">哦</td>
+          <td><span class="url-text">https://a.nxog.top?mm=328&amp;ou=%E8%A3%85%F0%9F%85%B1</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gitlab.com/noimank/tvbox/-/raw/main/tvboxmuti.json">
+          <td class="td-index row-num">49</td>
+          <td class="td-name">45</td>
+          <td><span class="url-text">https://gitlab.com/noimank/tvbox/-/raw/main/tvboxmuti.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://tv.nxog.top/m">
+          <td class="td-index row-num">50</td>
+          <td class="td-name">欧哥</td>
+          <td><span class="url-text">https://tv.nxog.top/m</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://raw.githubusercontent.com/guot55/YGBH/main/vip2.json">
+          <td class="td-index row-num">51</td>
+          <td class="td-name">宝盒VIP</td>
+          <td><span class="url-text">https://raw.githubusercontent.com/guot55/YGBH/main/vip2.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gh-proxy.org/https://raw.githubusercontent.com/n3rddd/N3RD/master/JN/lemj.json">
+          <td class="td-index row-num">52</td>
+          <td class="td-name">高级的很</td>
+          <td><span class="url-text">https://gh-proxy.org/https://raw.githubusercontent.com/n3rddd/N3RD/master/JN/lemj.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://raw.githubusercontent.com/wwb521/live/refs/heads/main/video.json">
+          <td class="td-index row-num">53</td>
+          <td class="td-name">111</td>
+          <td><span class="url-text">https://raw.githubusercontent.com/wwb521/live/refs/heads/main/video.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://tv.nxog.top/">
+          <td class="td-index row-num">54</td>
+          <td class="td-name">謳歌</td>
+          <td><span class="url-text">http://tv.nxog.top/</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://live.zbds.top/tv/iptv4.txt">
+          <td class="td-index row-num">55</td>
+          <td class="td-name">直播电视IPV4</td>
+          <td><span class="url-text">https://live.zbds.top/tv/iptv4.txt</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://8.138.7.223/tv.txt">
+          <td class="td-index row-num">56</td>
+          <td class="td-name">1</td>
+          <td><span class="url-text">http://8.138.7.223/tv.txt</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://jihulab.com/ygbh1/box/-/raw/main/dcang/dc2.json">
+          <td class="td-index row-num">57</td>
+          <td class="td-name">月光宝盒</td>
+          <td><span class="url-text">https://jihulab.com/ygbh1/box/-/raw/main/dcang/dc2.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://www.ls660.com/TV/feimao.json">
+          <td class="td-index row-num">58</td>
+          <td class="td-name">https://www.ls660.com/TV/feimao.json</td>
+          <td><span class="url-text">https://www.ls660.com/TV/feimao.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/ipv6.m3u">
+          <td class="td-index row-num">59</td>
+          <td class="td-name">我的</td>
+          <td><span class="url-text">https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/ipv6.m3u</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gh-proxy.com/https://raw.githubusercontent.com/noimank/tvbox/master/tvboxmuti.json">
+          <td class="td-index row-num">60</td>
+          <td class="td-name">Noimank · 多仓</td>
+          <td><span class="url-text">https://gh-proxy.com/https://raw.githubusercontent.com/noimank/tvbox/master/tvboxmuti.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://xn--biib-rp5imh.v.nxog.top/apitv.php">
+          <td class="td-index row-num">61</td>
+          <td class="td-name">青苹果</td>
+          <td><span class="url-text">https://xn--biib-rp5imh.v.nxog.top/apitv.php</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://a.nxog.top/m/111.php?ou=%E5%85%AC%E4%BC%97%E5%8F%B7%E6%AC%A7%E6%AD%8Capp&amp;mz=index&amp;jar=index&amp;123&amp;b=tv">
+          <td class="td-index row-num">62</td>
+          <td class="td-name">11</td>
+          <td><span class="url-text">http://a.nxog.top/m/111.php?ou=%E5%85%AC%E4%BC%97%E5%8F%B7%E6%AC%A7%E6%AD%8Capp&amp;mz=index&amp;jar=index&amp;123&amp;b=tv</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://jszyapi.com/api.php/provide/vod/at/json">
+          <td class="td-index row-num">63</td>
+          <td class="td-name">极速</td>
+          <td><span class="url-text">https://jszyapi.com/api.php/provide/vod/at/json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://bitbucket.org/xduo/duoapi/raw/master/xpg.json">
+          <td class="td-index row-num">64</td>
+          <td class="td-name">https://bitbucket.org/xduo/duoapi/raw/master/xpg.json</td>
+          <td><span class="url-text">https://bitbucket.org/xduo/duoapi/raw/master/xpg.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://api.starlink.fan/api/FwaII1.json">
+          <td class="td-index row-num">65</td>
+          <td class="td-name">zwz</td>
+          <td><span class="url-text">https://api.starlink.fan/api/FwaII1.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://raw.githubusercontent.com/PickPunk/TVbox-ZYplayer/refs/heads/main/ZY.json">
+          <td class="td-index row-num">66</td>
+          <td class="td-name">zy</td>
+          <td><span class="url-text">https://raw.githubusercontent.com/PickPunk/TVbox-ZYplayer/refs/heads/main/ZY.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://www.252035.xyz/p/jsm.json">
+          <td class="td-index row-num">67</td>
+          <td class="td-name">PG</td>
+          <td><span class="url-text">https://www.252035.xyz/p/jsm.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://jihulab.com/fyouhai/tvbox/-/raw/main/%E8%87%AA%E5%B7%B1%E4%BF%AE%E6%94%B9.json">
+          <td class="td-index row-num">68</td>
+          <td class="td-name">自己修改</td>
+          <td><span class="url-text">https://jihulab.com/fyouhai/tvbox/-/raw/main/%E8%87%AA%E5%B7%B1%E4%BF%AE%E6%94%B9.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://jinenge.us.kg/app/tvbox/tvbox.json">
+          <td class="td-index row-num">69</td>
+          <td class="td-name">tvbox放飞</td>
+          <td><span class="url-text">https://jinenge.us.kg/app/tvbox/tvbox.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://xmbjm.fh4u.org/dc.txt">
+          <td class="td-index row-num">70</td>
+          <td class="td-name">拾光多仓</td>
+          <td><span class="url-text">http://xmbjm.fh4u.org/dc.txt</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gh-proxy.org/https://raw.githubusercontent.com/ggrrttyyiii/CatVodSpider/refs/heads/main/json/demo.json">
+          <td class="td-index row-num">71</td>
+          <td class="td-name">我的</td>
+          <td><span class="url-text">https://gh-proxy.org/https://raw.githubusercontent.com/ggrrttyyiii/CatVodSpider/refs/heads/main/json/demo.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://tv.nxog.top/m/111.php">
+          <td class="td-index row-num">72</td>
+          <td class="td-name">装歌</td>
+          <td><span class="url-text">https://tv.nxog.top/m/111.php</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gh-proxy.org/raw.githubusercontent.com/bin1site1/bin1site1.github.io/refs/heads/main/OS.json">
+          <td class="td-index row-num">73</td>
+          <td class="td-name">我的</td>
+          <td><span class="url-text">https://gh-proxy.org/raw.githubusercontent.com/bin1site1/bin1site1.github.io/refs/heads/main/OS.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://xn--7gq455ajscss5d.v.nxog.top/apia?id=1">
+          <td class="td-index row-num">74</td>
+          <td class="td-name">新</td>
+          <td><span class="url-text">https://xn--7gq455ajscss5d.v.nxog.top/apia?id=1</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://epg.pw/stream/7b470f9fc5c305db0c8622117b7b25ca00eb35ba3e93e865cf0ff9df5c736681.m3u8">
+          <td class="td-index row-num">75</td>
+          <td class="td-name">广东体育</td>
+          <td><span class="url-text">https://epg.pw/stream/7b470f9fc5c305db0c8622117b7b25ca00eb35ba3e93e865cf0ff9df5c736681.m3u8</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://700sjro44343.vicp.fun/240731/one/duo.txt">
+          <td class="td-index row-num">76</td>
+          <td class="td-name">1</td>
+          <td><span class="url-text">https://700sjro44343.vicp.fun/240731/one/duo.txt</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://112.27.235.94:8000/hls/1/index.m3u8">
+          <td class="td-index row-num">77</td>
+          <td class="td-name">央视</td>
+          <td><span class="url-text">http://112.27.235.94:8000/hls/1/index.m3u8</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://700sjro44343.vicp.fun/vip/vip/duo.txt">
+          <td class="td-index row-num">78</td>
+          <td class="td-name">接口</td>
+          <td><span class="url-text">https://700sjro44343.vicp.fun/vip/vip/duo.txt</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gitee.com/pp-pangpang/2026/raw/master/mylive.webp">
+          <td class="td-index row-num">79</td>
+          <td class="td-name">1</td>
+          <td><span class="url-text">https://gitee.com/pp-pangpang/2026/raw/master/mylive.webp</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://xn--ihqu10cn4c.xn--v4q818bf34b.cc">
+          <td class="td-index row-num">80</td>
+          <td class="td-name">摸鱼主用二</td>
+          <td><span class="url-text">https://xn--ihqu10cn4c.xn--v4q818bf34b.cc</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://cnb.cool/srka/aow/-/git/raw/main/config">
+          <td class="td-index row-num">81</td>
+          <td class="td-name">|号线路</td>
+          <td><span class="url-text">https://cnb.cool/srka/aow/-/git/raw/main/config</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://mpimg.cn/text.php?hash=aeada10283cf466c508e6b05b5a11719">
+          <td class="td-index row-num">82</td>
+          <td class="td-name">直播</td>
+          <td><span class="url-text">https://mpimg.cn/text.php?hash=aeada10283cf466c508e6b05b5a11719</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv6/result.m3u">
+          <td class="td-index row-num">83</td>
+          <td class="td-name">https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv6/result.m3u</td>
+          <td><span class="url-text">https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv6/result.m3u</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://pastebin.com/raw/gtbKvnE1">
+          <td class="td-index row-num">84</td>
+          <td class="td-name">嘎嘎好</td>
+          <td><span class="url-text">https://pastebin.com/raw/gtbKvnE1</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://xn--sdds-rp5imh.v.nxog.top/apitv.php?id-3">
+          <td class="td-index row-num">85</td>
+          <td class="td-name">https://xn--sdds-rp5imh.v.nxog.top/apitv.php?id-3</td>
+          <td><span class="url-text">https://xn--sdds-rp5imh.v.nxog.top/apitv.php?id-3</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://teach.link/7BgCf8">
+          <td class="td-index row-num">86</td>
+          <td class="td-name">我的</td>
+          <td><span class="url-text">https://teach.link/7BgCf8</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://47.96.82.41:5188/rose/18/xgg.json">
+          <td class="td-index row-num">87</td>
+          <td class="td-name">123</td>
+          <td><span class="url-text">http://47.96.82.41:5188/rose/18/xgg.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://xn--zq2ao005e.u.xn--dkw.xn--6qq986b3xl/apia.php?id=1">
+          <td class="td-index row-num">88</td>
+          <td class="td-name">欧</td>
+          <td><span class="url-text">https://xn--zq2ao005e.u.xn--dkw.xn--6qq986b3xl/apia.php?id=1</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://z.qiqiv.cn/123.txt">
+          <td class="td-index row-num">89</td>
+          <td class="td-name">我的TV接口</td>
+          <td><span class="url-text">http://z.qiqiv.cn/123.txt</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://9763.kstore.vip/aowu.json">
+          <td class="td-index row-num">90</td>
+          <td class="td-name">大嗷呜</td>
+          <td><span class="url-text">https://9763.kstore.vip/aowu.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://fty.xxooo.cf/tv">
+          <td class="td-index row-num">91</td>
+          <td class="td-name">饭太硬</td>
+          <td><span class="url-text">http://fty.xxooo.cf/tv</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://tv.nxog.top">
+          <td class="td-index row-num">92</td>
+          <td class="td-name">欧拉</td>
+          <td><span class="url-text">http://tv.nxog.top</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://iptv-org.github.io/iptv/categories/news.m3u">
+          <td class="td-index row-num">93</td>
+          <td class="td-name">我的</td>
+          <td><span class="url-text">https://iptv-org.github.io/iptv/categories/news.m3u</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://github.com/xisohi/CHINA-IPTV">
+          <td class="td-index row-num">94</td>
+          <td class="td-name">猎人IPTV</td>
+          <td><span class="url-text">https://github.com/xisohi/CHINA-IPTV</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://www.xn--4kq62z5rby2qupq9ub.top/">
+          <td class="td-index row-num">95</td>
+          <td class="td-name">王二小放牛娃</td>
+          <td><span class="url-text">https://www.xn--4kq62z5rby2qupq9ub.top/</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://www.iyouhun.com/tv/fty">
+          <td class="td-index row-num">96</td>
+          <td class="td-name">hhh</td>
+          <td><span class="url-text">https://www.iyouhun.com/tv/fty</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gitlab.com/noimank/tvbox/-/raw/main/tvbox1.json">
+          <td class="td-index row-num">97</td>
+          <td class="td-name">noimank</td>
+          <td><span class="url-text">https://gitlab.com/noimank/tvbox/-/raw/main/tvbox1.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gitee.com/zhel-yong/doudou-movies--tv/blob/master/%E8%B1%86%E8%B1%86%E5%BD%B1%E8%A7%86.json">
+          <td class="td-index row-num">98</td>
+          <td class="td-name">1</td>
+          <td><span class="url-text">https://gitee.com/zhel-yong/doudou-movies--tv/blob/master/%E8%B1%86%E8%B1%86%E5%BD%B1%E8%A7%86.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://Link3.cc/uuccc">
+          <td class="td-index row-num">99</td>
+          <td class="td-name">影视仓2</td>
+          <td><span class="url-text">http://Link3.cc/uuccc</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://gh-proxy.com/https://raw.githubusercontent.com/1771245847/TvBox/master/tvbox.json">
+          <td class="td-index row-num">100</td>
+          <td class="td-name">TvBox 单仓</td>
+          <td><span class="url-text">https://gh-proxy.com/https://raw.githubusercontent.com/1771245847/TvBox/master/tvbox.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://android.lushunming.qzz.io/json/index.json">
+          <td class="td-index row-num">101</td>
+          <td class="td-name">接口</td>
+          <td><span class="url-text">https://android.lushunming.qzz.io/json/index.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://clun.top/fun.json">
+          <td class="td-index row-num">102</td>
+          <td class="td-name">https://clun.top/fun.json</td>
+          <td><span class="url-text">https://clun.top/fun.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="http://xtvantsc.xyz/4gtv.json">
+          <td class="td-index row-num">103</td>
+          <td class="td-name">1</td>
+          <td><span class="url-text">http://xtvantsc.xyz/4gtv.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://www.iyouhun.com/tv/dc">
+          <td class="td-index row-num">104</td>
+          <td class="td-name">游魂多仓</td>
+          <td><span class="url-text">https://www.iyouhun.com/tv/dc</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+        <tr data-url="https://www.252035.xyz/z/FongMi.json">
+          <td class="td-index row-num">105</td>
+          <td class="td-name">tv</td>
+          <td><span class="url-text">https://www.252035.xyz/z/FongMi.json</span></td>
+          <td class="td-status status-cell"><span class="status-none">—</span></td>
+          <td class="td-action">
+            <button type="button" class="btn btn-primary btn-sm" onclick="checkUrl(this)">检测</button>
+            <button type="button" class="btn btn-success btn-sm" onclick="copyUrl(this)">复制</button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function getRowUrl(row) {
+  return row.dataset.url ? row.dataset.url.trim() : '';
+}
+
+async function checkRowUrl(row, url) {
+  const cell = row.querySelector('.status-cell');
+  if (!cell) return;
+  cell.innerHTML = '<span class="status-checking"><span class="spin">↻</span> 检测中…</span>';
+
+  const formData = new FormData();
+  formData.append('action', 'check_url');
+  formData.append('url', url);
+
+  try {
+    const response = await fetch('', { method: 'POST', body: formData });
+    const text = await response.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (error) {
+      throw new Error(text || 'Invalid JSON');
+    }
+    if (data.status === 'ok') {
+      cell.innerHTML = `<span class="status-ok">● ${data.code}&nbsp;&nbsp;${data.ms}ms</span>`;
+    } else {
+      const label = data.code ? data.code : (data.msg || '失败');
+      cell.innerHTML = `<span class="status-fail">● ${label}</span>`;
+    }
+  } catch (error) {
+    cell.innerHTML = '<span class="status-fail">● 请求错误</span>';
+  }
+}
+
+function checkUrl(btn) {
+  const row = btn.closest('tr');
+  const url = getRowUrl(row);
+  if (!url) {
+    alert('URL 为空');
+    return;
+  }
+  checkRowUrl(row, url);
+}
+
+function copyUrl(btn) {
+  const row = btn.closest('tr');
+  const url = getRowUrl(row);
+  if (!url) {
+    alert('URL 为空');
+    return;
+  }
+
+  const onSuccess = () => {
+    const originalText = btn.textContent;
+    btn.textContent = '已复制';
+    setTimeout(() => {
+      btn.textContent = originalText;
+    }, 1500);
+  };
+
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(url).then(onSuccess);
+    return;
+  }
+
+  const textarea = document.createElement('textarea');
+  textarea.value = url;
+  textarea.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+  document.body.appendChild(textarea);
+  textarea.select();
+  document.execCommand('copy');
+  document.body.removeChild(textarea);
+  onSuccess();
+}
+
+async function checkAll() {
+  const rows = Array.from(document.querySelectorAll('#tbody tr[data-url]'));
+  if (!rows.length) {
+    alert('没有可检测的 URL');
+    return;
+  }
+
+  const concurrency = 5;
+  let currentIndex = 0;
+
+  async function runNext() {
+    if (currentIndex >= rows.length) {
+      return;
+    }
+
+    const row = rows[currentIndex++];
+    const url = getRowUrl(row);
+    if (url) {
+      await checkRowUrl(row, url);
+    }
+    await runNext();
+  }
+
+  await Promise.all(Array(Math.min(concurrency, rows.length)).fill(null).map(runNext));
+}
+
+// 显示消息的辅助函数
+function showMessage(message, type) {
+  let messageDiv = document.querySelector('.message');
+  if (!messageDiv) {
+    messageDiv = document.createElement('div');
+    // 插入到合适的位置
+    const heroSection = document.querySelector('.hero');
+    if (heroSection && heroSection.parentNode) {
+      heroSection.parentNode.insertBefore(messageDiv, heroSection.nextSibling);
+    } else {
+      // 兜底方案：如果找不到 hero 区域，则追加到 body
+      document.body.prepend(messageDiv);
+    }
+  }
+  
+  messageDiv.className = `message ${type}`;
+  messageDiv.textContent = message;
+}
+
+// 提交新配置的函数
+async function submitNewConfig(event) {
+  event.preventDefault(); // 阻止默认表单提交
+  
+  const form = document.getElementById('submitForm');
+  const nameInput = document.getElementById('configName');
+  const urlInput = document.getElementById('configUrl');
+  const submitBtn = form.querySelector('button[type="submit"]');
+  
+  // 验证输入
+  if (!nameInput.value.trim() || !urlInput.value.trim()) {
+    showMessage('请填写完整的信息', 'error');
+    return;
+  }
+  
+  // 禁用提交按钮，防止重复点击
+  submitBtn.disabled = true;
+  submitBtn.textContent = '提交中...';
+  
+  try {
+    // 直接构建请求体
+    const params = new URLSearchParams();
+    params.append('name', nameInput.value.trim());
+    params.append('url', urlInput.value.trim());
+    params.append('action', 'submit_config');
+    
+    const response = await fetch('', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Requested-With': 'XMLHttpRequest'
+      },
+      body: params
+    });
+    
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    
+    const result = await response.json();
+    
+    // 显示结果消息
+    showMessage(result.message, result.status === 'success' ? 'success' : 'error');
+    
+    // 如果提交成功，清空输入框
+    if (result.status === 'success') {
+      nameInput.value = '';
+      urlInput.value = '';
+    }
+    
+  } catch (error) {
+    console.error('Submission error:', error);
+    showMessage('提交失败：网络错误或服务器异常', 'error');
+  } finally {
+    // 重新启用提交按钮
+    submitBtn.disabled = false;
+    submitBtn.textContent = '提交审核';
+  }
+}
+
+// 为提交表单添加事件监听器
+document.getElementById('submitForm').addEventListener('submit', submitNewConfig);
+</script>
+
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6138342451093224"
+     crossorigin="anonymous"></script>
+</body>
+</html>

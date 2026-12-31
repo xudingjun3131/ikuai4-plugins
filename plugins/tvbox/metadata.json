@@ -1,0 +1,18 @@
+{
+  "name": "tvbox",
+  "alias": "TVBox 聚合",
+  "manufacturer": "iKuai",
+  "version": "1.0.0.1",
+  "type": "external",
+  "upgradetype": "upgrade",
+  "description": "TVBox 直播与点播统一入口：自动收录 tvbox.clbug.com 与 iptv.clbug.com 的点播仓库和直播源，在插件页后台一键切换当前生效源；TVBox 客户端只需填入一个聚合地址即可使用全部源。支持多仓自动展开、可用性检测与定时刷新，不是一次性吐出全量地址。",
+  "releasenotes": "v1.0.0.1 首版：统一入口 /tvbox/config.json（生效点播配置 + 直播代理）、后台切换当前点播源/直播源、来源目录定时刷新与可用性检测、多仓子源自动展开。纯 Go 静态引擎，仅监听 lan1 与回环地址。",
+  "arch": [
+    "x86_64"
+  ],
+  "bin": {
+    "x86_64": {
+      "bins/tvbox-x86_64": "bin/tvboxd"
+    }
+  }
+}
