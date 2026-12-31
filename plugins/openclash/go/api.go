@@ -673,11 +673,8 @@ func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
 	delete(patch, "secret")
 	delete(patch, "authentication")
 	delete(patch, "skip-auth-prefixes")
-	// [v1.0.34.18] bind-address 由插件固定为 lan1 真实内网 IP(与其它插件
-	// lan_bind_addr 同口径), 面板/接口不得把它改回 '*' 或 0.0.0.0 暴露到 WAN。
-	delete(patch, "bind-address")
 	if len(patch) == 0 {
-		fail(w, 400, "external-controller / secret / 代理认证 / bind-address 由插件安全管理，不能修改")
+		fail(w, 400, "external-controller / secret / 代理认证由插件安全管理，不能修改")
 		return
 	}
 	// v1.0.17: 面板整块替换 dns/tun，先消毒再转发，避免把无意义的 stack=Mips、
@@ -688,11 +685,6 @@ func (a *App) hPatchConfigs(w http.ResponseWriter, r *http.Request) {
 	}
 	if d, ok := patch["dns"].(map[string]any); ok {
 		sanitizeDNSMap(d, cfg)
-		cur := ""
-		if s, ok := d["listen"].(string); ok {
-			cur = s
-		}
-		d["listen"] = normalizeDNSListen(cur, lanBindIP())
 	}
 	tunTouched := false
 	if t, ok := patch["tun"].(map[string]any); ok {
@@ -768,8 +760,6 @@ func syncPatchToConfigFile(cfgPath string, patch map[string]any) error {
 		return fmt.Errorf("config.yaml 不是合法 YAML map")
 	}
 	mergeConfigPatch(m, updates)
-	// [v1.0.34.18] 写回文件前再收敛一次监听地址(防御式, 与 runtime PATCH 保持同值)。
-	enforceLanBindYAML(m, lanBindIP())
 	out, err := yaml.Marshal(m)
 	if err != nil {
 		return err

@@ -85,21 +85,12 @@ func injectRoutingMarkYAML(m map[string]any) bool {
 }
 
 func defaultConfig(port int, secret, authLine string) string {
-	return defaultConfigWithBind(port, secret, authLine, lanBindIP())
-}
-
-func defaultConfigWithBind(port int, secret, authLine, bindIP string) string {
-	if strings.TrimSpace(bindIP) == "" {
-		bindIP = "127.0.0.1"
-	}
 	return fmt.Sprintf(`# OpenClash 默认配置 · 由引擎首次启动生成, 可在本插件「配置」页修改
 mixed-port: 7890
 socks-port: 7891
 redir-port: 7892
 allow-lan: true
-# [v1.0.34.18] 只绑 lan1 真实内网 IP(与 plugin_lan_bind.sh 的 lan_bind_addr 同口径),
-# 绝不写 '*' / 0.0.0.0: 通配会把 7890/7891/7892/7874 暴露到 WAN 口。
-bind-address: %s
+bind-address: '*'
 mode: rule
 log-level: info
 ipv6: false
@@ -123,7 +114,7 @@ dns:
   enable: true
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
-  listen: %s:7874
+  listen: 0.0.0.0:7874
   default-nameserver:
     - 223.5.5.5
     - 119.29.29.29
@@ -149,7 +140,7 @@ sniffer:
 proxies: []
 rules:
   - MATCH,DIRECT
-`, bindIP, selfRoutingMark, port, secret, authLine, bindIP)
+`, selfRoutingMark, port, secret, authLine)
 }
 
 // EnsureConfig 保证 config.yaml 存在且 secret 已固定(重启不变)。
@@ -178,16 +169,12 @@ func (c *Core) ensureConfigLocked() error {
 	// 已经就位 → 不解析整份配置、不改写文件。真机 config.yaml 6MB/10 万条规则,
 	// yaml.Unmarshal+Marshal 的峰值内存是文件体积的十几倍, 路由器上会被内核
 	// OOM killer 强杀(SIGKILL, 无日志), 这正是「引擎启动后莫名退出」的头号嫌疑。
-	// [v1.0.34.18] 快路径同时要求监听地址已绑定 lan1 IP(bind-address 与
-	// dns.listen 主机), 老配置里 bind-address: '*' / 0.0.0.0:7874 会走一次
-	// 整份解析改成 lan1 IP, 之后稳态仍走快路径。
-	bindIP := lanBindIP()
-	if s, ok := configHasRequired(b, cred); ok && lanBindSatisfied(b, bindIP) {
+	if s, ok := configHasRequired(b, cred); ok {
 		c.setSecret(s)
 		return nil
 	}
 	if c.Log != nil {
-		c.Log.Printf("config 缺注入项或监听地址未绑 lan1(%s), 走整份解析路径 (%s)", bindIP, memWatermark())
+		c.Log.Printf("config 缺注入项, 走整份解析路径 (%s)", memWatermark())
 	}
 	var m map[string]any
 	if err := yaml.Unmarshal(b, &m); err != nil {
@@ -209,10 +196,6 @@ func (c *Core) ensureConfigLocked() error {
 	// [v1.0.32] 设备自身流量代理(B)需要 mihomo 给自身上游连接打 SO_MARK。
 	// 已有 config.yaml 首次生成时没有这一项, 升级后在此幂等补齐(用户自定义值不覆盖)。
 	if injectRoutingMarkYAML(m) {
-		changed = true
-	}
-	// [v1.0.34.18] 监听地址固定为 lan1 真实 IP, 不再监听 0.0.0.0(含 WAN)。
-	if enforceLanBindYAML(m, bindIP) {
 		changed = true
 	}
 	if changed {
@@ -432,16 +415,9 @@ func (c *Core) SaveConfig(text string, reload bool) error {
 	// [v1.0.27] 任何配置保存/重建路径都不得丢掉代理认证。
 	if cred, err := EnsureProxyAuth(c); err == nil {
 		var m map[string]any
-		if yaml.Unmarshal([]byte(text), &m) == nil && m != nil {
-			changed := injectionForYAML(m, cred)
-			// [v1.0.34.18] 无论来自原始文本还是面板 PATCH, 监听地址都强制收敛到 lan1 IP。
-			if enforceLanBindYAML(m, lanBindIP()) {
-				changed = true
-			}
-			if changed {
-				if merged, e := yaml.Marshal(m); e == nil {
-					text = string(merged)
-				}
+		if yaml.Unmarshal([]byte(text), &m) == nil && m != nil && injectionForYAML(m, cred) {
+			if merged, e := yaml.Marshal(m); e == nil {
+				text = string(merged)
 			}
 		}
 	}

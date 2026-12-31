@@ -443,14 +443,14 @@ var CFG_GROUPS = [
   {p:'socks-port',l:'SOCKS 端口 socks-port',t:'n',d:0},
   {p:'redir-port',l:'REDIRECT 透明代理端口',t:'n',d:0},
   {p:'tproxy-port',l:'TPROXY 透明代理端口',t:'n',d:0},
-  {p:'bind-address',l:'监听地址 bind-address（插件固定为 lan1 内网 IP，保存时自动覆盖）',t:'t',d:''},
+  {p:'bind-address',l:'监听地址 bind-address',t:'t',d:''},
   {p:'iptables.enable',l:'启用 iptables 透明代理',t:'b',d:false},
   {p:'iptables.tproxy-port',l:'iptables TPROXY 端口',t:'n',d:0}
  ]},
  {n:'DNS / fake-ip（默认不使用 fake-ip）', h:'默认 redir-host：DNS 返回真实 IP，不启用 fake-ip。fake-ip 键仍可查看与编辑，但仅在 enhanced-mode=fake-ip 时生效，切换到 redir-host 后自动失效。dns.nameserver-policy 等未列出的复杂键原样保留。', f:[
   {p:'dns.enable',l:'启用 DNS dns.enable',t:'b',d:false},
   {p:'dns.enhanced-mode',l:'增强模式 enhanced-mode',t:'s',o:['redir-host','fake-ip',''],d:'redir-host'},
-  {p:'dns.listen',l:'DNS 监听 listen（主机固定为 lan1 内网 IP，仅端口按填写生效）',t:'t',d:''},
+  {p:'dns.listen',l:'DNS 监听 listen',t:'t',d:''},
   {p:'dns.ipv6',l:'DNS IPv6',t:'b',d:false},
   {p:'dns.prefer-h3',l:'优先 HTTP/3 prefer-h3',t:'b',d:false},
   {p:'dns.use-system-hosts',l:'使用系统 hosts',t:'b',d:false},
