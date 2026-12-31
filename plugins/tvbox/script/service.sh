@@ -198,7 +198,7 @@ set_port() {
 
 __json_escape() { printf '%s' "$1" | tr -d '\n\r' | sed 's/\\/_/g; s/"/_/g'; }
 
-show() {
+__show_data() {
     local status=0 autostart=0 version="unknown" p pid=0 st ip bootlog="" lan=""
     p=$(__find_pid)
     if [ -n "$p" ]; then
@@ -218,6 +218,12 @@ show() {
     version=$(__json_escape "$version")
     bootlog=$(__json_escape "$bootlog")
     __json_result__="{\"status\":$status,\"autostart\":$autostart,\"apiPort\":$API_PORT,\"bindAddr\":\"$ip\",\"version\":\"$version\",\"pid\":$pid,\"startup_log\":\"$bootlog\",\"detail\":$st}"
+    return 0
+}
+
+# 固件 Show 会先调 __show_<TYPE>（默认 data）再输出 $__json_result__；
+# 缺 __show_data 时 show 返回 "unknown TYPE (data)"，页面读不到 autostart。
+show() {
     Show __json_result__
 }
 

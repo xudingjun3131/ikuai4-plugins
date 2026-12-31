@@ -1153,3 +1153,21 @@ iptv.clbug.com 97 个分类 94 条 ok；其余进「失效/未识别」不参与
 全绿 + `go vet`；hermes 上 `-refresh-once` 35s、切换「潇洒」(111 站) 与「地方频道 · IPv4 直播」(159 台) 后
 `config.json`、`/tvbox/live.m3u` 均正确变化，多仓父入口设当前被 400 拒绝；无头 Chrome 用真实 API 响应
 mock 渲染四个标签页通过。本机未接真机 iKuai（仅验证引擎 + 页面 + 打包，ipk 3 个脚本/1 二进制/页面齐全）。
+
+## 2026-12-31 TVBox 聚合 v1.0.0.2 修复开机自启开关回显（plugins/tvbox）
+
+admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是未勾选」。
+
+- **根因**：`tool` 无——tvbox `script/service.sh` 的 `show()` 直接算好 `__json_result__` 再 `Show __json_result__`，
+  **没有定义 `__show_data()`**。固件 `/etc/ikcommon` 的 `Show()` 会先调 `__show_<TYPE>`（默认 `data`），
+  函数不存在时输出 `unknown TYPE (data)` 并 return 1，导致 `show` 行动作整体失败 →
+  页面 `call('show',{TYPE:'data'})` 拿不到 `autostart`，`autostart` 永远回退 0 → 复选框再次进入总是不勾选。
+  `set_auto_start` 本身没问题（`Command` 把 `enabled=1` 做 `local $@` 动态作用域，写文件成功）。
+- **修法**：把原 `show()` 主体改名为 `__show_data()`（`__json_result__` 保持全局、末尾 `return 0`），
+  另加 `show() { Show __json_result__; }`；与 fakesip/netfence 等 19 个正常插件同构。
+- **复现/验证**：按 genz 固件 `/etc/ikcommon` 原样复制 `Show`/`Command` 写最小 harness（`/tmp/tbtest_run.sh`）：
+  旧版 `show` 输出 `unknown TYPE (data)`；修复后 `set_auto_start enabled=1` → 落 `autostart` 文件、
+  `show` 回读 `autostart:1`；`enabled=0` → 删文件、回读 0。`bash -n`、`make static-gate`、`go test` 全过。
+- **版本**：`1.0.0.1 → 1.0.0.2`（仅注入版本号重编引擎）；releasenotes 不含 `" \ 反引号 $ 换行`。
+- **同类隐患**：`grep -L __show_data plugins/*/script/service.sh` 仍列出 frps/mds/npc/nps/smartdns/socks5/vnt
+  7 个，非本轮范围，未动。
