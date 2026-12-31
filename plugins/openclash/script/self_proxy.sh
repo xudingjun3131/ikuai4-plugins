@@ -44,6 +44,21 @@ IP="${OC_IP:-/sbin/ip}"
 CGROOT="${OC_CGROUP_ROOT:-/sys/fs/cgroup}"
 PROCROOT="${OC_PROC_ROOT:-/proc}"
 
+# [v1.0.34.18] mihomo 现在只监听 lan1 真实内网 IP(bind-address / dns.listen 不再是
+# 0.0.0.0)。nat OUTPUT 里 REDIRECT 会把目的改成 127.0.0.1, 只绑 lan1 IP 的 mihomo
+# 收不到 → 设备自身流量/DNS 全部失效。这里改 DNAT 到 lan1 IP:<port>:
+# 本机发往自身 lan1 IP 的包走 loopback 本地投递, 正好落到 mihomo 的监听地址。
+__selfdir="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+[ -f "$__selfdir/plugin_lan_bind.sh" ] && . "$__selfdir/plugin_lan_bind.sh"
+self_bind_ip(){
+  local a=""
+  if type lan_bind_addr >/dev/null 2>&1; then
+    a=$(lan_bind_addr 2>/dev/null | head -1)
+  fi
+  case "$a" in ''|'*') a=127.0.0.1 ;; esac
+  printf '%s' "$a"
+}
+
 CHAIN=OPENCLASH_SELF
 MARK=2333                 # mihomo routing-mark（SO_MARK），与 defaultConfig 注入一致
 CGROUP="openclash-self"   # cgroup 子目录名
@@ -126,7 +141,8 @@ cfg_upstream_dns(){
 # 目标选择性: 只有目标是 fake-ip 段的 TCP 才 REDIRECT 到 redir-port。
 # 绝不声明 :OUTPUT，否则 restore 会清空固件原有 OUTPUT 规则。
 gen_self_rules(){
-  local redir="$1" dns="$2" fakeip="$3" d u
+  local redir="$1" dns="$2" fakeip="$3" bind d u
+  bind=$(self_bind_ip)
   {
     printf '*nat\n:%s - [0:0]\n' "$CHAIN"
     printf -- '-A OUTPUT -p tcp -j %s\n' "$CHAIN"
@@ -136,16 +152,16 @@ gen_self_rules(){
       printf -- '-A %s -p udp --dport 53 -d %s -j RETURN\n' "$CHAIN" "$u"
       printf -- '-A %s -p tcp --dport 53 -d %s -j RETURN\n' "$CHAIN" "$u"
     done
-    # 2) 设备自身 DNS -> mihomo fake-ip 监听(需代理域名返回 198.18.x.x)
+    # 2) 设备自身 DNS -> mihomo fake-ip 监听(DNAT 到 lan1 IP:port, 需代理域名返回 198.18.x.x)
     if [ "$dns" != "0" ]; then
-      printf -- '-A %s -p udp --dport 53 -j REDIRECT --to-ports %s\n' "$CHAIN" "$dns"
-      printf -- '-A %s -p tcp --dport 53 -j REDIRECT --to-ports %s\n' "$CHAIN" "$dns"
+      printf -- '-A %s -p udp --dport 53 -j DNAT --to-destination %s:%s\n' "$CHAIN" "$bind" "$dns"
+      printf -- '-A %s -p tcp --dport 53 -j DNAT --to-destination %s:%s\n' "$CHAIN" "$bind" "$dns"
     fi
     printf -- '-A %s -o lo -j RETURN\n' "$CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$CHAIN" "$d"; done
     for p in $(self_ports | sort -un); do printf -- '-A %s -p tcp --dport %s -j RETURN\n' "$CHAIN" "$p"; done
-    # 3) 唯一 REDIRECT: 目标为 fake-ip 段(需走代理)的 TCP
-    printf -- '-A %s -p tcp -d %s -j REDIRECT --to-ports %s\n' "$CHAIN" "$fakeip" "$redir"
+    # 3) 唯一劫持: 目标为 fake-ip 段(需走代理)的 TCP -> DNAT 到 lan1 IP:redir-port
+    printf -- '-A %s -p tcp -d %s -j DNAT --to-destination %s:%s\n' "$CHAIN" "$fakeip" "$bind" "$redir"
     printf 'COMMIT\n'
   } > "$RULES" 2>/dev/null
 }
@@ -181,10 +197,11 @@ do_self_probe(){
 # ---- 下发 ----
 do_self_apply(){
   ensure_libdir || { fail_json "无法建立 xtables 扩展目录"; return 0; }
-  local redir dns fakeip u p d attached=0
+  local redir dns fakeip u p d attached=0 bind
   redir=$(cfg_num redir-port); [ -n "$redir" ] || redir=0
   dns=$(cfg_dns_port)
   fakeip=$(cfg_fakeip)
+  bind=$(self_bind_ip)
   # fail-closed: 三个要素齐备才下发
   if [ "$redir" = "0" ]; then fail_json "config.yaml 未配置 redir-port，无法接管设备自身流量"; return 0; fi
   if [ "$dns" = "0" ]; then fail_json "config.yaml 未配置 dns.listen，设备自身 DNS 无法走 fake-ip，已拒绝下发"; return 0; fi
@@ -197,17 +214,17 @@ do_self_apply(){
     ipt -t nat -A "$CHAIN" -p udp --dport 53 -d "$u" -j RETURN
     ipt -t nat -A "$CHAIN" -p tcp --dport 53 -d "$u" -j RETURN
   done
-  ipt -t nat -A "$CHAIN" -p udp --dport 53 -j REDIRECT --to-ports "$dns"
-  ipt -t nat -A "$CHAIN" -p tcp --dport 53 -j REDIRECT --to-ports "$dns"
+  ipt -t nat -A "$CHAIN" -p udp --dport 53 -j DNAT --to-destination "$bind:$dns"
+  ipt -t nat -A "$CHAIN" -p tcp --dport 53 -j DNAT --to-destination "$bind:$dns"
   ipt -t nat -A "$CHAIN" -o lo -j RETURN
   for d in $BYPASS; do ipt -t nat -A "$CHAIN" -d "$d" -j RETURN; done
   for p in $(self_ports | sort -un); do ipt -t nat -A "$CHAIN" -p tcp --dport "$p" -j RETURN; done
-  ipt -t nat -A "$CHAIN" -p tcp -d "$fakeip" -j REDIRECT --to-ports "$redir" || { fail_json "fake-ip 段 REDIRECT 下发失败"; do_self_remove_quiet; return 0; }
+  ipt -t nat -A "$CHAIN" -p tcp -d "$fakeip" -j DNAT --to-destination "$bind:$redir" || { fail_json "fake-ip 段 DNAT 下发失败"; do_self_remove_quiet; return 0; }
   ipt -t nat -I OUTPUT 1 -p tcp -j "$CHAIN" || { fail_json "OUTPUT TCP 跳链下发失败"; do_self_remove_quiet; return 0; }
   ipt -t nat -I OUTPUT 1 -p udp --dport 53 -j "$CHAIN" || { fail_json "OUTPUT DNS(UDP) 跳链下发失败"; do_self_remove_quiet; return 0; }
-  printf 'mode=fakeip-selective redir=%s dns=%s fakeip=%s pending=1\n' "$redir" "$dns" "$fakeip" > "$STATE"
-  log "applied(pending) mode=fakeip-selective redir=$redir dns=$dns fakeip=$fakeip"
-  jout "{\"ok\":true,\"action\":\"self-apply\",\"pending\":true,\"mode\":\"fakeip-selective\",\"redir_port\":$redir,\"dns_port\":$dns,\"fakeip_range\":\"$fakeip\",\"self_mark\":$MARK,\"note\":\"只对 fake-ip 段 TCP REDIRECT；设备自身 DNS 走 fake-ip 监听；mihomo 出站不在该段故无回环。等待引擎侧设备自身 HTTPS 自检，失败自动撤除\"}"
+  printf 'mode=fakeip-selective redir=%s dns=%s fakeip=%s bind=%s pending=1\n' "$redir" "$dns" "$fakeip" "$bind" > "$STATE"
+  log "applied(pending) mode=fakeip-selective redir=$redir dns=$dns fakeip=$fakeip bind=$bind"
+  jout "{\"ok\":true,\"action\":\"self-apply\",\"pending\":true,\"mode\":\"fakeip-selective\",\"redir_port\":$redir,\"dns_port\":$dns,\"fakeip_range\":\"$fakeip\",\"bind_addr\":\"$bind\",\"self_mark\":$MARK,\"note\":\"只对 fake-ip 段 TCP 做 DNAT；设备自身 DNS 走 fake-ip 监听；mihomo 出站不在该段故无回环。等待引擎侧设备自身 HTTPS 自检，失败自动撤除\"}"
 }
 
 self_commit(){

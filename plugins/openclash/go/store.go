@@ -258,6 +258,8 @@ func mergeConfig(baseText string, sub map[string]any, custom []string) (string, 
 	if err := yaml.Unmarshal([]byte(baseText), &base); err != nil || base == nil {
 		base = map[string]any{}
 	}
+	// [v1.0.34.18] 订阅合并保留本地监听项: 强制收敛到 lan1 IP, 绝不写回 0.0.0.0。
+	enforceLanBindYAML(base, lanBindIP())
 	carry := []string{"proxies", "proxy-groups", "rule-providers", "proxy-providers", "sub-rules"}
 	for _, k := range carry {
 		if v, ok := sub[k]; ok {
