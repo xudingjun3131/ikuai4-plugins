@@ -122,24 +122,53 @@ func NewRunner(dataDir string, timeout time.Duration) (*Runner, error) {
 }
 
 // Reload re-reads all *.js files from the scripts directory.
+// [v1.7.2.34] 同时加载需求组私有脚本 <scriptsDir>/.groups/<groupID>/*.js
+// (私有脚本不再放公共脚本目录, 但运行时仍要执行)。
 func (r *Runner) Reload() error {
 	entries, err := os.ReadDir(r.dir)
 	if err != nil {
 		return fmt.Errorf("script: readdir: %w", err)
 	}
-	var list []namedScript
+	type scriptFile struct{ name, path string }
+	var files []scriptFile
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".js") {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(r.dir, e.Name()))
+		files = append(files, scriptFile{e.Name(), filepath.Join(r.dir, e.Name())})
+	}
+	if gents, err := os.ReadDir(filepath.Join(r.dir, groupScriptsDir)); err == nil {
+		for _, ge := range gents {
+			if !ge.IsDir() || !validGroupID(ge.Name()) {
+				continue
+			}
+			pents, err := os.ReadDir(filepath.Join(r.dir, groupScriptsDir, ge.Name()))
+			if err != nil {
+				continue
+			}
+			for _, pe := range pents {
+				if pe.IsDir() || !strings.HasSuffix(strings.ToLower(pe.Name()), ".js") {
+					continue
+				}
+				files = append(files, scriptFile{pe.Name(), filepath.Join(r.dir, groupScriptsDir, ge.Name(), pe.Name())})
+			}
+		}
+	}
+	seen := make(map[string]bool, len(files))
+	var list []namedScript
+	for _, f := range files {
+		if seen[f.name] {
+			continue
+		}
+		seen[f.name] = true
+		b, err := os.ReadFile(f.path)
 		if err != nil {
-			return fmt.Errorf("script: read %s: %w", e.Name(), err)
+			return fmt.Errorf("script: read %s: %w", f.name, err)
 		}
 		// [compile-cache] goja.Compile 一次, 之后每个 flow 用 RunProgram 复用字节码。
 		// 订阅脚本可达数百 KB(BaiduCloud/kuwo), 每请求重新解析会在 100ms 预算内超时。
-		prog, cerr := goja.Compile(e.Name(), string(b), false)
-		list = append(list, namedScript{name: e.Name(), src: string(b), prog: prog, compileErr: cerr})
+		prog, cerr := goja.Compile(f.name, string(b), false)
+		list = append(list, namedScript{name: f.name, src: string(b), prog: prog, compileErr: cerr})
 	}
 	r.mu.Lock()
 	r.scripts = list

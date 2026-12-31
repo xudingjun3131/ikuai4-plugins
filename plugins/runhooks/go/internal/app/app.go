@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -221,6 +222,26 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: groups: %w", err)
+	}
+
+	// [v1.7.2.34] 需求组自定义脚本与公共脚本库分离: 把各组 custom_scripts
+	// (含旧版 grp- 前缀脚本)从公共 scripts/ 顶层迁入 scripts/.groups/<groupID>/，
+	// 规则库/公共列表/其它需求组不再可见, 运行时仍由 Runner 一并加载执行。
+	migratedScripts := 0
+	for _, g := range groupsStore.List() {
+		names := append([]string{}, g.CustomScripts...)
+		for _, n := range g.Scripts {
+			if strings.HasPrefix(n, "grp-") {
+				names = append(names, n)
+			}
+		}
+		if moved := gallery.MigrateOwnedToPrivate(g.ID, names); len(moved) > 0 {
+			migratedScripts += len(moved)
+			log.Info("group scripts migrated to private dir", "group", g.Name, "count", len(moved))
+		}
+	}
+	if migratedScripts > 0 {
+		reloadScripts()
 	}
 
 	// [v1.7.2.32] 需求组从 Git 仓库同步: 配置 + 账本落在 <dataDir>/git-sync/,

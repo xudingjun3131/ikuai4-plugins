@@ -977,7 +977,8 @@ func (g *Gallery) Remove(name string) error {
 	return os.Remove(filepath.Join(g.dir, name))
 }
 
-// ListInstalled returns *.js basenames in the scripts dir.
+// ListInstalled returns *.js basenames in the scripts dir (public top-level only;
+// group-private scripts live in .groups/<groupID>/ and are NOT listed here).
 func (g *Gallery) ListInstalled() []string {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
@@ -992,6 +993,257 @@ func (g *Gallery) ListInstalled() []string {
 		}
 	}
 	return out
+}
+
+// [v1.7.2.34] 需求组自定义脚本与公共脚本库物理分离:
+//
+//	public : <scriptsDir>/*.js               (规则库 / 公共脚本, 所有需求组可见)
+//	private: <scriptsDir>/.groups/<groupID>/*.js (仅归属需求组的 custom_scripts 可见)
+//
+// 公共列表(listJS / ListInstalled / MCP list_scripts)只扫顶层文件, 天然看不到私有目录。
+const groupScriptsDir = ".groups"
+
+func validGroupID(groupID string) bool {
+	if len(groupID) < 4 || len(groupID) > 80 || !strings.HasPrefix(groupID, "grp-") {
+		return false
+	}
+	for _, r := range groupID {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (g *Gallery) groupDir(groupID string) string {
+	return filepath.Join(g.dir, groupScriptsDir, groupID)
+}
+
+func (g *Gallery) groupIDsLocked() []string {
+	ents, err := os.ReadDir(filepath.Join(g.dir, groupScriptsDir))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		if e.IsDir() && validGroupID(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// AddGroup writes raw source as name.js into the private script dir of groupID.
+func (g *Gallery) AddGroup(groupID, name, source string) (string, error) {
+	if !validGroupID(groupID) {
+		return "", fmt.Errorf("invalid group id")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", fmt.Errorf("file name required")
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".js") {
+		name += ".js"
+	}
+	name = filepath.Base(name)
+	if name == "." || name == ".." || name == ".js" ||
+		strings.Contains(name, string(filepath.Separator)) {
+		return "", fmt.Errorf("invalid file name")
+	}
+	if len(source) > 1<<20 {
+		return "", fmt.Errorf("script too large (max 1MiB)")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	dir := g.groupDir(groupID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o600); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// ReadGroup reads a script from the private dir of groupID.
+func (g *Gallery) ReadGroup(groupID, name string) (string, error) {
+	if !validGroupID(groupID) {
+		return "", fmt.Errorf("invalid group id")
+	}
+	name = g.normalizeScriptName(name)
+	if name == "" {
+		return "", fmt.Errorf("invalid file name")
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	b, err := os.ReadFile(filepath.Join(g.groupDir(groupID), name))
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// RemoveGroup deletes a script from the private dir of groupID.
+func (g *Gallery) RemoveGroup(groupID, name string) error {
+	if !validGroupID(groupID) {
+		return fmt.Errorf("invalid group id")
+	}
+	name = g.normalizeScriptName(name)
+	if name == "" {
+		return fmt.Errorf("invalid file name")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return os.Remove(filepath.Join(g.groupDir(groupID), name))
+}
+
+// ListGroupInstalled returns *.js basenames in the private dir of groupID.
+func (g *Gallery) ListGroupInstalled(groupID string) []string {
+	if !validGroupID(groupID) {
+		return nil
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	ents, err := os.ReadDir(g.groupDir(groupID))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".js") {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// PrivateOwner returns the groupID whose private dir contains name, or "".
+func (g *Gallery) PrivateOwner(name string) string {
+	name = g.normalizeScriptName(name)
+	if name == "" {
+		return ""
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	for _, gid := range g.groupIDsLocked() {
+		if st, err := os.Stat(filepath.Join(g.groupDir(gid), name)); err == nil && !st.IsDir() {
+			return gid
+		}
+	}
+	return ""
+}
+
+// ReadAny reads a script by name: public top-level first, then group-private dirs.
+// 管理面(MCP get_script / 需求组编辑 / git-sync 本地镜像)按名字读取用;
+// 公共列表接口不会因此暴露私有脚本。
+func (g *Gallery) ReadAny(name string) (string, error) {
+	name = g.normalizeScriptName(name)
+	if name == "" {
+		return "", fmt.Errorf("invalid file name")
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if b, err := os.ReadFile(filepath.Join(g.dir, name)); err == nil {
+		return string(b), nil
+	}
+	for _, gid := range g.groupIDsLocked() {
+		if b, err := os.ReadFile(filepath.Join(g.groupDir(gid), name)); err == nil {
+			return string(b), nil
+		}
+	}
+	return "", fmt.Errorf("script %q not found: %w", name, os.ErrNotExist)
+}
+
+// RemoveAny removes the public copy and every group-private copy of name.
+func (g *Gallery) RemoveAny(name string) error {
+	name = g.normalizeScriptName(name)
+	if name == "" {
+		return fmt.Errorf("invalid file name")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	removed := false
+	if err := os.Remove(filepath.Join(g.dir, name)); err == nil {
+		removed = true
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	for _, gid := range g.groupIDsLocked() {
+		if err := os.Remove(filepath.Join(g.groupDir(gid), name)); err == nil {
+			removed = true
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	if !removed {
+		return fmt.Errorf("script %q not found: %w", name, os.ErrNotExist)
+	}
+	return nil
+}
+
+// HasScript reports whether name exists as a public script or in any group's private dir.
+func (g *Gallery) HasScript(name string) bool {
+	name = g.normalizeScriptName(name)
+	if name == "" {
+		return false
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if st, err := os.Stat(filepath.Join(g.dir, name)); err == nil && !st.IsDir() {
+		return true
+	}
+	for _, gid := range g.groupIDsLocked() {
+		if st, err := os.Stat(filepath.Join(g.groupDir(gid), name)); err == nil && !st.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// MigrateOwnedToPrivate moves public top-level scripts owned by groupID (per
+// groups custom_scripts) into its private dir. 幂等: 已迁走的不重复处理;
+// 若私有副本已存在则保留私有副本并清理同名公共文件(公共目录不允许残留组私有脚本)。
+func (g *Gallery) MigrateOwnedToPrivate(groupID string, names []string) []string {
+	if !validGroupID(groupID) {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	dir := g.groupDir(groupID)
+	var moved []string
+	for _, raw := range names {
+		name := g.normalizeScriptName(raw)
+		if name == "" {
+			continue
+		}
+		pub := filepath.Join(g.dir, name)
+		st, err := os.Stat(pub)
+		if err != nil || st.IsDir() {
+			continue
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			continue
+		}
+		priv := filepath.Join(dir, name)
+		if _, err := os.Stat(priv); err == nil {
+			if os.Remove(pub) == nil {
+				moved = append(moved, name)
+			}
+			continue
+		}
+		if err := os.Rename(pub, priv); err == nil {
+			moved = append(moved, name)
+			continue
+		}
+		if b, rerr := os.ReadFile(pub); rerr == nil {
+			if werr := os.WriteFile(priv, b, 0o600); werr == nil {
+				_ = os.Remove(pub)
+				moved = append(moved, name)
+			}
+		}
+	}
+	return moved
 }
 
 // normalizeScriptName sanitizes a script file name: base name, .js suffix,

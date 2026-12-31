@@ -576,14 +576,18 @@ func (s *Service) Sync(ctx context.Context) (Result, error) {
 
 		for _, sc := range rg.scripts {
 			scriptsNeeded[sc.name] = true
-			cur, readErr := s.gallery.Read(sc.name)
+			// [v1.7.2.34] 需求组脚本写入该组私有目录(.groups/<groupID>/)，不再写公共脚本库。
+			cur, readErr := s.gallery.ReadGroup(id, sc.name)
 			if readErr == nil && cur == sc.content {
+				// 同名公共副本属于历史遗留，清理掉避免泄漏到规则库
+				_ = s.gallery.Remove(sc.name)
 				continue
 			}
-			if _, err := s.gallery.Add(sc.name, sc.content); err != nil {
+			if _, err := s.gallery.AddGroup(id, sc.name, sc.content); err != nil {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("%s: 脚本 %s 写入失败: %v", rg.folder, sc.name, err))
 				continue
 			}
+			_ = s.gallery.Remove(sc.name)
 			res.ScriptsWritten = append(res.ScriptsWritten, sc.name)
 		}
 
@@ -649,7 +653,7 @@ func (s *Service) Sync(ctx context.Context) (Result, error) {
 			keptManaged[name] = true
 			continue
 		}
-		if err := s.gallery.Remove(name); err != nil && !os.IsNotExist(err) {
+		if err := s.gallery.RemoveAny(name); err != nil && !os.IsNotExist(err) {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("删除脚本 %s 失败: %v", name, err))
 			continue
 		}

@@ -599,7 +599,7 @@ func registerMaintenanceTools(ms *mcp.Server, deps Deps) {
 			if deps.Scripts == nil || in.Name == "" {
 				return nil, nil, fmt.Errorf("name required")
 			}
-			src, err := deps.Scripts.Read(in.Name)
+			src, err := deps.Scripts.ReadAny(in.Name)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -615,7 +615,7 @@ func registerMaintenanceTools(ms *mcp.Server, deps Deps) {
 			if deps.Scripts == nil {
 				return nil, nil, fmt.Errorf("scripts not configured")
 			}
-			if err := deps.Scripts.Remove(in.Name); err != nil {
+			if err := deps.Scripts.RemoveAny(in.Name); err != nil {
 				return nil, nil, err
 			}
 			if deps.OnScriptChange != nil {

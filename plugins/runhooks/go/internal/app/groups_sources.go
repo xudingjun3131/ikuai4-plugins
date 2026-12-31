@@ -40,12 +40,7 @@ func (s *groupsSources) RuleExists(id string) bool {
 }
 
 func (s *groupsSources) ScriptExists(name string) bool {
-	for _, n := range s.gallery.ListInstalled() {
-		if n == name {
-			return true
-		}
-	}
-	return false
+	return s.gallery.HasScript(name)
 }
 
 func (s *groupsSources) ScriptErrors() []groups.ScriptIssue {

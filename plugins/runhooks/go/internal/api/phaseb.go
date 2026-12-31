@@ -99,9 +99,9 @@ func scriptListHandler(g *script.Gallery) http.HandlerFunc {
 	}
 }
 
-// [unified-rules v1.4] POST /api/scripts: 直接上传脚本内容 {name, content} →
-// gallery.Add + 热重载; DELETE /api/scripts/<name>: 删除脚本文件。
-// 与 MCP add_script/remove_script 同能力(REST 化), 统一规则页的「脚本」类型用。
+// [unified-rules v1.4] POST /api/scripts/import: 直接上传脚本内容 {name, content, group?}。
+// [v1.7.2.34] 带 group 时写入该需求组私有脚本目录(.groups/<groupID>/)，否则写公共脚本库。
+// DELETE /api/scripts/<name>?group=<gid>: 删除脚本文件(私有脚本必须带归属组校验)。
 func scriptUploadHandler(g *script.Gallery, onApply func()) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if g == nil {
@@ -112,6 +112,7 @@ func scriptUploadHandler(g *script.Gallery, onApply func()) http.HandlerFunc {
 			var body struct {
 				Name    string `json:"name"`
 				Content string `json:"content"`
+				Group   string `json:"group"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				http.Error(w, "invalid json", http.StatusBadRequest)
@@ -121,7 +122,15 @@ func scriptUploadHandler(g *script.Gallery, onApply func()) http.HandlerFunc {
 				http.Error(w, "content required", http.StatusBadRequest)
 				return
 			}
-			name, err := g.Add(body.Name, body.Content)
+			var (
+				name string
+				err  error
+			)
+			if strings.TrimSpace(body.Group) != "" {
+				name, err = g.AddGroup(strings.TrimSpace(body.Group), body.Name, body.Content)
+			} else {
+				name, err = g.Add(body.Name, body.Content)
+			}
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -147,9 +156,24 @@ func scriptDeleteHandler(g *script.Gallery, onApply func()) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
+		qGroup := strings.TrimSpace(r.URL.Query().Get("group"))
+		owner := g.PrivateOwner(name)
+		// 私有脚本只对归属组可见: 未带正确 group 一律按不存在处理。
+		if owner != "" && qGroup != owner {
+			http.NotFound(w, r)
+			return
+		}
 		// [rule-library v1.7] GET 读取脚本原文, 供卡片详情与编辑用。
 		if r.Method == http.MethodGet {
-			src, err := g.Read(name)
+			var (
+				src string
+				err error
+			)
+			if owner != "" {
+				src, err = g.ReadGroup(owner, name)
+			} else {
+				src, err = g.Read(name)
+			}
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusNotFound)
 				return
@@ -161,7 +185,13 @@ func scriptDeleteHandler(g *script.Gallery, onApply func()) http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if err := g.Remove(name); err != nil {
+		var err error
+		if owner != "" {
+			err = g.RemoveGroup(owner, name)
+		} else {
+			err = g.Remove(name)
+		}
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}

@@ -1270,3 +1270,20 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
 - **根因 2（git-sync 制造偏差）**：`internal/gitsync/gitsync.go` 的 `scanRepo` 按文件名字母序重排 `scripts`（忽略 group.json 声明顺序）；`buildGroup` 把 `custom_scripts` 强制写成全部 `scripts`（忽略 group.json 的 `custom_scripts`）。导致同步后 4 组（爱奇艺／洪恩／小伴龙／win10）的数组顺序 / custom_scripts 与本地仓库 group.json 不一致，二次同步也非严格幂等（`sync.py --dry-run` 报 meta updated 4）。修复：scripts 顺序以 group.json 声明的 scripts 为准，未声明文件按字母序补末尾；custom_scripts 按 group.json 取值并过滤到实际存在的脚本（group.json 未声明该字段时才回退为全部脚本）。新增回归 `TestSyncPreservesScriptOrderAndCustomScripts`。
 - **线上数据现场**：`i.itgank.com` NetLoom 最近一次 git-sync 为 00:16:14（commit `452c68d` = 本地仓库/gitea HEAD）；但 00:20~00:22 小伴龙svip 的脚本绑定被清空（`scripts=[]`、`custom_scripts=[]`，`xbl-svip.js` 从脚本库消失、`ella-svip.js` 仍在），与本地仓库 2 个 js 不一致；升级 1.7.2.33 后需重新 git-sync 从仓库恢复 2 个脚本并修正 4 组元数据偏差。
 - **构建/验证**：构建机 `npm run build` 出新 bundle `index-DrscPLWU.js` 并替换 `internal/webui/dist/`（旧 `index-BDdg9cd2.js` 删除）；`go vet ./internal/gitsync/...`、`go test -count=1 ./...` 全绿（含新回归）；`make build-go` 出 1.7.2.33（25,317,560 字节，md5 `12fdcbd71193c42a99829841fbbf22b8`）并同步到 `bins/runhooks-x86_64`；`build.py` 出 `plugin-runhooks-x86_64-v1.7.2.33-Build202612311628.ipk`（9,690,396 字节）。
+
+
+## 2026-01-01 NetLoom(runhooks) v1.7.2.34 需求组自定义脚本与公共脚本库分离
+
+- **用户反馈**：「netloom 的规则库里面出现了一堆需求组里面自定义的脚本，这是不对的啊。需求组自定义的脚本是不能出现在公共规则库里面的，也不能被其他需求组看见啊。产线的 netloom 要更新，数据也要分离调整。」
+- **根因**：此前需求组自定义脚本与公共/订阅脚本同放 `scripts/*.js` 一个目录，归属只靠 group.custom_scripts 让前端做过滤（`ownedScriptNames`）。公共接口 `GET /api/scripts`、MCP `list_scripts` 返回整目录所有 `.js`；历史迭代改名/删除后残留的 12 个无主旧脚本（`hen-math.js` / `hen-pinyin.js` / `hen-shizi.js` / `hen-write.js` / `hen-classstudent.js` / `mg-vip.js` / `mg-adblock.js` / `mg-ott-vip.js` / `tx-vip.js` / `iqiyi-vip.js` / `gitv-pseudo-svip.js` / `gitv-vip-all.js`，注释里都写着所属需求组）不在任何 custom_scripts 里，于是出现在规则库并出现在每个需求组编辑器的「①公共规则」脚本可选列表（被其他需求组看见）。
+- **修法**（`plugins/runhooks`）：
+  - `internal/script/templates.go`：新增 `AddGroup/ReadGroup/RemoveGroup/ListGroupInstalled`（私有目录 `scripts/.groups/<groupID>/`，groupID 严格 `grp-` 校验）、`PrivateOwner/ReadAny/RemoveAny/HasScript`、`MigrateOwnedToPrivate`（把历史遗留在公共目录的组自有脚本迁入私有目录，幂等、冲突保留私有副本清公共副本）。公共列表 `ListInstalled` 只扫顶层文件，天然看不到 `.groups/`。
+  - `internal/script/runner.go`：`Reload` 同时加载顶层公共脚本与 `.groups/<groupID>/*.js` 私有脚本（运行时仍执行）。
+  - `internal/app/app.go`：启动时按各需求组 `custom_scripts`（含旧版 `grp-` 前缀脚本）自动迁移到私有目录并 `reloadScripts()`；`internal/app/groups_sources.go` 的 `ScriptExists` 改用 `gallery.HasScript`（公共+私有）。新增 `internal/script/group_scripts_test.go` 覆盖分离/迁移/Runner 加载。
+  - `internal/gitsync/gitsync.go`：仓库同步改为 `ReadGroup/AddGroup` 写对应组私有目录并清理同名公共副本；清理组脚本用 `RemoveAny` 且引用检查含 `CustomScripts`。
+  - `internal/api/phaseb.go`：`POST /api/scripts/import` 支持 `group` 字段写私有目录；`GET/DELETE /api/scripts/<name>` 私有脚本必须带正确 `?group=<gid>`（否则 404）；`GET /api/scripts` 只列顶层公共/订阅脚本。
+  - `internal/mcp/server.go`：`list_scripts` 仍只列公共脚本；`get_script` 改 `ReadAny`、`remove_script` 改 `RemoveAny`。
+  - 前端 `web/src/components/groups.tsx`：自定义脚本读取/保存/删除带归属组 `group` 参数；编辑器 ①公共规则/②订阅/③自定义脚本列表因公共列表不含私有脚本而天然隔离。
+  - 版本 `1.7.2.33 → 1.7.2.34`；`/Users/xudingjun/ai/netloom/sync.py` 同步脚本适配：`list_scripts` 只含公共脚本，组脚本由 `list_groups` 的 scripts 补齐，未分组提示只看公共脚本。
+- **验证**：构建机 `go test -count=1 ./...` 25 包全绿；`npm run build` 出 `index-C2syjc6E.js`（替换 `index-DrscPLWU.js`）；`make build-go` 1.7.2.34（25,342,136 字节，md5 `832051162716507fe5da9f8ba936dd6c`）；ipk `plugin-runhooks-x86_64-v1.7.2.34-Build202612311642.ipk`（9,698,910 字节）。
+- **产线数据调整**：升级 1.7.2.34 后启动迁移自动把 35 个 custom_scripts 移入私有目录；剩余公共脚本中的 12 个历史无主旧脚本先本地备份再经 `DELETE /api/scripts/<name>` 清理（保留订阅生成的 `sub-sub-47976438-1.js`）。

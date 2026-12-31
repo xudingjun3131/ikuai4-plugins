@@ -457,7 +457,7 @@ export function GroupsPanel() {
     }
     // [v1.7.2.30] 记下原文件名: 保存时才知道是「编辑」还是「改名」。
     setCustomEdit({ kind: "script", name, content: "", origName: name })
-    void fetch(apiURL(`/api/scripts/${encodeURIComponent(name)}`))
+    void fetch(apiURL(`/api/scripts/${encodeURIComponent(name)}?group=${encodeURIComponent(editing ?? "")}`))
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { content?: string } | null) => {
         if (j && typeof j.content === "string") {
@@ -498,9 +498,10 @@ export function GroupsPanel() {
       } else {
         const name = customEdit.name.trim()
         if (!name) { setError("请填脚本文件名"); return }
+        // [v1.7.2.34] 需求组自定义脚本写入该组私有目录(不进入公共脚本库)
         const res = await fetch(apiURL("/api/scripts/import"), {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, content: customEdit.content }),
+          body: JSON.stringify({ name, content: customEdit.content, group: editing }),
         })
         if (!res.ok) { setError(await res.text()); return }
         // [v1.7.2.30] 新增脚本默认勾选(加入本组即生效); 编辑已有脚本保持当前勾选状态;
@@ -538,7 +539,8 @@ export function GroupsPanel() {
   async function deleteCustom(kind: "rule" | "script", id: string) {
     setBusy(true)
     try {
-      const res = await fetch(apiURL(kind === "rule" ? `/api/rules/${encodeURIComponent(id)}` : `/api/scripts/${encodeURIComponent(id)}`), { method: "DELETE" })
+      const scriptURL = `/api/scripts/${encodeURIComponent(id)}?group=${encodeURIComponent(editing ?? "")}`
+      const res = await fetch(apiURL(kind === "rule" ? `/api/rules/${encodeURIComponent(id)}` : scriptURL), { method: "DELETE" })
       if (!res.ok && res.status !== 204) { setError(await res.text()); return }
       const next = {
         rule_ids: draft.rule_ids.filter((x) => x !== id),

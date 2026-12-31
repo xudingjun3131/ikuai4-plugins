@@ -210,11 +210,21 @@ func TestSyncFromLocalRepoAndIdempotent(t *testing.T) {
 	}
 	assertStrings(t, "group2 scripts", g2.Scripts, []string{"mango-tv-svip.js"})
 
-	if got := e.gallery.ListInstalled(); len(got) != 3 {
-		t.Fatalf("installed scripts = %v, want 3 files", got)
+	// [v1.7.2.34] 需求组脚本写入各组私有目录, 公共脚本库(规则库)不再出现
+	if got := e.gallery.ListInstalled(); len(got) != 0 {
+		t.Fatalf("public scripts should stay empty for group-private sync, got %v", got)
 	}
-	if src, err := e.gallery.Read("logic.js"); err != nil || src != "// logic v1\n" {
+	if got := e.gallery.ListGroupInstalled(g1.ID); len(got) != 2 {
+		t.Fatalf("group1 private scripts = %v, want 2 files", got)
+	}
+	if got := e.gallery.ListGroupInstalled(g2.ID); len(got) != 1 {
+		t.Fatalf("group2 private scripts = %v, want 1 file", got)
+	}
+	if src, err := e.gallery.ReadGroup(g1.ID, "logic.js"); err != nil || src != "// logic v1\n" {
 		t.Fatalf("logic.js content = %q, %v", src, err)
+	}
+	if _, err := e.gallery.Read("logic.js"); err == nil {
+		t.Fatalf("logic.js should not exist in public scripts dir")
 	}
 
 	view := e.svc.View()
@@ -277,14 +287,23 @@ func TestSyncUpdateRenameAndPrune(t *testing.T) {
 		t.Fatalf("renamed group lost id: %+v", ga)
 	}
 	assertStrings(t, "group A scripts", ga.Scripts, []string{"a1.js", "a3.js"})
-	if src, err := e.gallery.Read("a1.js"); err != nil || src != "// a1 v2\n" {
+	if src, err := e.gallery.ReadGroup("grp-aaaa111111", "a1.js"); err != nil || src != "// a1 v2\n" {
 		t.Fatalf("a1.js = %q, %v", src, err)
 	}
-	if _, err := e.gallery.Read("a2.js"); err == nil {
+	if src, err := e.gallery.ReadGroup("grp-aaaa111111", "a3.js"); err != nil || src != "// a3 v1\n" {
+		t.Fatalf("a3.js = %q, %v", src, err)
+	}
+	if _, err := e.gallery.ReadGroup("grp-aaaa111111", "a2.js"); err == nil {
+		t.Fatalf("a2.js should be removed from group A private dir")
+	}
+	if _, err := e.gallery.ReadAny("a2.js"); err == nil {
 		t.Fatalf("a2.js should be removed")
 	}
-	if _, err := e.gallery.Read("b1.js"); err != nil {
+	if _, err := e.gallery.ReadAny("b1.js"); err != nil {
 		t.Fatalf("b1.js should be kept (referenced by local group): %v", err)
+	}
+	if len(e.gallery.ListInstalled()) != 0 {
+		t.Fatalf("group sync must not write public scripts: %v", e.gallery.ListInstalled())
 	}
 	if _, ok := e.groups.Get("grp-bbbb222222"); ok {
 		t.Fatalf("组B should be removed")
@@ -299,7 +318,7 @@ func TestSyncUpdateRenameAndPrune(t *testing.T) {
 		t.Fatalf("third Sync: %v", err)
 	}
 	assertStrings(t, "ScriptsRemoved(3rd)", res3.ScriptsRemoved, []string{"b1.js"})
-	if _, err := e.gallery.Read("b1.js"); err == nil {
+	if _, err := e.gallery.ReadAny("b1.js"); err == nil {
 		t.Fatalf("b1.js should be removed now")
 	}
 }
