@@ -177,11 +177,29 @@ mkdir -p /tmp/oneplug && cp -a plugins/reqable /tmp/oneplug/ && python3 build.py
 
 **发布成功但设备看不到新版本时的排查顺序**：① Pages 有 `cache-control: max-age=600`（10 分钟 CDN 缓存），等 10 分钟或先点一次「更新软件源」；② 设备 `updateSoftwareSouce` 是 `wget -qO-` 实时拉、不读本地 HTTP 缓存，URL 没错时点一次就该生效；③ **URL 没错才是前提**——设备 repos.json 跨固件版本残留（固件升级不刷 p3），先看「软件源管理」里那条源的 URL 是不是 `https://xudingjun3131.github.io/ikuai4-plugins`；④ 别把"设备没显示"轻易归因成 CDN 缓存——先证实发布链路四步
 
+### 3.2.1 线上只保留最新版（硬约束，2026-12-31 起）
+
+**GitHub Pages / `gh-pages` 上永远只保留「最新一次构建」这一份产物，不保留任何历史版本的 ipk。**
+
+- `gh-pages` 必须是**单提交（orphan）**：CI 用 `peaceiris/actions-gh-pages` 且 **`force_orphan: true` 不可删、不可改 false**。
+  每次发布整棵树覆盖，旧 ipk 不进历史。手动触发 Pages 重建也要用 orphan（或直接等 CI），**禁止对 `gh-pages` 做普通追加提交/合并**。
+- 发版后核对：`git rev-list --count origin/gh-pages` 应为 1（临时触发提交只会多 1 个空提交），
+  `git ls-tree -r origin/gh-pages` 里 `ipk/` 只应有当前版本那一批文件。
+- 仓库体积红线：GitHub 单仓建议 <1GB、硬顶 2GB；`api.github.com/repos/<owner>/<repo>` 的 `size` 字段（KB）一旦异常上涨立刻查，
+  **别等 pre-receive 报 `Repository is above its size quota`**——那时连删体积的 force-push 都会被拒，只剩删仓/工单两条路。
+- `main` 同样不要屯大二进制：`plugins/*/bins/`、`output/img.tar.gz` 这类产物反复提交也会把历史撑爆（`main` 历史曾达 741MB）。
+  改插件只提交源码 + 必须随包发布的引擎二进制，不要提交本地构建出的 ipk。
+- **事故记录（2026-12-31）**：旧 `gh-pages` 曾用 `force_orphan: false`，108 次发布累积 **6,644 个唯一 ipk blob ≈ 100GB**，
+  仓库 101.7GB 超配额 → 所有 push（含新分支）被 pre-receive 拒绝。处置：旧仓改名 `ikuai4-plugins-archive` 只读保底，
+  同名新建 `ikuai4-plugins`，`main` 以单提交快照 `e071324` 推送（1,101 文件，`.git` 390MB，仅最新版），
+  CI 重建 `gh-pages` 为单提交（~433MB）。新仓 `.git` 是唯一可继续 push 的 clone（`/opt/ikuai4/ikuai4-plugins-clean`）。
+
 ### 3.3 纪律
 
 - **推送由用户执行**（仓库由其自行维护，CI 推送会触发全量重建发布）；改完先告知，本地 commit 不 push
 - 本地构建会弄脏工作区：`output/img.tar.gz` 是被 git 跟踪的——提交前必须 `git checkout -- output/img.tar.gz` 并删掉 `output/ipk/`、`output/plugins.json`，只提交 `plugins/<name>/` 下的源码文件
 - 本地 .ipk 只用于验内容：设备走在线安装，>6MB 的包不能走页面上传（rootfs RAM）
+- **线上只留最新版**：`gh-pages` 永远单提交、`force_orphan: true`，禁止把历次 ipk 累进分支历史（见 3.2.1，已炸过一次 101.7GB）
 - 用户报"我装的是最新版还是坏的"时**不要信版本号，直接下载线上那个 .ipk 验内容**：先从线上 plugins.json 读出 version/build，再 `curl -s <repo>/ipk/plugin-<name>-<arch>-v<ver>-Build<build>.ipk -o old.ipk && tar -xzOf old.ipk ./install.sh | grep -n '<关键行>'`
 
 ---
