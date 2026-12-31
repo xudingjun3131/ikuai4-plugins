@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FakeHTTP 伪装</title>
+<script src="../../static/js/vue.js"></script>
+<script src="../../static/js/plugin.js"></script>
+<link rel="stylesheet" href="../../static/css/plugin.css">
+<style>
+*{box-sizing:border-box;}
+body{background:#f4f7fb!important;margin:0!important;padding:16px!important;color:#1f2733;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:13px;}
+#app{max-width:1100px;margin:0 auto;}
+.card{background:#fff;border:1px solid #e5eaf1;border-radius:8px;padding:18px 20px;margin-bottom:14px;}
+.head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid #e5eaf1;padding-bottom:12px;margin-bottom:14px;}
+.head b{font-size:18px;}
+.badge{padding:3px 10px;border-radius:999px;font-size:12px;background:#eef4ff;color:#2f6fed;border:1px solid #dbe6fb;}
+.badge.on{background:#eaf8f0;color:#2e9e5b;border-color:#c7ebd7;}
+.btn{height:32px;line-height:30px;padding:0 14px;border-radius:6px;font-size:12px;cursor:pointer;border:1px solid #d7dee8;background:#fff;color:#576273;margin-right:8px;}
+.btn_green{background:#2e9e5b;border-color:#2e9e5b;color:#fff;}
+.btn_red{background:#d94a4a;border-color:#d94a4a;color:#fff;}
+.btn_blue{background:#2f6fed;border-color:#2f6fed;color:#fff;}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:10px;}
+.field{display:flex;align-items:center;gap:8px;min-width:220px;}
+.field label{width:110px;color:#576273;text-align:right;}
+.field input[type=text],.field select{height:30px;border:1px solid #d7dee8;border-radius:5px;padding:0 8px;flex:1;min-width:120px;}
+.field input[type=checkbox]{width:16px;height:16px;}
+.hint{color:#8a95a6;font-size:12px;line-height:1.7;background:#f4f7fb;border-radius:6px;padding:9px 12px;margin-top:10px;}
+pre{background:#f7f9fc;border:1px solid #e5eaf1;border-radius:6px;padding:10px;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:12px;margin:8px 0 0;}
+h3{font-size:14px;margin:0 0 10px;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="card">
+    <div class="head">
+      <div><b>FakeHTTP 伪装</b><br><span class="hint" style="padding:0;background:none">TCP 握手伪装为 HTTP/HTTPS，基于 nftables + NFQUEUE（上游 v0.9.18）</span></div>
+      <span class="badge" :class="{on: status===1}">{{ statusText }}</span>
+    </div>
+    <div class="row">
+      <button class="btn" :class="status===1?'btn_red':'btn_green'" @click="toggle">{{ status===1?'停止':'启动' }}</button>
+      <button class="btn btn_blue" @click="save">保存配置</button>
+      <button class="btn" @click="refresh">刷新状态</button>
+      <label style="display:flex;align-items:center;gap:6px;margin-left:8px;cursor:pointer">
+        <input type="checkbox" v-model="autostart" @change="setAuto"> 开机自启
+      </label>
+    </div>
+    <div class="hint">新装默认不启动；启动后会通过 nft 创建 table ip fakehttp 并把 WAN 口 SYN 包送入 NFQUEUE。请确认已升级到含 nftables 的固件（/usr/sbin/nft 可用），且不要同时运行多个 fakehttp 实例。</div>
+  </div>
+
+  <div class="card">
+    <h3>运行参数</h3>
+    <div class="row"><div class="field"><label>伪装域名</label><input type="text" v-model="host" placeholder="www.example.com"></div></div>
+    <div class="row"><div class="field"><label>网卡接口</label><input type="text" v-model="iface" placeholder="留空按默认路由"></div></div>
+    <div class="row">
+      <div class="field"><label>IPv4</label><select v-model="ipv4"><option value="1">开启</option><option value="0">关闭</option></select></div>
+      <div class="field"><label>IPv6</label><select v-model="ipv6"><option value="1">开启</option><option value="0">关闭</option></select></div>
+      <div class="field"><label>入站连接</label><select v-model="inbound"><option value="1">开启</option><option value="0">关闭</option></select></div>
+      <div class="field"><label>出站连接</label><select v-model="outbound"><option value="1">开启</option><option value="0">关闭</option></select></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>防火墙</label><select v-model="use_iptables"><option value="0">nftables（推荐）</option><option value="1">iptables</option></select></div>
+      <div class="field"><label>nft 版本</label><span>{{ nftver || '未检测到' }}</span></div>
+      <div class="field"><label>PID</label><span>{{ pid || '-' }}</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>nftables 规则（table ip fakehttp）</h3>
+    <pre>{{ rules || '（暂无规则）' }}</pre>
+    <h3 style="margin-top:16px">运行日志</h3>
+    <pre>{{ log || '（暂无日志）' }}</pre>
+  </div>
+</div>
+<script>
+function call(action, param, cb) {
+    AjaxPost('/Action/call', {func_name:'plugin_fakehttp', action:action, param:param||{}}, function(r){
+        if (r && r.code === 0) cb(r.results);
+        else alert('操作失败: ' + ((r&&r.message)||'未知错误'));
+    });
+}
+var app = new Vue({
+    el:'#app',
+    data:{
+        status:0, autostart:false, pid:0, nftver:'', rules:'', log:'',
+        host:'www.example.com', iface:'', ipv4:'1', ipv6:'0', inbound:'1', outbound:'1', use_iptables:'0'
+    },
+    computed:{
+        statusText:function(){return this.status===1?'运行中':'已停止';}
+    },
+    mounted:function(){this.refresh();},
+    methods:{
+        refresh:function(){
+            call('show', {TYPE:'data'}, function(d){
+                if (!d) return;
+                app.status=d.status||0; app.autostart=(d.autostart===1); app.pid=d.pid||0;
+                app.nftver=d.nftver||''; app.rules=d.rules||''; app.log=d.log||'';
+                app.host=d.host||'www.example.com'; app.iface=d.iface||'';
+                app.ipv4=String(d.ipv4||'1'); app.ipv6=String(d.ipv6||'0');
+                app.inbound=String(d.inbound||'1'); app.outbound=String(d.outbound||'1');
+                app.use_iptables=String(d.use_iptables||'0');
+            });
+        },
+        toggle:function(){
+            call(this.status===1?'stop':'start', {}, function(){app.refresh();});
+        },
+        setAuto:function(){
+            call('set_auto_start', {enabled: app.autostart?'1':'0'}, function(){app.refresh();});
+        },
+        save:function(){
+            call('set_config', {
+                FAKEHTTP_HOST:app.host, FAKEHTTP_IFACE:app.iface,
+                FAKEHTTP_IPV4:app.ipv4, FAKEHTTP_IPV6:app.ipv6,
+                FAKEHTTP_INBOUND:app.inbound, FAKEHTTP_OUTBOUND:app.outbound,
+                FAKEHTTP_USE_IPTABLES:app.use_iptables
+            }, function(){app.refresh();});
+        }
+    }
+});
+</script>
+</body>
+</html>
