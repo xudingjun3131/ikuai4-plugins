@@ -576,7 +576,21 @@ func (s *Service) Sync(ctx context.Context) (Result, error) {
 
 		for _, sc := range rg.scripts {
 			scriptsNeeded[sc.name] = true
-			// [v1.7.2.34] 需求组脚本写入该组私有目录(.groups/<groupID>/)，不再写公共脚本库。
+			// [v1.7.2.35] 订阅生成脚本(sub-*.js)属于订阅脚本库, 仍写公共目录, 不搬进组私有目录
+			// (例如 win10-百度云加速 组里的 sub-sub-47976438-1.js); 其它脚本视为组自定义脚本,
+			// 写进该组私有目录(.groups/<groupID>/), 并清理同名公共副本防止泄漏到规则库。
+			if strings.HasPrefix(sc.name, "sub-") {
+				cur, readErr := s.gallery.Read(sc.name)
+				if readErr == nil && cur == sc.content {
+					continue
+				}
+				if _, err := s.gallery.Add(sc.name, sc.content); err != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s: 脚本 %s 写入失败: %v", rg.folder, sc.name, err))
+					continue
+				}
+				res.ScriptsWritten = append(res.ScriptsWritten, sc.name)
+				continue
+			}
 			cur, readErr := s.gallery.ReadGroup(id, sc.name)
 			if readErr == nil && cur == sc.content {
 				// 同名公共副本属于历史遗留，清理掉避免泄漏到规则库

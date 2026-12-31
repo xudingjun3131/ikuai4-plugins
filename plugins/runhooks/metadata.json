@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.7.2.34",
+  "version": "1.7.2.35",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.7.2.34 需求组自定义脚本与公共脚本库数据分离: 各组 custom_scripts 改存私有目录 scripts/.groups/<groupID>/ 并在引擎启动时自动把历史遗留在公共目录的私有脚本迁入(幂等), 公共脚本列表(/api/scripts、MCP list_scripts、规则库)只返回公共与订阅脚本, 其他需求组与规则库不再看到任意组的自定义脚本; 需求组编辑器新增/读取/删除自定义脚本走归属组校验(必须带 group 参数), git 仓库同步把仓库脚本写入对应组私有目录并从公共目录清理同名副本, 运行时 Runner 同时加载公共与私有脚本。",
+  "releasenotes": "v1.7.2.35 修复 1.7.2.34 脚本库分离的两个边界问题: 订阅生成脚本(sub-*.js 如 win10-百度云加速 组的 sub-sub-47976438-1.js)仍归属公共订阅脚本库, 仓库同步不再把它搬进组私有目录; 公共脚本列表为空时 /api/scripts 与 MCP list_scripts 返回空数组而不是 null, 避免本地镜像同步脚本解析失败。",
   "arch": [
     "x86_64"
   ],

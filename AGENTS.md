@@ -1287,3 +1287,10 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
   - 版本 `1.7.2.33 → 1.7.2.34`；`/Users/xudingjun/ai/netloom/sync.py` 同步脚本适配：`list_scripts` 只含公共脚本，组脚本由 `list_groups` 的 scripts 补齐，未分组提示只看公共脚本。
 - **验证**：构建机 `go test -count=1 ./...` 25 包全绿；`npm run build` 出 `index-C2syjc6E.js`（替换 `index-DrscPLWU.js`）；`make build-go` 1.7.2.34（25,342,136 字节，md5 `832051162716507fe5da9f8ba936dd6c`）；ipk `plugin-runhooks-x86_64-v1.7.2.34-Build202612311642.ipk`（9,698,910 字节）。
 - **产线数据调整**：升级 1.7.2.34 后启动迁移自动把 35 个 custom_scripts 移入私有目录；剩余公共脚本中的 12 个历史无主旧脚本先本地备份再经 `DELETE /api/scripts/<name>` 清理（保留订阅生成的 `sub-sub-47976438-1.js`）。
+
+### 2026-01-01 NetLoom(runhooks) v1.7.2.35 分离边界修复
+
+- 1.7.2.34 上线后发现两处边界: ① `win10-百度云加速/group.json` 的 `sub-sub-47976438-1.js` 名字是订阅脚本(`sub-*.js`)，却被 git-sync 当成组自定义脚本写进组私有目录并从公共目录删掉（订阅脚本应留公共订阅脚本库）；② 公共脚本列表为空时 `/api/scripts` 与 MCP `list_scripts` 返回 `null`，本地 `/Users/xudingjun/ai/netloom/sync.py` 的 `set(...["scripts"])` 直接 TypeError。
+- 修法：`gitsync` 中 `sub-` 前缀脚本仍走 `gallery.Read/Add` 公共目录，其余写 `ReadGroup/AddGroup` 私有目录并清理同名公共副本；`/api/scripts`、MCP `list_scripts` 空列表返回 `[]`；`sync.py` 加 `or []` 并已提交/推送 gitea（commit `6fd127a`，含 1.7.2.34 适配）。新增 gitsync 订阅脚本地回归。
+- 构建：`go test` 相关包+全量通过；`make build-go` 1.7.2.35（md5 `816bbbc09a4bbfb6473672651b81c3ad`）；ipk `plugin-runhooks-x86_64-v1.7.2.35-Build*.ipk`；前端 bundle 与 1.7.2.34 相同（`index-C2syjc6E.js`）。
+- 产线数据修复：1.7.2.34 的 git-sync 曾把 `sub-sub-47976438-1.js` 搬进 `grp-94aba87daa` 私有目录，升级 1.7.2.35 后删除私有副本并再次 git-sync 写回公共目录；12 个历史无主脚本已本地备份到 `/tmp/netloom-orphan-scripts-backup.json` 后经 API 删除。

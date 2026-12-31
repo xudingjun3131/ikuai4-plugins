@@ -584,7 +584,11 @@ func registerMaintenanceTools(ms *mcp.Server, deps Deps) {
 			if deps.Scripts == nil {
 				return nil, nil, fmt.Errorf("scripts not configured")
 			}
-			out := map[string]any{"scripts": deps.Scripts.ListInstalled()}
+			scripts := deps.Scripts.ListInstalled()
+			if scripts == nil {
+				scripts = []string{}
+			}
+			out := map[string]any{"scripts": scripts}
 			b, _ := json.MarshalIndent(out, "", "  ")
 			return textResult(string(b)), out, nil
 		})

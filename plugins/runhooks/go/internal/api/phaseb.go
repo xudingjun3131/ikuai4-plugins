@@ -95,7 +95,11 @@ func scriptListHandler(g *script.Gallery) http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"scripts": listJS(g.ScriptsDir())})
+		scripts := listJS(g.ScriptsDir())
+		if scripts == nil {
+			scripts = []string{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"scripts": scripts})
 	}
 }
 

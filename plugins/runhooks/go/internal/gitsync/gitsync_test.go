@@ -568,6 +568,8 @@ func TestSyncPreservesScriptOrderAndCustomScripts(t *testing.T) {
 	e.repo.write("无声明/group.json", `{"name":"无声明","enabled":true,"domain_mode":"only","domains":["*.example.com"]}`)
 	e.repo.write("无声明/b.js", "// b\n")
 	e.repo.write("无声明/a.js", "// a\n")
+	e.repo.write("订阅组/group.json", `{"id":"grp-subdemo","name":"订阅组","enabled":true,"scripts":["sub-sub-1234-1.js"],"custom_scripts":[],"domain_mode":"only","domains":["*.sub.example.com"]}`)
+	e.repo.write("订阅组/sub-sub-1234-1.js", "// sub script\n")
 	e.repo.commit("init")
 
 	e.configure(AuthNone)
@@ -601,6 +603,18 @@ func TestSyncPreservesScriptOrderAndCustomScripts(t *testing.T) {
 	}
 	if got, want := strings.Join(gn.CustomScripts, ","), "a.js,b.js"; got != want {
 		t.Fatalf("无声明 custom_scripts fallback = %q, want %q", got, want)
+	}
+
+	// [v1.7.2.35] 订阅脚本(sub-*.js)属于公共订阅脚本库, 不进组私有目录
+	gs := groupByName(t, e.groups, "订阅组")
+	if got, want := strings.Join(gs.Scripts, ","), "sub-sub-1234-1.js"; got != want {
+		t.Fatalf("订阅组 scripts = %q, want %q", got, want)
+	}
+	if src, err := e.gallery.Read("sub-sub-1234-1.js"); err != nil || src != "// sub script\n" {
+		t.Fatalf("sub script should stay in public scripts dir: %q, %v", src, err)
+	}
+	if owner := e.gallery.PrivateOwner("sub-sub-1234-1.js"); owner != "" {
+		t.Fatalf("sub script must not be moved to group private dir, owner=%q", owner)
 	}
 
 	// 二次同步必须幂等：顺序与 custom_scripts 不再漂移
