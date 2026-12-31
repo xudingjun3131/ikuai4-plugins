@@ -438,7 +438,7 @@ func scanRepo(root string) ([]repoGroup, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		var scripts []repoScript
+		byName := make(map[string]repoScript, len(sub))
 		for _, se := range sub {
 			if se.IsDir() || strings.HasPrefix(se.Name(), ".") {
 				continue
@@ -454,14 +454,34 @@ func scanRepo(root string) ([]repoGroup, []string, error) {
 				warnings = append(warnings, fmt.Sprintf("%s/%s 超过 1MiB 上限，已跳过", folder, se.Name()))
 				continue
 			}
-			scripts = append(scripts, repoScript{name: se.Name(), content: string(data)})
+			byName[se.Name()] = repoScript{name: se.Name(), content: string(data)}
 		}
-		sort.Slice(scripts, func(i, j int) bool { return scripts[i].name < scripts[j].name })
+		// [v1.7.2.33] scripts 顺序以 group.json 声明的 scripts 为准(与需求组/规则库勾选顺序一致),
+		// 未声明的文件按文件名字母序补在末尾。旧版一律按文件名字母序重排, 会让同步后的
+		// scripts 顺序与仓库 group.json 不一致, 产生「同步后和本地仓库对不上」的偏差。
+		declared := cleanStrings(meta.Scripts)
+		var scripts []repoScript
+		used := make(map[string]bool, len(byName))
+		for _, n := range declared {
+			if sc, ok := byName[n]; ok && !used[n] {
+				scripts = append(scripts, sc)
+				used[n] = true
+			}
+		}
+		var rest []string
+		for n := range byName {
+			if !used[n] {
+				rest = append(rest, n)
+			}
+		}
+		sort.Strings(rest)
+		for _, n := range rest {
+			scripts = append(scripts, byName[n])
+		}
 		fileNames := make([]string, 0, len(scripts))
 		for _, sc := range scripts {
 			fileNames = append(fileNames, sc.name)
 		}
-		declared := cleanStrings(meta.Scripts)
 		if len(declared) > 0 && !sameStringSet(declared, fileNames) {
 			warnings = append(warnings, fmt.Sprintf("%s/group.json 的 scripts 清单与文件夹内实际脚本不一致，以实际脚本文件为准", folder))
 		}
@@ -679,13 +699,30 @@ func resolveGroupID(rg repoGroup, existingByID, existingByName map[string]groups
 }
 
 func buildGroup(id string, rg repoGroup, scriptNames []string, old groups.Group, exists bool) groups.Group {
+	scripts := cleanStrings(scriptNames)
+	// [v1.7.2.33] custom_scripts 以 group.json 为准(只保留文件夹内实际存在的脚本),
+	// 不再无条件写成全部 scripts —— 否则同步后本组所有脚本都会被登记为自定义脚本,
+	// 与仓库 group.json 的 custom_scripts 偏差; 未声明该字段时才回退为全部脚本。
+	customScripts := scripts
+	if rg.meta.CustomScripts != nil {
+		exist := make(map[string]bool, len(scripts))
+		for _, n := range scripts {
+			exist[n] = true
+		}
+		customScripts = make([]string, 0, len(rg.meta.CustomScripts))
+		for _, n := range cleanStrings(rg.meta.CustomScripts) {
+			if exist[n] {
+				customScripts = append(customScripts, n)
+			}
+		}
+	}
 	g := groups.Group{
 		ID:            id,
 		Name:          rg.folder,
 		RuleIDs:       cleanStrings(rg.meta.RuleIDs),
 		CustomRuleIDs: cleanStrings(rg.meta.CustomRuleIDs),
-		Scripts:       cleanStrings(scriptNames),
-		CustomScripts: cleanStrings(scriptNames),
+		Scripts:       scripts,
+		CustomScripts: customScripts,
 		Devices:       cleanDevices(rg.meta.Devices),
 		Domains:       cleanStrings(rg.meta.Domains),
 		DomainMode:    strings.ToLower(strings.TrimSpace(rg.meta.DomainMode)),

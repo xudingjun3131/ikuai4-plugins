@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.7.2.32",
+  "version": "1.7.2.33",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.7.2.32 需求组新增从 Git 仓库同步: 需求组页面新增「Git 仓库同步」入口, 配置仓库地址、分支与认证方式后一键把仓库里的需求组与脚本同步到引擎。支持三种认证: 公开仓库无认证、HTTPS 用户名密码(密码/访问令牌)、SSH 私钥(PEM/OpenSSH 格式, 支持私钥口令)。仓库约定一个需求组一个顶层文件夹, 文件夹名 = 需求组名称, group.json 为组配置, 文件夹内 *.js 为该组绑定脚本(逐个一一对应); 同步时按组 id 匹配已有组(改名仍更新原组), 脚本写入脚本库并热重载, 仓库中删除的组/脚本会随之清理; 密钥只写不读, 接口与 MCP 只回是否已设置。MCP 新增 get_group_git_sync、set_group_git_sync、run_group_git_sync 三个工具。",
+  "releasenotes": "v1.7.2.33 修复需求组页面「自定义」计数把自定义规则与自定义脚本相加导致的误读(例如小伴龙svip 6 条私有规则加 2 个绑定脚本被展示成一个对不上的数字): 卡片拆分为 公共规则 / 已选脚本 / 自定义规则 / 自定义脚本 四个独立计数, 编辑器公共规则/订阅/自定义三段的已选条数与脚本个数分别显示; Git 仓库同步保留 group.json 声明的 scripts 顺序, custom_scripts 改为按 group.json 取值(只保留实际存在的脚本, 未声明该字段时才回退全部脚本), 修复同步后与本地仓库 group.json 不一致与重复同步偏差。",
   "arch": [
     "x86_64"
   ],

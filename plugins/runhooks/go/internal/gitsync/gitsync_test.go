@@ -515,3 +515,81 @@ func TestSyncFailureRecordsRedactedError(t *testing.T) {
 		t.Fatalf("last_error leaks password: %s", v.LastError)
 	}
 }
+
+// [v1.7.2.33] 回归: 同步必须保留 group.json 声明的 scripts 顺序与 custom_scripts,
+// 不能按文件名字母序重排 scripts, 也不能把 custom_scripts 强制写成全部 scripts
+// (旧版会让 小伴龙svip 这类组同步后和仓库 group.json 对不上)。
+func TestSyncPreservesScriptOrderAndCustomScripts(t *testing.T) {
+	e := newTestEnv(t)
+	e.repo.write("小伴龙svip/group.json", `{
+  "id": "grp-xbl-svip",
+  "name": "小伴龙svip",
+  "enabled": true,
+  "rule_ids": ["xbl-svip-player-headers"],
+  "custom_rule_ids": ["xbl-svip-player-headers"],
+  "scripts": ["xbl-svip.js", "ella-svip.js"],
+  "custom_scripts": ["xbl-svip.js", "ghost.js"],
+  "domain_mode": "only",
+  "domains": ["*.youban.com"],
+  "capture_mode": "proxy_record"
+}`)
+	e.repo.write("小伴龙svip/xbl-svip.js", "// xbl\n")
+	e.repo.write("小伴龙svip/ella-svip.js", "// ella\n")
+	e.repo.write("小伴龙svip/extra-z.js", "// undeclared but present\n")
+	e.repo.write("win10-百度云加速/group.json", `{
+  "id": "grp-94aba87daa",
+  "name": "win10-百度云加速",
+  "enabled": true,
+  "scripts": ["sub-sub-47976438-1.js"],
+  "custom_scripts": [],
+  "domain_mode": "only",
+  "domains": ["*.baidu.com"]
+}`)
+	e.repo.write("win10-百度云加速/sub-sub-47976438-1.js", "// win10\n")
+	e.repo.write("无声明/group.json", `{"name":"无声明","enabled":true,"domain_mode":"only","domains":["*.example.com"]}`)
+	e.repo.write("无声明/b.js", "// b\n")
+	e.repo.write("无声明/a.js", "// a\n")
+	e.repo.commit("init")
+
+	e.configure(AuthNone)
+	res, err := e.svc.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if len(res.Warnings) == 0 || !strings.Contains(strings.Join(res.Warnings, "\n"), "小伴龙svip") {
+		t.Fatalf("expected warning about undeclared extra-z.js, got %v", res.Warnings)
+	}
+
+	g := groupByName(t, e.groups, "小伴龙svip")
+	if got, want := strings.Join(g.Scripts, ","), "xbl-svip.js,ella-svip.js,extra-z.js"; got != want {
+		t.Fatalf("scripts order = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(g.CustomScripts, ","), "xbl-svip.js"; got != want {
+		t.Fatalf("custom_scripts = %q, want %q", got, want)
+	}
+
+	gw := groupByName(t, e.groups, "win10-百度云加速")
+	if got, want := strings.Join(gw.Scripts, ","), "sub-sub-47976438-1.js"; got != want {
+		t.Fatalf("win10 scripts = %q, want %q", got, want)
+	}
+	if len(gw.CustomScripts) != 0 {
+		t.Fatalf("win10 custom_scripts = %v, want empty (group.json 显式声明 [])", gw.CustomScripts)
+	}
+
+	gn := groupByName(t, e.groups, "无声明")
+	if got, want := strings.Join(gn.Scripts, ","), "a.js,b.js"; got != want {
+		t.Fatalf("无声明 scripts = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(gn.CustomScripts, ","), "a.js,b.js"; got != want {
+		t.Fatalf("无声明 custom_scripts fallback = %q, want %q", got, want)
+	}
+
+	// 二次同步必须幂等：顺序与 custom_scripts 不再漂移
+	res2, err := e.svc.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("second Sync: %v", err)
+	}
+	if len(res2.GroupsUpdated)+len(res2.GroupsAdded)+len(res2.GroupsRemoved) != 0 {
+		t.Fatalf("second sync should be no-op, got %+v", res2)
+	}
+}

@@ -629,12 +629,17 @@ export function GroupsPanel() {
               </button>
               <span className="text-xs font-semibold text-foreground">{g.name || g.id}</span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">公共规则 {g.rule_ids?.filter((x) => !ownedRuleIds.has(x) && !x.startsWith("sub-")).length ?? 0}</span>
+              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary" data-testid={`groups-scripts-count-${g.id}`} title="本组已勾选脚本总数，与仓库需求组文件夹里的 *.js 一一对应">已选脚本 {g.scripts?.length ?? 0}</span>
               <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300" data-testid={`groups-subs-${g.id}`} title={groupSubNames(g).join("、")}>订阅 {groupSubNames(g).length}{groupSubNames(g).length ? `：${groupSubNames(g).join("、")}` : ""}</span>
-              {/* [v1.7.2.30] 自定义计数按「归属」算(本组私有条目总数), 不按已选中数 ——
-                  取消勾选只是不让它随本组生效, 条目仍在本组, 计数不该掉。 */}
+              {/* [v1.7.2.33] 自定义规则与自定义脚本分开计数：旧版把两者相加显示成一个「自定义 N」，
+                  小伴龙这类「6 条私有规则 + 2 个绑定脚本」的组会被误读成 6 个自定义脚本，与仓库 js 数对不上。 */}
               <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400"
-                data-testid={`groups-custom-count-${g.id}`}>
-                自定义 {ownCustomEntries(g).rules.length + ownCustomEntries(g).scripts.length}
+                data-testid={`groups-custom-rules-count-${g.id}`} title="本组私有规则（规则库里归属本组的 rule_ids）">
+                自定义规则 {ownCustomEntries(g).rules.length}
+              </span>
+              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400"
+                data-testid={`groups-custom-scripts-count-${g.id}`} title="本组私有脚本（脚本库里归属本组的 custom_scripts，与仓库里的 *.js 对应）">
+                自定义脚本 {ownCustomEntries(g).scripts.length}
               </span>
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary" data-testid={`groups-devices-${g.id}`}>
                 设备 {g.devices?.length ?? 0}{(g.devices?.length ?? 0) > 0 ? `：${(g.devices ?? []).map((d) => d.ip || d.mac || d.name).join("、")}` : "（空=全部）"}
@@ -907,7 +912,7 @@ function Editor(p: EditorProps) {
       <div>
         <div className="mb-1 flex items-center gap-2">
           <span className="w-20 text-[11px] text-muted-foreground">① 公共规则</span>
-          <span className="text-[10px] text-muted-foreground">从规则库选择，已选 {publicSelected.length + publicScriptSelected.length} 条；只能在「规则库」修改</span>
+          <span className="text-[10px] text-muted-foreground">从规则库选择，已选规则 {publicSelected.length} 条 / 脚本 {publicScriptSelected.length} 个；只能在「规则库」修改</span>
           <input className="nl-set-input ml-auto h-7 w-44" placeholder="搜索规则 ID / 描述" value={p.ruleSearch}
             onChange={(e) => p.setRuleSearch(e.target.value)} data-testid="groups-editor-rule-search" />
         </div>
@@ -945,7 +950,7 @@ function Editor(p: EditorProps) {
       <div>
         <div className="mb-1 flex items-center gap-2">
           <span className="w-20 text-[11px] text-muted-foreground">② 订阅</span>
-          <span className="text-[10px] text-muted-foreground">订阅生成，去「订阅」页改源或重新解析；已选 {subRuleSelected.length + subScriptSelected.length} 条</span>
+          <span className="text-[10px] text-muted-foreground">订阅生成，去「订阅」页改源或重新解析；已选规则 {subRuleSelected.length} 条 / 脚本 {subScriptSelected.length} 个</span>
           {(() => {
             const ids = new Set<string>()
             for (const id of [...subRuleSelected, ...subScriptSelected]) { const sid = subIDOf(id); if (sid) ids.add(sid) }
@@ -979,7 +984,7 @@ function Editor(p: EditorProps) {
         <div className="mb-1 flex items-center gap-2">
           <span className="w-20 text-[11px] text-muted-foreground">③ 自定义</span>
           <span className="text-[10px] text-muted-foreground">
-            本组私有，可在这里新增、修改、删除（含自定义名字）；勾选 = 随本组生效，不勾选 = 保留在本组但不生效
+            本组私有，可在这里新增、修改、删除（含自定义名字）；勾选 = 随本组生效，不勾选 = 保留在本组但不生效；共 {customRuleIds.length} 条规则 / {customScriptNames.length} 个脚本
           </span>
           <Button size="xs" variant="outline" onClick={p.onNewRule} data-testid="groups-new-custom-rule"><Plus className="h-3 w-3" /> 新增规则</Button>
           <Button size="xs" variant="outline" onClick={p.onNewScript} data-testid="groups-new-custom-script"><Plus className="h-3 w-3" /> 新增脚本</Button>
