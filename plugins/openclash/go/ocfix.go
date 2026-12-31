@@ -311,7 +311,8 @@ func tunEnabledFromConfig(dataDir string) bool {
 // 现在: 文本扫描确认默认项已就位就不解析不重写; 真改了才回 true 让调用方 Reload。
 func (a *App) ensureDNSDefaults() bool {
 	// 快路径: 文本扫描即可判定默认项是否已就位(见 dnsDefaultsSatisfied)。
-	if b, err := os.ReadFile(a.Core.ConfigPath); err == nil && dnsDefaultsSatisfied(b) {
+	// [v1.0.34.18] 同时要求监听地址已绑 lan1 IP, 否则走整份解析收敛。
+	if b, err := os.ReadFile(a.Core.ConfigPath); err == nil && dnsDefaultsSatisfied(b) && lanBindSatisfied(b, lanBindIP()) {
 		return false
 	}
 	cfg, err := readConfigMap(a.Core.ConfigPath)
@@ -334,6 +335,10 @@ func (a *App) ensureDNSDefaults() bool {
 		if string(before) != string(after) {
 			changed = true
 		}
+	}
+	// [v1.0.34.18] dns 消毒补进来的 listen 可能仍是 0.0.0.0:7874 → 强制收敛到 lan1 IP。
+	if enforceLanBindYAML(cfg, lanBindIP()) {
+		changed = true
 	}
 	if !changed {
 		return false

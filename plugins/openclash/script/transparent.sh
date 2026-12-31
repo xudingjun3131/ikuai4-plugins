@@ -179,6 +179,32 @@ cfg_dns_port(){
     d && /enable[[:space:]]*:/ { if ($0 ~ /true|yes|1/) e=1; else e=0 } \
     d && /listen/ && e {gsub(/[^0-9]/,"",$NF); print ($NF==""?0:$NF); exit}' "$CFG" | head -1
 }
+# [v1.0.34.19] 读 config.yaml 顶层 bind-address(mihomo 监听地址)。
+cfg_bind_ip(){
+  [ -f "$CFG" ] || return 0
+  awk -v k="bind-address" '
+    $0 ~ "^[[:space:]]*"k"[[:space:]]*:" {
+      v=$0; sub(/^[^:]*:[[:space:]]*/,"",v); sub(/[[:space:]]*#.*/,"",v);
+      gsub(/^[[:space:]"'\''\r]+|[[:space:]"'\''\r]+$/,"",v); print v; exit
+    }' "$CFG" | head -1
+}
+# [v1.0.34.19] 只在 mihomo 绑定了具体非回环 IPv4(1.0.34.18 起 bind-address=lan1
+# 真实内网 IP)时返回该 IP; 通配(*/0.0.0.0/::/空)或回退 loopback 返回空, 沿用
+# REDIRECT(自动改写目的为入接口主地址/127.0.0.1, 这些地址上有监听)。
+#
+# 根因(1.0.34.18 真机 192.168.9.1 复现): mihomo 只监听 lan1 IP 后, nat PREROUTING
+# 的 REDIRECT 仍按「入接口主地址」改写目的(桥成员口/wan 口无匹配地址时回退
+# 127.0.0.1), 都不会落到 lan1 IP:<port> → LAN 的 DNS(53) 与 TCP 透明代理全断,
+# 百度都打不开。必须显式 DNAT --to-destination <bind>:<port>; TPROXY 同理用
+# --on-ip <bind> 让 socket 查找命中只绑 lan1 IP 的监听。
+cfg_dnat_bind(){
+  local ip
+  ip=$(cfg_bind_ip)
+  case "$ip" in
+    ''|'*'|'0.0.0.0'|'::'|'[::]'|'127.0.0.1'|'localhost') return 0 ;;
+  esac
+  printf '%s' "$ip"
+}
 cfg_tun_flag(){
   [ -f "$CFG" ] || { printf '0'; return; }
   local v
@@ -215,6 +241,7 @@ ext_count(){
 # ---- 生成待校验规则集（iptables-restore --test 用，不落规则）----
 gen_rules(){
   local redir="$1" tproxy="$2" dns="$3" d s p
+  local bind; bind=$(cfg_dnat_bind)
   {
     printf '*nat\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n:%s - [0:0]\n' "$TCP_CHAIN" "$DNS_CHAIN"
     # [v1.0.25] 按私网源分三条跳链; 公网源不跳链, 走正常转发路径
@@ -223,11 +250,24 @@ gen_rules(){
       printf -- '-A PREROUTING -p udp --dport 53 -s %s -j %s\n' "$s" "$DNS_CHAIN"
       printf -- '-A PREROUTING -p tcp --dport 53 -s %s -j %s\n' "$s" "$DNS_CHAIN"
     done
-    if [ "$dns" != "0" ]; then printf -- '-A %s -p udp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"; fi
-    if [ "$dns" != "0" ]; then printf -- '-A %s -p tcp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"; fi
+    if [ "$dns" != "0" ]; then
+      if [ -n "$bind" ]; then
+        printf -- '-A %s -p udp --dport 53 -j DNAT --to-destination %s:%s\n' "$DNS_CHAIN" "$bind" "$dns"
+        printf -- '-A %s -p tcp --dport 53 -j DNAT --to-destination %s:%s\n' "$DNS_CHAIN" "$bind" "$dns"
+      else
+        printf -- '-A %s -p udp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"
+        printf -- '-A %s -p tcp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"
+      fi
+    fi
     guard_lines "$TCP_CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
-    if [ "$redir" != "0" ]; then printf -- '-A %s -p tcp -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$redir"; fi
+    if [ "$redir" != "0" ]; then
+      if [ -n "$bind" ]; then
+        printf -- '-A %s -p tcp -j DNAT --to-destination %s:%s\n' "$TCP_CHAIN" "$bind" "$redir"
+      else
+        printf -- '-A %s -p tcp -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$redir"
+      fi
+    fi
     printf 'COMMIT\n*mangle\n:PREROUTING ACCEPT [0:0]\n:%s - [0:0]\n' "$UDP_CHAIN"
     for s in $LAN_SRC; do printf -- '-A PREROUTING -s %s -j %s\n' "$s" "$UDP_CHAIN"; done
     printf -- '-A %s -m socket --transparent -j RETURN\n' "$UDP_CHAIN"
@@ -241,7 +281,10 @@ gen_rules(){
     printf -- '-A %s -m socket --nowildcard -j RETURN\n' "$UDP_CHAIN"
     guard_lines "$UDP_CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
-    if [ "$tproxy" != "0" ]; then printf -- '-A %s -p udp -j TPROXY --on-port %s --on-ip 0.0.0.0 --tproxy-mark %s\n' "$UDP_CHAIN" "$tproxy" "$MARK"; fi
+    if [ "$tproxy" != "0" ]; then
+      local onip="0.0.0.0"; [ -n "$bind" ] && onip="$bind"
+      printf -- '-A %s -p udp -j TPROXY --on-port %s --on-ip %s --tproxy-mark %s\n' "$UDP_CHAIN" "$tproxy" "$onip" "$MARK"
+    fi
     printf 'COMMIT\n'
     # [v1.0.26] filter 层: 拦从 WAN 口进入的到 mihomo 各监听端口的连接。
     # 1.0.25 的 PREROUTING 私网源限定只拦「公网源被 REDIRECT」; mihomo 默认
@@ -289,6 +332,7 @@ saved_delete_jumps(){
 gen_live_rules(){
   local redir="$1" tproxy="$2" dns="$3"
   local tcp_live=0 udp_live=0 dns_live=0
+  local bind; bind=$(cfg_dnat_bind)
   saved_chain_exists nat "$TCP_CHAIN" && tcp_live=1
   saved_chain_exists mangle "$UDP_CHAIN" && udp_live=1
   saved_chain_exists nat "$DNS_CHAIN" && dns_live=1
@@ -303,15 +347,24 @@ gen_live_rules(){
       if [ "$redir" != "0" ]; then
         guard_lines "$TCP_CHAIN"
         for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
-        printf -- '-A %s -p tcp -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$redir"
+        if [ -n "$bind" ]; then
+          printf -- '-A %s -p tcp -j DNAT --to-destination %s:%s\n' "$TCP_CHAIN" "$bind" "$redir"
+        else
+          printf -- '-A %s -p tcp -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$redir"
+        fi
         for s in $LAN_SRC; do printf -- '-I PREROUTING 1 -p tcp -s %s -j %s\n' "$s" "$TCP_CHAIN"; done
       fi
     fi
     if [ "$dns_live" = 1 ]; then
       printf -- ':%s - [0:0]\n-F %s\n' "$DNS_CHAIN" "$DNS_CHAIN"
       if [ "$dns" != "0" ]; then
-        printf -- '-A %s -p udp -m udp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"
-        printf -- '-A %s -p tcp -m tcp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"
+        if [ -n "$bind" ]; then
+          printf -- '-A %s -p udp -m udp --dport 53 -j DNAT --to-destination %s:%s\n' "$DNS_CHAIN" "$bind" "$dns"
+          printf -- '-A %s -p tcp -m tcp --dport 53 -j DNAT --to-destination %s:%s\n' "$DNS_CHAIN" "$bind" "$dns"
+        else
+          printf -- '-A %s -p udp -m udp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"
+          printf -- '-A %s -p tcp -m tcp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"
+        fi
         for s in $LAN_SRC; do
           printf -- '-I PREROUTING 1 -p udp -m udp --dport 53 -s %s -j %s\n' "$s" "$DNS_CHAIN"
           printf -- '-I PREROUTING 1 -p tcp -m tcp --dport 53 -s %s -j %s\n' "$s" "$DNS_CHAIN"
@@ -327,7 +380,8 @@ gen_live_rules(){
         printf -- '-A %s -m socket --nowildcard -j RETURN\n' "$UDP_CHAIN"
         guard_lines "$UDP_CHAIN"
         for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
-        printf -- '-A %s -p udp -j TPROXY --on-port %s --on-ip 0.0.0.0 --tproxy-mark %s\n' "$UDP_CHAIN" "$tproxy" "$MARK"
+        local onip="0.0.0.0"; [ -n "$bind" ] && onip="$bind"
+        printf -- '-A %s -p udp -j TPROXY --on-port %s --on-ip %s --tproxy-mark %s\n' "$UDP_CHAIN" "$tproxy" "$onip" "$MARK"
         for s in $LAN_SRC; do printf -- '-I PREROUTING 1 -s %s -j %s\n' "$s" "$UDP_CHAIN"; done
       fi
     fi

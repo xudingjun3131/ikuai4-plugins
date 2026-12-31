@@ -8,6 +8,20 @@
 
 ---
 
+## 0. 硬约束：所有插件的监听端口只能绑 LAN 口（lan1 真实内网 IP）
+
+> admin 2026-12-09/12-10 已定，2026-12-31 再次重申：「所有插件的端口只能在 lan 口」「不要通过这些规则去操作，只绑定 lan1 网卡 IP 即可，公网由 admin 自行 NAT/端口转发」。改任何插件前先对号入座。
+
+- **插件自己监听的每一个端口（管理页 / API / DNS / 代理 / 内嵌内核端口，如 openclash 7890/7891/7892/7893/7874、runhooks 18080/18081/18082、adguard、mds、tvbox、netfence、fakesip、ttyd、upsnap…）只能绑定 lan1 真实内网 IP**。
+  - Shell 启动的服务：用 `script/plugin_lan_bind.sh` 的 `lan_bind_addr()`（先取 lan1 逻辑口 IPv4 → bridge 成员网卡内网 IPv4 → 兜底 `127.0.0.1`）。
+  - Go / 配置驱动的服务（如 openclash 的 mihomo `config.yaml`）：在 Go 侧按同一口径解析 lan1 IP（参照 `plugins/openclash/go/lanbind.go`），默认模板 + 启动迁移 + 每次配置保存 / PATCH / 订阅合并等**全部写路径**都要强制收敛。
+  - **禁止 `0.0.0.0` / `[::]` / `*` / 空 host 通配**；取不到 lan1 IP 时回退 `127.0.0.1`，绝不回退 `0.0.0.0`。管理口经固件同源代理的绑 `127.0.0.1` 即可。
+  - 例外：透明代理的 iptables REDIRECT/TPROXY 规则本身；但被 REDIRECT 的本地监听端口仍要按上面只绑 lan1 IP / 回环。注意 nat OUTPUT 的 REDIRECT 会把目的改成 `127.0.0.1`，nat PREROUTING 的 REDIRECT 按入接口主地址改写（桥成员口/WAN 口无匹配地址时回退 `127.0.0.1`），都不会落到只绑 lan1 IP 的监听端口；服务只绑 lan1 IP 时透明引流必须显式 `DNAT --to-destination <lan1 IP>:<port>`（见 `openclash/script/transparent.sh` 与 `openclash/script/self_proxy.sh`），TPROXY 用 `--on-ip <lan1 IP>`。
+- **禁止用 iptables WAN guard（`OPENCLASH_WAN_GUARD` / `PLUGIN_LAN_GUARD` 等）当隔离手段**：admin 2026-12-10 已撤除；`plugin_lan_bind.sh` 的 `lan_guard_all()` 现在只清理旧链不再重建。旧链只要被任意一次插件安装 / 升级清掉，没绑 lan1 IP 的服务立刻裸奔到 WAN（2026-12-31 openclash 7890 暴露在 WAN 就是 TVBox 安装触发 `lan_guard_del` 清掉旧链后暴露的）。
+- 新增 / 修改插件自检：`grep -rn "0\.0\.0\.0\|\[::\]\|bind-address\|ListenAndServe\|net.Listen" plugins/<name>` 确认没有面向 WAN 的通配监听；真机用 `/proc/net/tcp` / `/proc/net/tcp6` 看 LISTEN 地址是否只有 lan1 IP 或 127.0.0.1。
+
+---
+
 ## 1. 插件结构约定
 
 ```
@@ -1221,3 +1235,29 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
 - WebUI 无头 Chromium 实测：打开抽屉 → 填 SSH 地址/私钥 → 立即同步 → 提示「同步完成: 新增 9 组 / 更新 0 组 / 删除 0 组，写入脚本 36 个 / 移除 0 个」、页面出现 9 张需求组卡片；刷新后私钥框为空且 placeholder 显示「已保存，留空不修改」，URL 保留，0 page error。
 - 打包：`1.7.2.32` 内嵌字符串 3 处、旧版本 0；新资源 `index-BDdg9cd2.js`/`index-DjGio3EW.css` 各 2 处、旧 `index-H2IywYOr.js`/`index-CAwUl6Kp.css` 0；PT_INTERP 为空；ipk 内二进制与源二进制 MD5 一致（`a20bf22e21c58175ace3f148dabd6306`），大小 25,313,464（+3.6MB from go-git），ipk ~9.7MB。
 - **未做**：真机升级（10.10.10.1）未验证；HTTPS 用户名密码仅走配置/单测，未对真实 HTTPS 私仓联调（SSH 已对真实 gitea 联调通过）；未 push（按 §3.3 由用户推送）。
+
+## 2026-12-31 OpenClash v1.0.34.18 修复 mihomo 监听 0.0.0.0 把 7890 等端口暴露到 WAN（含 TVBox 触发链复盘）
+
+- **用户反馈**：「openclash 的插件怎么又把 7890 这些端口包括在 wan 口了啊」→「是不是今天加的 tvbox 导致的啊」→ 重申「所有插件的端口只能在 lan 口，写进 AGENTS.md」。
+- **因果链**：openclash `go/core.go` 默认 `config.yaml` 一直是 `bind-address: '*'` + `dns.listen: 0.0.0.0:7874` → mihomo 的 7890/7891/7892/7893/7874 监听 0.0.0.0（含 WAN）。2026-12-10 admin 撤除 WAN/插件 iptables guard 后改成「服务只绑 lan1 IP」，其它 8 个插件改了监听地址，但 openclash 由 mihomo config 驱动从未实际绑过 lan1 IP；设备上残留的旧 `PLUGIN_LAN_GUARD` 链一直挡着没暴露。2026-12-31 安装/升级 TVBox 时 `install.sh` 调共享 helper `lan_guard_all()` → `lan_guard_del` 把旧 `PLUGIN_LAN_GUARD` 链删掉（2026-12-10 既定行为），openclash 的 0.0.0.0 监听因此直接暴露到 WAN。**TVBox 只是触发器，根因是 openclash 未按统一约定只绑 lan1 IP**。
+- **修法**（`plugins/openclash`）：
+  - 新增 `go/lanbind.go`：`resolveLanBindAddr()` 与 `plugin_lan_bind.sh:lan_bind_addr()` 同口径（lan1 逻辑口 IPv4 → `/sys/class/net/lan1/brif` 成员网卡内网 IPv4 → 兜底 127.0.0.1，绝不 0.0.0.0）；`enforceLanBindYAML` 把顶层 `bind-address` 强制设为 lan1 IP、`dns.listen` 主机强制 lan1 IP（端口保留，默认 7874）；`lanBindSatisfied` 文本快扫。
+  - 所有写路径强制收敛：`defaultConfig`（新装首次生成直接绑 lan1 IP）、`ensureConfigLocked`（老配置 `bind-address:'*'` / `0.0.0.0:7874` 在启动快路径不满足 → 走一次整份解析迁移，之后稳态仍走 6MB 文本快路径）、`SaveConfig`（原始文本/JSON 保存）、`hPatchConfigs`（`bind-address` 列为受保护键直接 400 拒绝；`dns` patch 的 listen 主机强制 lan1 IP）、`syncPatchToConfigFile`、`mergeConfig`（订阅合并）、`ensureDNSDefaults`。
+  - `script/self_proxy.sh`：设备自身流量/DNS 的 nat OUTPUT 规则由 `REDIRECT --to-ports` 改 `DNAT --to-destination <lan1 IP>:<port>`（OUTPUT 的 REDIRECT 目的固定 127.0.0.1，mihomo 只绑 lan1 IP 时收不到）；`self_bind_ip()` 复用 `lan_bind_addr()`；`self-apply` 回执多 `bind_addr`，state 行多 `bind=<ip>`（不影响 `selfCommitted` 既有 pending=1 判定）。
+  - 页面 `CFG_GROUPS` 的 `bind-address` / `dns.listen` 标签标注「插件固定为 lan1 内网 IP」。
+  - 版本 `1.0.34.17 → 1.0.34.18`；releasenotes 只保留当前版本（291 字，无 `"` `\` 反引号 `$` 换行）。
+- **验证**：构建机 `gofmt` / `go vet ./...` / `go test -count=1 ./...` 全绿（新增 `go/lanbind_test.go` 9 个用例：lan1/bridge/兜底选取、dns.listen 端口保留、enforce 幂等、文本快扫、defaultConfig、EnsureConfig 老配置迁移+幂等、SaveConfig、syncPatchToConfigFile、hPatchConfigs 拒 bind-address+强改 dns 主机）；`bash -n script/self_proxy.sh`；桩 `ip` 输出 192.168.9.1 实跑 `self_proxy.sh apply` 生成 3 条 `DNAT --to-destination 192.168.9.1:{7874,7892}`、无 REDIRECT 残留；`make build-go` 出 15,990,968 字节静态二进制（PT_INTERP=0，md5 `c421d09a624617b870a4257b8c41742e`）；build.py 出 `plugin-openclash-x86_64-v1.0.34.18-Build202612311410.ipk`（28,473,039 字节，sha256 `cf5b21dd…`，包内 `bin/openclashd` 与源 MD5 一致，metadata 1.0.34.18）；构建机（无 lan1）烟测 `openclashd -no-core` 生成的 config.yaml 为 `bind-address: 127.0.0.1` / `listen: 127.0.0.1:7874`（回退 loopback，不再是 0.0.0.0），`/api/health` 报 1.0.34.18。
+- **未做**：真机升级与 `/proc/net/tcp` 实测未做；未 push。
+
+## 2026-12-31 OpenClash v1.0.34.20 修复 1.0.34.18 开起来就断网（nat REDIRECT 在只绑 lan1 IP 时失效）
+
+- **现象**：产线升级 1.0.34.18 并启动 OpenClash 后整机无法上网（百度都打不开），回滚 1.0.34.17 立刻恢复；用户要求不在 i.itgank.com 上验证，改在测试机 `192.168.9.1`（固件 Build202612040857，admin/12345678，登录要 `mod-passwd:1` + `passwd=md5(pw)` + `pass=base64("salt_11"+pw)`）验证。
+- **根因（测试机复现坐实）**：1.0.34.18 把 mihomo 的 `bind-address` / `dns.listen` 固定成 lan1 IP 后，`script/transparent.sh` 的 nat 透明链仍用 `-j REDIRECT --to-ports <port>`。REDIRECT 的目的地址由内核按「入接口主地址」改写（桥成员口/WAN 口等无匹配地址时回退 `127.0.0.1`），不会落到只监听 `lan1 IP:<port>` 的 mihomo → LAN 的 DNS(53) 与 TCP 透明代理全部打到无监听地址。测试机证据：升级 1.0.34.18 启动后（config `bind-address: 192.168.9.1`、`dns.listen: 192.168.9.1:7874`），从外部向 `192.168.9.1:53` 的 UDP DNS 查询由正常应答变为超时；1.0.34.5/1.0.34.17（bind `*`）正常，因为监听 0.0.0.0 时 127.0.0.1 也能收到。
+- **修法**（`plugins/openclash`）：
+  - `script/transparent.sh` 新增 `cfg_bind_ip()` / `cfg_dnat_bind()`：读顶层 `bind-address`，为具体非回环 IPv4 时 `gen_rules` 与 `gen_live_rules` 的 TCP/DNS 规则改 `-j DNAT --to-destination <bind>:<port>`，TPROXY 改 `--on-ip <bind>`；通配（`*`/`0.0.0.0`/空）或 `127.0.0.1` 保留原 REDIRECT / `--on-ip 0.0.0.0`（兼容旧配置）。
+  - 版本 `1.0.34.18 → 1.0.34.20`：远端 main 的 `992525b` 已把回滚到 1.0.34.17 的包占用了 `1.0.34.19`（`rollback(openclash)`）并在 `05568cf` revert 了 1.0.34.18，因此本修法 rebase 到远端 main 之上（重新带回 f120334 的 lan1 绑定修复 + 本文 DNAT 修复），版本号直接取 `1.0.34.20`，重编 `bins/openclash-x86_64`（`-X main.Version=1.0.34.20`，静态 ELF PT_INTERP 空）。
+- **验证**：
+  - 新增 `tests/lanbind-dnat.sh`（Mac 本机用桩 `flock` 跑通 validate 与 apply 两条路径）20/20 PASS：lan1 IP → DNAT 7892/7874 + TPROXY on-ip 192.168.9.1、无 REDIRECT 残留；`*`/`127.0.0.1` → 保留 REDIRECT；带引号/行尾注释正确解析；既有 `port-forward-guard.sh` 的 validate 全 PASS（Mac 无 `flock` 时 apply 类旧用例受环境限制，Linux 构建机不受影响）。
+  - ipk：`plugin-openclash-x86_64-v1.0.34.20-Build202612311556.ipk`（28,550,211 字节，本地 `/tmp/plugbuild20/ipk/`）。
+  - 测试机 `192.168.9.1` 真机验证（本地镜像装同代码 1.0.34.19 构建）：1.0.34.18 → `192.168.9.1:53` UDP DNS 超时（复现）；升级后 `status=1 / coreRunning=1 / apiUp=1 / core_version=v1.19.34 / rules_active=1`，`bind-address=192.168.9.1`、`dns.listen=192.168.9.1:7874`，`192.168.9.1:53` UDP 与 TCP 查询均恢复 `OK ancount=1`，经 `192.168.9.1:7890` 显式代理访问 `www.baidu.com` HTTP/HTTPS 均 200。测试机临时镜像源已删除、官方源已恢复。
+- **边界**：未动生产 `i.itgank.com`；已推送 main 由 CI 发布 1.0.34.20 到官方源，测试机通过官方源升级 1.0.34.20 复验。
