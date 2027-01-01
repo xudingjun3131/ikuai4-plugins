@@ -247,7 +247,13 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	// [v1.7.2.32] 需求组从 Git 仓库同步: 配置 + 账本落在 <dataDir>/git-sync/,
 	// 同步写入脚本后经 reloadScripts 热重载(引擎 slot 同步), 组变更经
 	// groups.Store.Update/Create/Delete 内部 applyLocked 立即生效。
-	gitSyncSvc, err := gitsync.NewService(cfg.DataDir, groupsStore, gallery, reloadScripts, log)
+	// [v1.7.2.38] 双向同步: 组 rules.json 的自定义规则定义导入规则库(chain),
+	// 变更后经 onRulesChange 热更新引擎规则 slot。
+	gitSyncSvc, err := gitsync.NewService(cfg.DataDir, groupsStore, gallery, chain, reloadScripts, func() {
+		eng.SetRulesSlot(chain)
+		eng.SetPolicy(chain)
+		reloadReverse()
+	}, log)
 	if err != nil {
 		return nil, fmt.Errorf("app: groups git sync: %w", err)
 	}

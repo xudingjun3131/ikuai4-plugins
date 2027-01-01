@@ -24,7 +24,7 @@ func TestStreamableMCPGitSyncTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	gallery := script.NewGallery(filepath.Join(dir, "scripts"))
-	svc, err := gitsync.NewService(dir, gs, gallery, nil, nil)
+	svc, err := gitsync.NewService(dir, gs, gallery, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

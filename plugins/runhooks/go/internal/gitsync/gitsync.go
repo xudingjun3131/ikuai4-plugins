@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -39,6 +40,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/GitterBois/runhooks/internal/groups"
+	"github.com/GitterBois/runhooks/internal/rules"
 	"github.com/GitterBois/runhooks/internal/script"
 )
 
@@ -72,6 +74,7 @@ type Config struct {
 	// ledger: 上次同步管理的对象, 仓库删除后据此清理
 	ManagedGroups  map[string]string `json:"managed_groups,omitempty"`  // 文件夹名 -> 组 ID
 	ManagedScripts []string          `json:"managed_scripts,omitempty"` // 同步写入过的脚本文件名
+	ManagedRules   []string          `json:"managed_rules,omitempty"`   // 同步导入过的自定义规则 id
 }
 
 // View 是对外返回的配置视图: 密钥不回传, 只给是否已设置的标记。
@@ -110,7 +113,10 @@ type Result struct {
 	GroupsRemoved  []string `json:"groups_removed"`
 	ScriptsWritten []string `json:"scripts_written"`
 	ScriptsRemoved []string `json:"scripts_removed"`
-	Warnings       []string `json:"warnings"`
+	// [v1.7.2.38] 双向同步: 组 rules.json 的自定义规则定义导入规则库
+	RulesUpserted []string `json:"rules_upserted"`
+	RulesRemoved  []string `json:"rules_removed"`
+	Warnings      []string `json:"warnings"`
 }
 
 // Service 是需求组 Git 同步服务(串行执行, 配置与账本原子落盘)。
@@ -121,13 +127,16 @@ type Service struct {
 	repoDir  string // <dataDir>/git-sync/repo 最近一次检出目录
 	groups   *groups.Store
 	gallery  *script.Gallery
+	rules    *rules.Chain
 	onScript func()
+	onRules  func()
 	log      *slog.Logger
 	cfg      Config
 }
 
 // NewService 创建服务并加载已有配置(没有配置文件时用默认值)。
-func NewService(dataDir string, gs *groups.Store, gallery *script.Gallery, onScriptChange func(), log *slog.Logger) (*Service, error) {
+// chain / onRulesChange 为nil时跳过规则双向同步(兼容旧调用与单测)。
+func NewService(dataDir string, gs *groups.Store, gallery *script.Gallery, chain *rules.Chain, onScriptChange func(), onRulesChange func(), log *slog.Logger) (*Service, error) {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -138,7 +147,9 @@ func NewService(dataDir string, gs *groups.Store, gallery *script.Gallery, onScr
 		repoDir:  filepath.Join(dir, "repo"),
 		groups:   gs,
 		gallery:  gallery,
+		rules:    chain,
 		onScript: onScriptChange,
+		onRules:  onRulesChange,
 		log:      log,
 		cfg:      Config{AuthType: AuthNone, Branch: "main"},
 	}
@@ -396,9 +407,10 @@ type repoScript struct {
 }
 
 type repoGroup struct {
-	folder  string
-	meta    repoGroupMeta
-	scripts []repoScript
+	folder   string
+	meta     repoGroupMeta
+	scripts  []repoScript
+	ruleDefs []rules.Rule // rules.json: 该组自定义规则定义(双向同步导入规则库)
 }
 
 // scanRepo 扫描检出目录: 每个带 group.json 的顶层文件夹 = 一个需求组。
@@ -485,7 +497,21 @@ func scanRepo(root string) ([]repoGroup, []string, error) {
 		if len(declaredCustom) > 0 && !sameStringSet(declaredCustom, fileNames) {
 			warnings = append(warnings, fmt.Sprintf("%s/group.json 的 custom_scripts 与文件夹内实际脚本不一致，以文件夹为准(未声明的文件一并写入组私有脚本)", folder))
 		}
-		out = append(out, repoGroup{folder: folder, meta: meta, scripts: scripts})
+		// [v1.7.2.38] 双向同步: rules.json = 该组自定义规则定义(与 group.json 的
+		// custom_rule_ids 对应), 缺失/为空表示该组没有自定义规则。
+		var ruleDefs []rules.Rule
+		if rb, err := os.ReadFile(filepath.Join(dir, "rules.json")); err == nil {
+			var doc struct {
+				Rules []rules.Rule `json:"rules"`
+			}
+			if err := json.Unmarshal(rb, &doc); err != nil {
+				return nil, nil, fmt.Errorf("%s/rules.json 解析失败: %w", folder, err)
+			}
+			ruleDefs = doc.Rules
+		} else if !os.IsNotExist(err) {
+			return nil, nil, err
+		}
+		out = append(out, repoGroup{folder: folder, meta: meta, scripts: scripts, ruleDefs: ruleDefs})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].folder < out[j].folder })
 	return out, warnings, nil
@@ -549,6 +575,8 @@ func (s *Service) Sync(ctx context.Context) (Result, error) {
 		GroupsRemoved:  []string{},
 		ScriptsWritten: []string{},
 		ScriptsRemoved: []string{},
+		RulesUpserted:  []string{},
+		RulesRemoved:   []string{},
 		Warnings:       append([]string{}, scanWarnings...),
 	}
 
@@ -565,6 +593,7 @@ func (s *Service) Sync(ctx context.Context) (Result, error) {
 	claimed := map[string]bool{}
 	newManaged := map[string]string{}
 	scriptsNeeded := map[string]bool{}
+	managedRules := map[string]bool{}
 
 	for _, rg := range plan {
 		id := resolveGroupID(rg, existingByID, existingByName, claimed)
@@ -608,6 +637,59 @@ func (s *Service) Sync(ctx context.Context) (Result, error) {
 		scriptNames := make([]string, 0, len(rg.scripts))
 		for _, sc := range rg.scripts {
 			scriptNames = append(scriptNames, sc.name)
+		}
+		// [v1.7.2.38] 双向同步: 先把该组 rules.json 的自定义规则定义导入规则库,
+		// 再更新组(组的勾选激活 SetActiveRules 才找得到规则定义)。
+		if s.rules != nil && len(rg.ruleDefs) == 0 {
+			if allowedRuleIDList(rg) != "" {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s/rules.json 缺失: 该组声明了自定义规则但无定义文件，规则库保持现状", rg.folder))
+			}
+		}
+		if s.rules != nil && len(rg.ruleDefs) > 0 {
+			var defs []rules.Rule
+			for _, rd := range rg.ruleDefs {
+				rid := strings.TrimSpace(rd.ID)
+				if rid == "" || strings.TrimSpace(string(rd.Type)) == "" {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s/rules.json: 规则缺少 id 或 type，已跳过", rg.folder))
+					continue
+				}
+				if strings.HasPrefix(rid, "sub-") {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s/rules.json: %s 属于订阅规则命名空间，已跳过", rg.folder, rid))
+					continue
+				}
+				if !allowedRuleID(rg, rid) {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s/rules.json: %s 未登记为本组自定义规则(custom_rule_ids)，已跳过", rg.folder, rid))
+					continue
+				}
+				if owner := groups.RuleOwner(s.groups.List(), rid); owner != "" && owner != id {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s/rules.json: %s 已归属其它需求组(%s)，跳过覆盖", rg.folder, rid, owner))
+					continue
+				}
+				if existing, found := findRule(s.rules.List(), rid); found {
+					// 未归属本组的既有规则(含 builtin/公共规则): 不覆盖, 避免公共库被改写
+					if owner := groups.RuleOwner(s.groups.List(), rid); owner == "" && !ruleEqualUpToEnabled(existing, rd) {
+						res.Warnings = append(res.Warnings, fmt.Sprintf("%s/rules.json: %s 已存在于规则库且未归属本组，跳过覆盖", rg.folder, rid))
+						continue
+					}
+					if ruleEqualUpToEnabled(existing, rd) {
+						managedRules[rid] = true
+						continue
+					}
+				}
+				rd.ID = rid
+				rd.Enabled = false // 激活统一由需求组勾选(SetActiveRules)管理
+				defs = append(defs, rd)
+				managedRules[rid] = true
+			}
+			if len(defs) > 0 {
+				if _, _, err := s.rules.UpsertRules(defs); err != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s: 规则定义导入失败: %v", rg.folder, err))
+				} else {
+					for _, rd := range defs {
+						res.RulesUpserted = append(res.RulesUpserted, rd.ID)
+					}
+				}
+			}
 		}
 		old, exists := existingByID[id]
 		desired := buildGroup(id, rg, scriptNames, old, exists)
@@ -674,6 +756,43 @@ func (s *Service) Sync(ctx context.Context) (Result, error) {
 		res.ScriptsRemoved = append(res.ScriptsRemoved, name)
 	}
 
+	// [v1.7.2.38] rules.json 里删除的自定义规则: 不再被任何需求组归属才从规则库移除
+	keptRuleIDs := map[string]bool{}
+	for rid := range managedRules {
+		keptRuleIDs[rid] = true
+	}
+	for _, rid := range cfg.ManagedRules {
+		if keptRuleIDs[rid] {
+			continue
+		}
+		if groups.RuleOwner(s.groups.List(), rid) != "" {
+			keptRuleIDs[rid] = true
+			continue
+		}
+		if s.rules != nil {
+			cur := s.rules.List()
+			kept := cur[:0]
+			removedFlag := false
+			for _, rr := range cur {
+				if rr.ID == rid {
+					removedFlag = true
+					continue
+				}
+				kept = append(kept, rr)
+			}
+			if removedFlag {
+				if err := s.rules.Save(kept); err != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("删除规则 %s 失败: %v", rid, err))
+					continue
+				}
+				res.RulesRemoved = append(res.RulesRemoved, rid)
+			}
+		}
+	}
+	if s.onRules != nil && (len(res.RulesUpserted) > 0 || len(res.RulesRemoved) > 0) {
+		s.onRules()
+	}
+
 	if s.onScript != nil && (len(res.ScriptsWritten) > 0 || len(res.ScriptsRemoved) > 0) {
 		s.onScript()
 	}
@@ -686,13 +805,15 @@ func (s *Service) Sync(ctx context.Context) (Result, error) {
 	s.cfg.LastResult = &res
 	s.cfg.ManagedGroups = newManaged
 	s.cfg.ManagedScripts = sortedKeys(keptManaged)
+	s.cfg.ManagedRules = sortedKeys(keptRuleIDs)
 	if err := s.persistLocked(); err != nil {
 		return res, fmt.Errorf("保存同步状态失败: %w", err)
 	}
 	s.log.Info("group git sync done",
 		"commit", commit, "added", len(res.GroupsAdded), "updated", len(res.GroupsUpdated),
 		"removed", len(res.GroupsRemoved), "scripts_written", len(res.ScriptsWritten),
-		"scripts_removed", len(res.ScriptsRemoved), "warnings", len(res.Warnings))
+		"scripts_removed", len(res.ScriptsRemoved), "warnings", len(res.Warnings),
+		"rules_upserted", len(res.RulesUpserted), "rules_removed", len(res.RulesRemoved))
 	return res, nil
 }
 
@@ -872,4 +993,54 @@ func cleanDevices(in []groups.Device) []groups.Device {
 		out = append(out, d)
 	}
 	return out
+}
+
+// [v1.7.2.38] allowedRuleID 判断 rules.json 里的规则 id 是否已登记为本组自定义规则
+// (custom_rule_ids 显式登记 ∪ 旧版 grp- 前缀兜底)。
+func allowedRuleID(rg repoGroup, id string) bool {
+	for _, x := range rg.meta.CustomRuleIDs {
+		if strings.TrimSpace(x) == id {
+			return true
+		}
+	}
+	for _, x := range rg.meta.RuleIDs {
+		if strings.TrimSpace(x) == id && strings.HasPrefix(x, "grp-") {
+			return true
+		}
+	}
+	return false
+}
+
+func findRule(list []rules.Rule, id string) (rules.Rule, bool) {
+	for _, r := range list {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return rules.Rule{}, false
+}
+
+// ruleEqualUpToEnabled 比较两份规则定义是否一致(忽略 Enabled —— 激活状态由
+// 需求组勾选统一管理, 不参与"内容是否变化"判定)。
+func ruleEqualUpToEnabled(a, b rules.Rule) bool {
+	a.Enabled = false
+	b.Enabled = false
+	return reflect.DeepEqual(a, b)
+}
+
+// allowedRuleIDList 返回该组登记的自定义规则 id 列表(custom_rule_ids ∪ grp- 前缀
+// rule_ids), 逗号连接; 无登记返回空串。
+func allowedRuleIDList(rg repoGroup) string {
+	ids := make([]string, 0, len(rg.meta.CustomRuleIDs))
+	for _, x := range rg.meta.CustomRuleIDs {
+		if v := strings.TrimSpace(x); v != "" {
+			ids = append(ids, v)
+		}
+	}
+	for _, x := range rg.meta.RuleIDs {
+		if v := strings.TrimSpace(x); v != "" && strings.HasPrefix(v, "grp-") {
+			ids = append(ids, v)
+		}
+	}
+	return strings.Join(ids, ",")
 }

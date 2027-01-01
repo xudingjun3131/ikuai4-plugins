@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/GitterBois/runhooks/internal/groups"
+	"github.com/GitterBois/runhooks/internal/rules"
 	"github.com/GitterBois/runhooks/internal/script"
 )
 
@@ -89,6 +90,7 @@ type testEnv struct {
 	dataDir string
 	groups  *groups.Store
 	gallery *script.Gallery
+	rules   *rules.Chain
 	svc     *Service
 	repo    *testRepo
 }
@@ -101,12 +103,16 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatalf("groups store: %v", err)
 	}
 	gallery := script.NewGallery(filepath.Join(dataDir, "scripts"))
-	svc, err := NewService(dataDir, gs, gallery, nil, nil)
+	chain, err := rules.NewChain(dataDir)
+	if err != nil {
+		t.Fatalf("rules chain: %v", err)
+	}
+	svc, err := NewService(dataDir, gs, gallery, chain, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("gitsync service: %v", err)
 	}
 	repo := newTestRepo(t)
-	return &testEnv{t: t, dataDir: dataDir, groups: gs, gallery: gallery, svc: svc, repo: repo}
+	return &testEnv{t: t, dataDir: dataDir, groups: gs, gallery: gallery, rules: chain, svc: svc, repo: repo}
 }
 
 func (e *testEnv) configure(authType string) {
@@ -602,8 +608,8 @@ func TestSyncPreservesScriptOrderAndCustomScripts(t *testing.T) {
 	if src, err := e.gallery.Read("sub-sub-47976438-1.js"); err != nil || src != "// win10\n" {
 		t.Fatalf("win10 sub script should stay public: %q, %v", src, err)
 	}
-	if len(e.gallery.ListInstalled()) != 1 {
-		t.Fatalf("public scripts = %v, want only the sub-* script", e.gallery.ListInstalled())
+	if pub := e.gallery.ListInstalled(); len(pub) != 2 {
+		t.Fatalf("public scripts = %v, want the two sub-* scripts (订阅组 + win10)", pub)
 	}
 
 	gn := groupByName(t, e.groups, "无声明")
@@ -668,5 +674,85 @@ func TestSyncBindingKeepsPublicScriptReference(t *testing.T) {
 	}
 	if got := e.gallery.ListInstalled(); len(got) != 0 {
 		t.Fatalf("public scripts = %v, want empty (sub-xyz-1.js 不在文件夹不应落公共库)", got)
+	}
+}
+
+// [v1.7.2.38] 双向同步回归: 组 rules.json 的自定义规则定义导入规则库(导入后
+// Enabled=false, 激活由组勾选管理); 内容变化重导入; rules.json 缺失仅告警保持现状;
+// 从 rules.json 与 custom_rule_ids 同时删除后规则库随之清理。
+func TestSyncImportsAndPrunesRuleDefinitions(t *testing.T) {
+	e := newTestEnv(t)
+	e.repo.write("组R/group.json", `{"id":"grp-ruleabc","name":"组R","enabled":true,"rule_ids":["grp-x-rule1"],"custom_rule_ids":["grp-x-rule1"],"domain_mode":"only","domains":["*.r.example.com"]}`)
+	e.repo.write("组R/rules.json", `{"rules":[{"id":"grp-x-rule1","enabled":true,"type":"header","description":"v1","match":{"host":"a.test"},"header":{"phase":"response","set":{"x":"1"}}}]}`)
+	e.repo.commit("init")
+
+	e.configure(AuthNone)
+	res, err := e.svc.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	assertStrings(t, "RulesUpserted", res.RulesUpserted, []string{"grp-x-rule1"})
+	assertStrings(t, "GroupsAdded", res.GroupsAdded, []string{"组R"})
+	var imported rules.Rule
+	found := false
+	for _, r := range e.rules.List() {
+		if r.ID == "grp-x-rule1" {
+			imported, found = r, true
+		}
+	}
+	if !found {
+		t.Fatalf("grp-x-rule1 not imported into rules chain")
+	}
+	if imported.Enabled || imported.Description != "v1" {
+		t.Fatalf("imported rule wrong: %+v", imported)
+	}
+
+	// 二次同步: 内容一致 → 幂等
+	res2, err := e.svc.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("second Sync: %v", err)
+	}
+	if len(res2.RulesUpserted) != 0 || len(res2.GroupsUpdated) != 0 {
+		t.Fatalf("second sync should be no-op, got %+v", res2)
+	}
+
+	// 内容变化 → 重新导入
+	e.repo.write("组R/rules.json", `{"rules":[{"id":"grp-x-rule1","enabled":true,"type":"header","description":"v2","match":{"host":"a.test"},"header":{"phase":"response","set":{"x":"1"}}}]}`)
+	e.repo.commit("v2")
+	res3, err := e.svc.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("third Sync: %v", err)
+	}
+	assertStrings(t, "RulesUpserted(3rd)", res3.RulesUpserted, []string{"grp-x-rule1"})
+	for _, r := range e.rules.List() {
+		if r.ID == "grp-x-rule1" && r.Description != "v2" {
+			t.Fatalf("rule not updated: %+v", r)
+		}
+	}
+
+	// 仅删 rules.json: 组仍登记归属 → 规则保留 + 告警
+	e.repo.remove("组R/rules.json")
+	e.repo.commit("remove-defs")
+	res4, err := e.svc.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("fourth Sync: %v", err)
+	}
+	if len(res4.RulesRemoved) != 0 {
+		t.Fatalf("rule must be kept while group still claims ownership: %+v", res4)
+	}
+	if _, found := findRule(e.rules.List(), "grp-x-rule1"); !found {
+		t.Fatalf("rule should be kept")
+	}
+
+	// 组同时去掉归属 → 规则库随之清理
+	e.repo.write("组R/group.json", `{"id":"grp-ruleabc","name":"组R","enabled":true,"domain_mode":"only","domains":["*.r.example.com"]}`)
+	e.repo.commit("drop-ownership")
+	res5, err := e.svc.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("fifth Sync: %v", err)
+	}
+	assertStrings(t, "RulesRemoved(5th)", res5.RulesRemoved, []string{"grp-x-rule1"})
+	if _, found := findRule(e.rules.List(), "grp-x-rule1"); found {
+		t.Fatalf("rule should be pruned after ownership dropped")
 	}
 }

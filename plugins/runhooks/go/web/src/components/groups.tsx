@@ -80,6 +80,8 @@ type GitSyncResult = {
   groups_removed: string[]
   scripts_written: string[]
   scripts_removed: string[]
+  rules_upserted?: string[]
+  rules_removed?: string[]
   warnings: string[]
 }
 type GitSyncConfig = {
@@ -113,7 +115,7 @@ function SyncResultSummary({ r }: { r: GitSyncResult }) {
       {list.map((x) => <span key={x} className="rounded bg-primary/10 px-1 font-mono text-[10px] text-foreground">{x}</span>)}
     </div>
   ) : null
-  const total = r.groups_added.length + r.groups_updated.length + r.groups_removed.length + r.scripts_written.length + r.scripts_removed.length
+  const total = r.groups_added.length + r.groups_updated.length + r.groups_removed.length + r.scripts_written.length + r.scripts_removed.length + (r.rules_upserted?.length ?? 0) + (r.rules_removed?.length ?? 0)
   return (
     <div className="mt-1 text-[10px] text-muted-foreground" data-testid="groups-git-sync-result">
       {total === 0 ? <div>仓库内容与本地一致，无变更</div> : null}
@@ -122,6 +124,8 @@ function SyncResultSummary({ r }: { r: GitSyncResult }) {
       {row("删除需求组", r.groups_removed)}
       {row("写入脚本", r.scripts_written)}
       {row("移除脚本", r.scripts_removed)}
+      {row("导入规则", r.rules_upserted ?? [])}
+      {row("移除规则", r.rules_removed ?? [])}
       {r.warnings?.length ? (
         <div className="mt-1">
           <span className="text-amber-600 dark:text-amber-400">提示 {r.warnings.length}:</span>
@@ -346,7 +350,7 @@ export function GroupsPanel() {
       if (j.config) applySyncCfg(j.config)
       const r = j.result
       setSyncMsg(r
-        ? `同步完成: 新增 ${r.groups_added.length} 组 / 更新 ${r.groups_updated.length} 组 / 删除 ${r.groups_removed.length} 组，写入脚本 ${r.scripts_written.length} 个 / 移除 ${r.scripts_removed.length} 个`
+        ? `同步完成: 新增 ${r.groups_added.length} 组 / 更新 ${r.groups_updated.length} 组 / 删除 ${r.groups_removed.length} 组，写入脚本 ${r.scripts_written.length} 个 / 移除 ${r.scripts_removed.length} 个，导入规则 ${r.rules_upserted?.length ?? 0} 条 / 移除规则 ${r.rules_removed?.length ?? 0} 条`
         : "同步完成")
       await load(); await loadRefs()
     } catch (e) { setSyncError(e instanceof Error ? e.message : "同步失败") }
