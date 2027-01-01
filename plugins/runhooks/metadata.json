@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.7.2.50",
+  "version": "1.7.3.0",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.7.2.50 华数TV UPM 加密通道原生内建(固定密钥对，重启免重新登录)",
+  "releasenotes": "v1.7.3.0 全功能解密改写平台: 原生协议处理器注册表(UPM 抽离配置化+panic隔离+熔断)、通用 crypto 原语(RSA512/AES/SM4/3DES/RC4/XOR/HMAC)、会话密钥仓库、协议描述 DSL、Goja 受限 crypto 绑定、TCP/UDP 流处理与 QUIC 策略、MCP/WebUI 管理面",
   "arch": [
     "x86_64"
   ],

@@ -23,6 +23,7 @@ import (
 	"github.com/GitterBois/runhooks/internal/groups"
 	"github.com/GitterBois/runhooks/internal/mcp"
 	"github.com/GitterBois/runhooks/internal/netcond"
+	"github.com/GitterBois/runhooks/internal/protocol"
 	"github.com/GitterBois/runhooks/internal/proxy"
 	"github.com/GitterBois/runhooks/internal/report"
 	"github.com/GitterBois/runhooks/internal/rest"
@@ -129,6 +130,17 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		sink.Publish(store.Event{Type: store.EventDevicesChanged})
 	})
 
+	// [protocol-platform] 原生协议注册表 + 通用 crypto + 会话密钥仓库 + 流处理层
+	pkeys := protocol.NewKeyStore(cfg.DataDir)
+	preg := protocol.NewRegistry()
+	preg.Register(protocol.NewUPMHandler())
+	specDir := filepath.Join(cfg.DataDir, "protocol", "specs")
+	if _, err := protocol.LoadSpecs(specDir, preg, pkeys); err != nil {
+		log.Warn("protocol: load specs", "err", err)
+	}
+	pstreams := protocol.NewStreamRegistry()
+	pman := protocol.NewManager(cfg.DataDir, preg, pkeys, pstreams)
+
 	scope := proxy.NewScopeStore(cfg.ScopeFile, filepath.Join(cfg.DataDir, "geoip.csv"))
 	eng, err := proxy.NewEngine(proxy.EngineConfig{
 		Scope:     scope,
@@ -136,7 +148,7 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		Sink:      sink,
 		MaxBody:   cfg.MaxBody,
 		Hooks: proxy.HookSlots{
-			Native:     proxy.WasuUPM,
+			Native:     protocol.NewProxyHooks(preg),
 			Rules:      chain,
 			Script:     scr,
 			Breakpoint: bp,
@@ -340,6 +352,7 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		Keys:           keysStore,
 		Groups:         groupsStore,
 		GitSync:        gitSyncSvc,
+		Protocol:       pman,
 	}
 	a.apiSrv = api.NewServer(cfg.APIAddr, apiDeps)
 	if cfg.APILanAddr != "" {

@@ -358,9 +358,7 @@ func TestScanRepoNameMismatchAndMissingMeta(t *testing.T) {
 	if !strings.Contains(joined, "与文件夹名不一致") {
 		t.Fatalf("missing name mismatch warning: %v", warnings)
 	}
-	if !strings.Contains(joined, "scripts 清单与文件夹内实际脚本不一致") {
-		t.Fatalf("missing scripts mismatch warning: %v", warnings)
-	}
+	// v1.7.2.39 起脚本清单以文件夹内实际 *.js 为准，不再要求 group.json 的 scripts 一致。
 	if !strings.Contains(joined, "非需求组") {
 		t.Fatalf("missing ignored folder warning: %v", warnings)
 	}

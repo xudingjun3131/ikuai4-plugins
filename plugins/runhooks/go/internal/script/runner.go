@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/GitterBois/runhooks/internal/protocol"
 
 	"github.com/GitterBois/runhooks/internal/httpx"
 	"github.com/GitterBois/runhooks/internal/proxy"
@@ -257,6 +258,7 @@ func (r *Runner) runPhase(s namedScript, phase string, req *flowReq, resp *flowR
 		_ = flowObj.Set("response", respToJS(vm, resp))
 	}
 	_ = vm.Set("flow", flowObj)
+	protocol.MustInstallJS(vm)
 
 	done := make(chan error, 1)
 	go func() {

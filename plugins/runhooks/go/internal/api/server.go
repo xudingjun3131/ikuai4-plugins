@@ -66,6 +66,9 @@ func NewMux(d Deps) *http.ServeMux {
 		mux.HandleFunc("/api/auth/keys/", authKeysItemHandler(d.Keys))
 	}
 	registerPhaseB(mux, d)
+	if d.Protocol != nil {
+		d.Protocol.RegisterRoutes(mux)
+	}
 	mux.Handle("/", spaHandler())
 	return mux
 }

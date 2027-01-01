@@ -9,6 +9,7 @@ import (
 	"github.com/GitterBois/runhooks/internal/groups"
 	"github.com/GitterBois/runhooks/internal/mcp"
 	"github.com/GitterBois/runhooks/internal/netcond"
+	"github.com/GitterBois/runhooks/internal/protocol"
 	"github.com/GitterBois/runhooks/internal/report"
 	"github.com/GitterBois/runhooks/internal/rest"
 	"github.com/GitterBois/runhooks/internal/rules"
@@ -42,4 +43,5 @@ type Deps struct {
 	Keys           *apikey.Store
 	Groups         *groups.Store
 	GitSync        *gitsync.Service
+	Protocol       *protocol.Manager
 }
