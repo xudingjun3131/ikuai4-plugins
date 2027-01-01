@@ -1,5 +1,9 @@
 # 巡流 NetLoom（runhooks 插件）
 
+## v1.7.3.2（2027-01-01）运维工具箱「使用说明」全面更新
+
+- 运维工具箱「使用说明」新增 7 个卡片：全功能解密改写平台总览、管理页/REST/MCP 入口、原生处理器与 UPM 案例、协议描述 DSL 与 Goja crypto、TCP/UDP 数据面与 QUIC 策略、会话密钥与加密备份、故障排查；hint 同步更新；`npm run build` 出新 bundle `index-Brg3M79_.js`，已升级测试机 `192.168.9.1` 并渲染实测通过。
+
 ## 文档入口（v1.7.3.1 起）
 
 - **全功能解密改写平台完整使用说明**：[`go/docs/protocol-platform.md`](go/docs/protocol-platform.md)

@@ -1336,3 +1336,9 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
 - **v1.7.3.1 完整数据面**：`dataplane.go` TCP/UDP 透明接管（`SO_ORIGINAL_DST` 读 REDIRECT 原始目标、`StreamHandler` / `FrameRelay` / `LengthPrefixCodec`，默认关闭）；`quic.go` `QUICHandler` 注册表 + `QUICPolicy`（block 丢首包逼回 TCP 或可插拔 QUIC MITM）；`extensions.go` `KeyProvider`/`Signer`/`CodecPlugin` 注册；DSL 新增 `scriptHook` / `extractKey` / `signer` / `plugin`；`mcp/protocol_tools.go` 新增 6 个 MCP 工具（`protocol_overview/handler/key/spec/dataplane/crypto`）；密钥 0600 + PBKDF2+AES-256-GCM 加密备份；处理器 `maxRps`/`maxInFlight` 配额与拒绝计数。
 - **文档**：新增权威中文使用说明 `plugins/runhooks/go/docs/protocol-platform.md`（453 行，覆盖架构、REST 16 路由、MCP 6 工具、DSL 规范、Goja crypto 函数、Handler/扩展开发、TCP/UDP、QUIC、密钥备份、配额熔断、UPM 案例、排障与版本兼容）；同步更新 `plugins/runhooks/README.md`、`go/README.md`、`go/docs/mcp.md`、`go/docs/http3-status.md`、`go/docs/USAGE.md`。
 - **构建/升级**：`go test -count=1 ./...` 全绿（含 `TestSM4StandardVector`、`TestRSA512HandmadePKCS1`、`TestExtensionPointsAndDataplane`、`TestDSLScriptHookAndExtractKey`）；静态门禁 `STATIC_OK`；ipk `plugin-runhooks-x86_64-v1.7.3.1-Build202701011142.ipk`（9,971,970 字节）；源码推 GitHub `1269dee`。已升级测试机 `192.168.9.1` 到 1.7.3.1，`/api/protocol/overview`、数据面/QUIC/配额/密钥加密备份/管理页实测通过；产线 `10.10.10.1` 保持 1.7.2.50（华数TV 实测稳定）。
+
+### 2027-01-01 NetLoom(runhooks) v1.7.3.2 运维工具箱「使用说明」全面更新
+
+- **用户口径**：「是 netloom 的运维工具里面的使用说明也要写详细清楚」。
+- **改动**：`plugins/runhooks/go/web/src/components/settings-panel.tsx` 的 `section === "help"` 新增 7 个卡片（全功能解密改写平台总览 / 管理页+REST+MCP 入口 / 原生处理器与 UPM 案例 / DSL 与 Goja crypto / TCP-UDP 数据面与 QUIC / 会话密钥与加密备份 / 故障排查），并在「观测步骤」末尾引导至新平台；hint 改为「观测步骤、CA 安装与全功能解密改写平台」。
+- **构建/实测**：`npm run build`（tsc -b && vite build）通过，新 bundle `index-Brg3M79_.js`；`make build-go` 1.7.3.2，静态门禁 STATIC_OK；ipk `plugin-runhooks-x86_64-v1.7.3.2-Build202701011341.ipk`（9,841,396 字节）；已升级 `192.168.9.1` 至 1.7.3.2，`#tool=help` 实际渲染核对 7 个新卡片完整、无乱码/截断/重叠。

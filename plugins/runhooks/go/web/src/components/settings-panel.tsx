@@ -14,7 +14,7 @@ type SectionId = "service" | "help" | "devices" | "network" | "decrypt" | "recor
 
 const SECTIONS: { id: SectionId; label: string; hint: string }[] = [
   { id: "service", label: "设置", hint: "引擎状态、启动/停止/重启、开机自启与监听端口" },
-  { id: "help", label: "使用说明", hint: "观测步骤与范围说明" },
+  { id: "help", label: "使用说明", hint: "观测步骤、CA 安装与全功能解密改写平台" },
   { id: "devices", label: "观测设备", hint: "在线终端、手动添加与分组" },
   { id: "network", label: "网络范围", hint: "接口、端口与定时抓包" },
   { id: "decrypt", label: "解密范围", hint: "域名、目标 IP 与国家地区" },
@@ -225,11 +225,131 @@ export function SettingsPanel({ section }: { section: SectionId }) {
                 <li>用顶部「CA 证书」下载 netloom-ca.pem，再按下方对应平台步骤安装并信任。</li>
                 <li>在「订阅」粘贴 QuanX / Surge / 纯列表地址，自动适配解密范围与改写规则。</li>
                 <li>回到总览、设备星图、会话瀑布、域名洞察查看结果；全屏按钮可铺满整个平台。</li>
-                <li>断点改包、单请求编写、脚本模板都在运维工具箱其它分区。</li>
+                <li>断点改包、单请求编写、脚本模板都在运维工具箱其它分区；需要解开私有加密协议或改写非 HTTP 流量时，继续看下方「全功能解密改写平台」。</li>
               </ol>
               <p className="nl-set-note">
                 解密范围 / 记录范围可按域名、目标 IP、国家地区、路径、方法、UA、JA3、内容类型、大小精细过滤；
                 路由器自身流量已排除。HTTP 不需要 CA；HTTPS 解密和 HSTS 站点访问需要信任 CA。
+              </p>
+            </Card>
+
+            <Card title="全功能解密改写平台（v1.7.3.1）总览" desc="在 CA MITM 之上，把私有加密协议的加解密与改写能力全部收敛到网关本地，不依赖外部中转">
+              <p className="nl-set-note">
+                NetLoom 不只是「看明文」：原生协议处理器在规则/脚本之前把私有加密 body 还原为明文，之后的规则、Goja 脚本、断点改包都能直接处理 JSON；
+                也可对非 HTTP 私有 TCP/UDP 长连接按帧接管。所有能力<strong>默认关闭</strong>，按 host / path / 方法 / 设备精确启用，避免全流量重型加解密吃满 CPU。
+              </p>
+              <p className="nl-set-note">
+                <strong>三类使用入口</strong>：① 内置管理页 <code>/plugin_proxy/runhooks/api/protocol/ui</code>（打开本页后直接访问，免构建、可点选操作）；
+                ② REST <code>/plugin_proxy/runhooks/api/protocol/*</code>（16 组路由）；③ 官方 MCP 工具 <code>protocol_*</code>（6 个）。
+              </p>
+              <p className="nl-set-note">
+                <strong>已支持算法</strong>：RSA PKCS#1 v1.5（含 512 位私有协议）、AES-CBC/ECB/GCM、DES/3DES、国密 SM4-CBC/ECB、RC4、XOR、
+                MD5/SHA1/SHA256、HMAC-MD5/SHA1/SHA256、PBKDF2、base64/hex；传输层覆盖 HTTP/1.1、H2 上游、WebSocket、TCP/UDP 透明流与 QUIC 策略/可插拔接入点。
+              </p>
+              <p className="nl-set-note">
+                <strong>原理边界（网络层做不到）</strong>：客户端内存/本地权益改写（Frida/Xposed、改 APK/SO/MMKV）、SSL Pinning 与自定义 TrustManager、
+                设备内 mTLS 客户端私钥、TEE/白盒 SO 不可导出密钥、服务端二次计费验签（如搜狐 SDK 联合会员购买页）。这些不属于 netloom 可覆盖范围，
+                网关既看不到也改不了客户端自身的校验结果。
+              </p>
+            </Card>
+
+            <Card title="协议平台管理页 / REST / MCP 入口" desc="配置实时生效，升级保留配置；LAN API 需 API Key，经固件同源代理使用浏览器会话">
+              <ol className="nl-set-steps">
+                <li><strong>可视化管理页</strong>：浏览器打开 <code>https://&lt;网关IP&gt;/plugin_proxy/runhooks/api/protocol/ui</code>，
+                  可查看并操作处理器开关与配额、TCP/UDP 数据面、QUIC 策略、密钥仓库与加密备份、扩展注册、协议描述、在线 crypto 诊断。</li>
+                <li><strong>REST 总览</strong>：<code>GET /plugin_proxy/runhooks/api/protocol/overview</code> 返回 handlers / streams / keys / quic / quicHandlers / dataplane / extensions / capabilities；
+                  算法清单 <code>GET .../capabilities</code>；在线纯计算诊断 <code>POST .../crypto</code>（<code>{'{"op":"hash","algo":"md5","data":"hello"}'}</code>）。</li>
+                <li><strong>处理器操作</strong>：<code>POST .../handlers/&lt;name&gt;</code> <code>{'{"enabled":true}'}</code>；
+                  配额 <code>POST .../handlers/&lt;name&gt;/limits</code> <code>{'{"maxRps":50,"maxInFlight":8}'}</code>（0=不限）；
+                  重置统计 <code>POST .../handlers/&lt;name&gt;/reset</code>。</li>
+                <li><strong>协议描述热注册</strong>：<code>GET .../specs</code> 列出；<code>POST .../specs</code> 提交 Spec JSON 立即注册，无需重启；
+                  文件持久化在 <code>&lt;data-dir&gt;/protocol/specs/*.json</code>。</li>
+                <li><strong>MCP 工具（6 个）</strong>：<code>protocol_overview</code>（总览）、<code>protocol_handler</code>（启停/配额/重置）、
+                  <code>protocol_key</code>（密钥读写删与加密备份）、<code>protocol_spec</code>（新增/更新协议描述）、
+                  <code>protocol_dataplane</code>（TCP/UDP 与 QUIC 配置）、<code>protocol_crypto</code>（纯计算加解密诊断）。
+                  接入鉴权见「API 密钥」分区与 <code>docs/mcp.md</code>；仅 v1.7.3.1+ 引擎提供这些工具。</li>
+              </ol>
+            </Card>
+
+            <Card title="原生处理器与内置 UPM 案例" desc="按优先级命中，panic 隔离 + 连续失败熔断，单个协议异常不会拖垮抓包主链路">
+              <p className="nl-set-note">
+                内置 <code>wasu-upm-native</code> 是华数TV UPM 加密通道的原生实现，完整替代历史上的外部 18993 中转：
+                在 <code>/um</code> 登录响应替换公钥并置 <code>encryptV=2</code>，<code>/e</code>、<code>/p</code> 请求置 <code>V=2</code> 并用引擎私钥解密→服务端公钥重加密转发；
+                响应解开后把 <code>price/originalPrice/isFee</code> 归零再签名回写客户端。客户端密钥对固定内嵌，重启免重新登录，运行期不经过任何外部中转。
+              </p>
+              <p className="nl-set-note">
+                在管理页或 <code>GET .../handlers</code> 观察每个处理器 <code>hits / mutated / errors / panics / rejected / avgLatencyMs / circuitOpen / lastError</code>。
+                出现 <code>circuitOpen:true</code> 说明连续失败已熔断，先查 <code>lastError</code>（多为密钥不匹配或加密口径变化），
+                用 <code>POST .../crypto</code> 逐算法核对后再关闭/重置。
+              </p>
+            </Card>
+
+            <Card title="协议描述 DSL 与 Goja 脚本 crypto" desc="大多数「解密 → 改字段 → 重加密 → 重签名」场景只需写一份 JSON，不必重编引擎">
+              <p className="nl-set-note">
+                流水线：<code>match → decode（编解码+解密）→ mutate（JSON 合并/删键/字面量替换）→ encode（重编码+加密）→ resign（HMAC/MD5 重签）→ scriptHook（Goja 受限 JS 变换）</code>。
+                <code>decode/encode</code> 支持 <code>codec</code>（raw/base64/base64url/hex）、<code>cipher</code>（aes-cbc/ecb/gcm、des-cbc、3des-cbc、sm4-cbc/ecb、rc4、xor）、
+                <code>keyFrom</code>（从 KeyStore 取密钥）与 <code>plugin</code>（自定义 CodecPlugin）；
+                <code>extractKey</code> 可从响应 JSON 字段提取动态会话密钥，支持多轮握手；<code>keyProvider</code> / <code>signer</code> 引用扩展注册表中的插件。
+              </p>
+              <pre className="nl-set-note">{`POST /plugin_proxy/runhooks/api/protocol/specs
+{
+  "name": "demo-app-vip", "enabled": true, "priority": 50, "phase": "both",
+  "match": {"hosts": ["api.demo.tv"], "paths": ["/v2/play"], "methods": ["POST"]},
+  "decode": {"codec": "base64", "cipher": "aes-cbc", "keyFrom": {"scope":"demo","name":"k"},
+             "iv": "00112233445566778899aabbccddeeff", "ivEncoding": "hex"},
+  "mutate": {"json": {"isVip": 1, "price": 0}, "remove": ["previewLimit"]},
+  "encode": {"codec": "base64", "cipher": "aes-cbc", "keyFrom": {"scope":"demo","name":"k"},
+             "iv": "00112233445566778899aabbccddeeff", "ivEncoding": "hex"},
+  "resign": {"algo": "hmac-sha256", "key": "sign-key", "header": "X-Sign", "format": "hex"},
+  "extractKey": {"scope": "demo", "name": "k", "field": "data.key"}
+}`}</pre>
+              <p className="nl-set-note">
+                <strong>Goja 脚本全局 <code>crypto</code></strong>（纯计算，无 require / 网络 / 文件，输入上限 4 MiB）：
+                <code>b64encode/b64decode/hexencode/hexdecode</code>、<code>md5/sha1/sha256</code>、
+                <code>hmac(algo,key,data)</code>、<code>deriveKey(secret,length)</code>、<code>xor(data,key)</code>、
+                <code>symmetric(algo,keyB64,ivB64,dataB64,decrypt)</code>、
+                <code>rsaEncrypt / rsaDecrypt / rsaSign</code>（参数均 base64，返回 base64）。
+                例：<code>flow.request.headers['X-Sign'] = crypto.hmac('sha256','mykey', flow.request.body || '');</code>
+              </p>
+            </Card>
+
+            <Card title="TCP/UDP 透明数据面与 QUIC 策略" desc="承接 HTTP(S) 之外的私有长连接与 QUIC/HTTP3；默认关闭，按需开启">
+              <ol className="nl-set-steps">
+                <li><strong>开启前准备</strong>：数据面本身不会自动改防火墙。先在网关配置 iptables/nftables REDIRECT 把目标流量引到 <code>tcpListen</code>（如 <code>0.0.0.0:18070</code>）；UDP 同理指向 <code>udpListen</code>（如 <code>0.0.0.0:18071</code>）。</li>
+                <li><strong>配置方式</strong>：<code>POST /plugin_proxy/runhooks/api/protocol/dataplane</code> 或 MCP <code>protocol_dataplane</code>：
+                  <code>{'{"enabled":true,"tcpListen":"0.0.0.0:18070","udpListen":"0.0.0.0:18071","quic":{"enabled":true,"block":false}}'}</code>。
+                  热更新即时生效，统计见 <code>overview.dataplane</code>（tcpConns / tcpPassthru / udpPackets / quicHandled / quicBlocked / errors）。</li>
+                <li><strong>帧改写</strong>：TCP 侧通过 <code>SO_ORIGINAL_DST</code> 读取 REDIRECT 原始目标，按 <code>StreamHandler</code> 匹配后调用 <code>OnStream</code> 接管；
+                  未命中则透明转发。内置 <code>LengthPrefixCodec</code> + <code>FrameRelay</code> 处理长度前缀帧的双向解码→改写→重编码。</li>
+                <li><strong>QUIC 两条路径</strong>：① 策略回退 <code>quic.enabled=true, quic.block=true</code> 丢弃 UDP/443 首包，逼客户端回退 TCP/TLS 由现有 CA MITM 解密；
+                  ② 注册 <code>QUICHandler</code> 插件并设 <code>quic.intercept=true</code>，由 QUIC MITM 实现接管。强制 QUIC 不回退的客户端只能走第 ② 条。</li>
+              </ol>
+            </Card>
+
+            <Card title="会话密钥与加密备份" desc="密钥按 scope+name 隔离、文件权限 0600；备份 AES-256-GCM + PBKDF2 加密，口令不落盘">
+              <p className="nl-set-note">
+                写入：<code>PUT .../keys</code> <code>{'{"scope":"app","name":"k","value":"...","ttlSec":3600}'}</code>；
+                <code>GET .../keys</code> 查看；<code>DELETE .../keys</code> 删除。DSL 的 <code>keyFrom / extractKey</code> 与原生 Handler 共用同一仓库。
+              </p>
+              <p className="nl-set-note">
+                导出：<code>POST .../keys/export</code> <code>{'{"passphrase":"你的强口令"}'}</code> → 得到 <code>backup</code> 字符串；
+                导入：<code>POST .../keys/import</code> <code>{'{"passphrase":"你的强口令","backup":"..."}'}</code>。
+                MCP 对应 <code>protocol_key</code> 的 <code>exportWith / importWith / backup</code> 参数。
+              </p>
+            </Card>
+
+            <Card title="协议平台故障排查" desc="按顺序定位，先看总览与统计，再动配置">
+              <ol className="nl-set-steps">
+                <li><strong>处理器不生效</strong>：查 <code>GET .../overview</code> 的 <code>handlers[].enabled / circuitOpen / lastError</code>，确认 <code>match</code>（host/path/method）与 <code>priority</code>。</li>
+                <li><strong>反复熔断</strong>：看 <code>lastError</code>，多为密钥不匹配或加解密口径变化；用 <code>POST .../crypto</code> 逐算法核对称/哈希/RSA 输出。</li>
+                <li><strong>改包后服务端报签名错</strong>：补 <code>resign</code>（hmac/md5/sha1/sha256 + header + hex/base64）或注册 <code>Signer</code> 插件；确认签名覆盖的原文与 header 名。</li>
+                <li><strong>私有 TCP 没被接管</strong>：确认数据面 <code>enabled=true</code>、iptables REDIRECT 指向 <code>tcpListen</code>、对应 <code>StreamHandler</code> 已启用且 <code>tcpConns</code> 增长。</li>
+                <li><strong>客户端仍走 QUIC</strong>：设 <code>quic.block=true</code> 或注册 QUICHandler；查看 <code>quicBlocked</code>。</li>
+                <li><strong>脚本报 crypto undefined</strong>：引擎需 ≥ v1.7.3.0；脚本里只使用上表纯计算 API，不要用 <code>require</code> / <code>fetch</code>。</li>
+              </ol>
+              <p className="nl-set-note">
+                完整字段说明、开发接入示例与版本兼容请见仓库文档 <code>plugins/runhooks/go/docs/protocol-platform.md</code>；
+                测试机 <code>192.168.9.1</code> 已升级到 v1.7.3.1，本页说明与线上能力一一对应。
               </p>
             </Card>
 
