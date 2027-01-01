@@ -1,5 +1,12 @@
 # proxying
 
+> **NetLoom v1.7.3.1 全功能解密改写平台**：在 HTTP(S) MITM 之上新增 `internal/protocol/`，
+> 提供原生处理器注册表、通用 crypto（RSA512/AES/SM4/3DES/RC4/XOR/HMAC）、会话密钥仓库、
+> 配置化协议 DSL、Goja 受限 crypto、TCP/UDP 透明数据面、QUIC 可插拔接入点与 REST/MCP/HTML 管理面。
+> **完整中文使用说明见 [docs/protocol-platform.md](docs/protocol-platform.md)**；
+> MCP/API 鉴权见 [docs/mcp.md](docs/mcp.md)；QUIC 现状见 [docs/http3-status.md](docs/http3-status.md)。
+
+
 **Local-first HTTP(S) MITM capture** — Web UI, REST Compose, rules, scripts, breakpoints, and MCP for AI agents.
 
 No cloud. No accounts. No phone-home. Data stays on your machine (`~/.proxying` by default).

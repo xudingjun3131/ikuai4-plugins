@@ -1327,3 +1327,12 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
 - **仓库格式**：每组 `group.json` + 每条自定义规则一个 `<规则id>.json` + 每个已选脚本一个 `<脚本名>.js`；小伴龙svip = 2 个 js + 6 个规则 json + group.json = 9 文件，与产线「已选脚本 2 / 自定义规则 6」逐条对应。
 - **修法**：`internal/gitsync/gitsync.go` scanRepo 解析每组除 group.json 外的 `*.json` 为单条规则定义(兼容旧 rules.json)，双向同步按此导入/清理；`/Users/xudingjun/ai/netloom` 的 sync.py 与 README 同步改为一一对应格式(已推送 gitea e90ac7c，50 个规则 json + 36 个脚本 js)。新增 `TestSyncPerRuleJSONFiles`。
 - **构建**：`go test -count=1 ./...` 全绿；`make build-go` 1.7.2.39（md5 `e5414bdf84b73ae7576012a22dcdb0a8`）；ipk `plugin-runhooks-x86_64-v1.7.2.39-Build202701010019.ipk`（9,845,761 字节）。
+
+
+### 2027-01-01 NetLoom(runhooks) v1.7.3.0 → v1.7.3.1 全功能解密改写平台
+
+- **用户口径**：「扩大 netloom 的功能范围，把上面的能力都加到 netloom 里面去，让 netloom 变成一个全功能解密改写平台」「理论上能实现的也先都做到 netloom 里面去，做好口子带接入」。
+- **v1.7.3.0 骨架**：新增独立包 `internal/protocol/`（引擎核心不再含单 App 业务代码）；`registry.go` 原生处理器注册表（`HookSlots.Native` 改为注册表，panic 隔离 + 连续失败熔断 + 命中/耗时/错误统计 + 热启停）；`upm.go` 从 `internal/proxy/wasu_upm.go` 抽离并保留 v1.7.2.50 行为（固定服务端公钥 `AKEr...`、固定客户端 512 位 RSA 密钥对、`encryptV=2/V=2`、`price/originalPrice/isFee` 归零）；`crypto.go` + `sm4.go` 通用原语（RSA PKCS#1 v1.5 含 512 位、AES/SM4/3DES/RC4/XOR/HMAC/PBKDF2，SM4 国标向量通过）；`session.go` 会话密钥仓库（按 scope+name 隔离）；`js.go` Goja 受限 `crypto` 绑定；`dsl.go` 配置驱动流水线；`api.go` `/api/protocol/*` REST + `ui.go` 内置管理页。
+- **v1.7.3.1 完整数据面**：`dataplane.go` TCP/UDP 透明接管（`SO_ORIGINAL_DST` 读 REDIRECT 原始目标、`StreamHandler` / `FrameRelay` / `LengthPrefixCodec`，默认关闭）；`quic.go` `QUICHandler` 注册表 + `QUICPolicy`（block 丢首包逼回 TCP 或可插拔 QUIC MITM）；`extensions.go` `KeyProvider`/`Signer`/`CodecPlugin` 注册；DSL 新增 `scriptHook` / `extractKey` / `signer` / `plugin`；`mcp/protocol_tools.go` 新增 6 个 MCP 工具（`protocol_overview/handler/key/spec/dataplane/crypto`）；密钥 0600 + PBKDF2+AES-256-GCM 加密备份；处理器 `maxRps`/`maxInFlight` 配额与拒绝计数。
+- **文档**：新增权威中文使用说明 `plugins/runhooks/go/docs/protocol-platform.md`（453 行，覆盖架构、REST 16 路由、MCP 6 工具、DSL 规范、Goja crypto 函数、Handler/扩展开发、TCP/UDP、QUIC、密钥备份、配额熔断、UPM 案例、排障与版本兼容）；同步更新 `plugins/runhooks/README.md`、`go/README.md`、`go/docs/mcp.md`、`go/docs/http3-status.md`、`go/docs/USAGE.md`。
+- **构建/升级**：`go test -count=1 ./...` 全绿（含 `TestSM4StandardVector`、`TestRSA512HandmadePKCS1`、`TestExtensionPointsAndDataplane`、`TestDSLScriptHookAndExtractKey`）；静态门禁 `STATIC_OK`；ipk `plugin-runhooks-x86_64-v1.7.3.1-Build202701011142.ipk`（9,971,970 字节）；源码推 GitHub `1269dee`。已升级测试机 `192.168.9.1` 到 1.7.3.1，`/api/protocol/overview`、数据面/QUIC/配额/密钥加密备份/管理页实测通过；产线 `10.10.10.1` 保持 1.7.2.50（华数TV 实测稳定）。

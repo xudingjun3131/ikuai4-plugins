@@ -1,5 +1,32 @@
 # 巡流 NetLoom（runhooks 插件）
 
+## 文档入口（v1.7.3.1 起）
+
+- **全功能解密改写平台完整使用说明**：[`go/docs/protocol-platform.md`](go/docs/protocol-platform.md)
+  （架构、REST 16 路由、MCP 6 工具、DSL 规范、Goja crypto、Handler/扩展开发、TCP/UDP 数据面、QUIC、密钥备份、配额熔断、UPM 案例、故障排查）
+- **MCP 与条件抓包**：[`go/docs/mcp.md`](go/docs/mcp.md)
+- **引擎基础使用说明**：[`go/docs/USAGE.md`](go/docs/USAGE.md)
+- **QUIC/HTTP3 接入点现状**：[`go/docs/http3-status.md`](go/docs/http3-status.md)
+- **内置管理页**：`/api/protocol/ui`（打开 NetLoom 插件页后访问 `/plugin_proxy/runhooks/api/protocol/ui`）
+
+## v1.7.3.1（2027-01-01）全功能解密改写平台完整数据面
+
+- TCP/UDP 透明数据面：`SO_ORIGINAL_DST` 读取 REDIRECT 原始目标，`StreamHandler` / `FrameRelay` / `LengthPrefixCodec` 实际接管私有长连接，未命中透明转发；默认关闭，可热启停。
+- QUIC/HTTP3 可插拔接入点：`QUICHandler` 注册表 + `QUICPolicy`（丢首包逼回 TCP/TLS 或交给 QUIC MITM 插件）。
+- 扩展注册表：`KeyProvider` / `Signer` / `CodecPlugin`，DSL `keyProvider` / `signer` / `plugin` 字段直接引用。
+- DSL 增强：`scriptHook`（Goja 受限 JS 变换）、`extractKey`（多轮握手动态密钥入 KeyStore）。
+- MCP 新增 6 工具：`protocol_overview` / `protocol_handler` / `protocol_key` / `protocol_spec` / `protocol_dataplane` / `protocol_crypto`。
+- 内置 HTML 管理页 `/api/protocol/ui`；密钥 0600 + AES-256-GCM/PBKDF2 加密备份；处理器 `maxRps`/`maxInFlight` 配额。
+- 全量 `go test ./...` 通过，静态门禁通过；已升级测试机 `192.168.9.1`。
+
+## v1.7.3.0（2027-01-01）全功能解密改写平台骨架
+
+- 新增独立包 `internal/protocol/`，引擎核心不再含单个 App 业务代码。
+- 原生处理器注册表（panic 隔离 + 失败熔断 + 统计 + 热启停），UPM 从 `internal/proxy` 抽离为 `wasu-upm-native`。
+- 通用 crypto 原语：RSA PKCS#1 v1.5（含 512 位）、AES-CBC/ECB/GCM、DES/3DES、国密 SM4-CBC/ECB（国标向量通过）、RC4、XOR、MD5/SHA1/SHA256、HMAC、PBKDF2、base64/hex；会话密钥仓库按设备+域名隔离。
+- Goja 受限 `crypto` 绑定（纯计算，无 require/网络/文件）；协议描述 DSL（match → decode → mutate → re-encode → resign）；`/api/protocol/*` REST 管理面。
+
+
 ## v1.1.49.8（2026-12-11）
 
 - 原生 MCP 增加设备/规则/订阅条件抓包、归属查询和订阅 CRUD；`list_flows` 支持三维过滤。

@@ -1,6 +1,9 @@
 .vscode
 build
 docs/
+# NetLoom 官方使用说明允许入库（其余 docs/ 仍忽略）
+!plugins/runhooks/go/docs/
+!plugins/runhooks/go/docs/*.md
 
 # 冒烟测试产物与 Python 缓存（非源码，含测试 CA 私钥，禁止入库）
 .smoke-data/

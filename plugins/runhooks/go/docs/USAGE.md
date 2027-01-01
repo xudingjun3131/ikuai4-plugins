@@ -1,5 +1,14 @@
 # 巡流 NetLoom — 使用说明
 
+> **新增功能（v1.7.3.0 / v1.7.3.1）：全功能解密改写平台** —
+> 原生协议处理器注册表、通用 crypto（RSA512/AES/SM4/3DES/RC4/XOR/HMAC）、会话密钥仓库、
+> Goja 受限 crypto、配置化协议 DSL、TCP/UDP 透明数据面、QUIC 可插拔接入点、
+> REST `/api/protocol/*`、MCP `protocol_*` 工具与内置管理页 `/api/protocol/ui`。
+> **完整使用说明请直接阅读 [protocol-platform.md](protocol-platform.md)**（中文，含全部 API、DSL、开发接入与排障）。
+> 下方为引擎原始基础说明（英文/印尼语历史文档），端口表为独立运行默认值；
+> 在 iKuai 插件形态下实际端口为 PROXY 18060 / TRANSPARENT 18062 / API 18061，经 `/plugin_proxy/runhooks/` 同源代理访问。
+
+
 **巡流 NetLoom** = 运行于网关的局域网流量观测台(设备星图 / 会话瀑布 / 域名洞察) + 抓包解密引擎 + 次级单请求调试工具箱 + MCP server.  
 Tanpa cloud, tanpa akun, tanpa lisensi online. Data default: `~/.proxying`.
 

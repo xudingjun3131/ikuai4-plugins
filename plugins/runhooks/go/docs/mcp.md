@@ -163,3 +163,22 @@ REST（WebUI 同款）：`GET/PUT /api/groups/git-sync`、`POST /api/groups/git-
 对应 REST：`GET/PUT /api/capture/policy`。查询：`/api/flows?device=手机&rule_id=r1&subscription_id=sub-123`。
 
 设备身份来自插件现有 `devices.json`；IP 可独立匹配，MAC/名称通过该表关联。规则归属来自当前启用的引擎规则链；订阅归属来自启用订阅的适配产物，匹配器仅在订阅变更时重建。
+
+
+## 协议解密改写平台 MCP 工具（v1.7.3.1）
+
+NetLoom v1.7.3.1 起新增 6 个官方 MCP 工具，接入方式与上文完全一致（Streamable HTTP + 固件会话或 API Key）：
+
+| 工具 | 参数 | 用途 |
+|---|---|---|
+| `protocol_overview` | 无 | 总览：handler/配额/密钥/流/数据面/QUIC/扩展/能力 |
+| `protocol_handler` | `name`、`enabled?`、`maxRps?`、`maxInFlight?`、`resetStats?` | 启停原生处理器、设置限流配额、重置统计 |
+| `protocol_key` | `scope?`、`name`、`value?`、`ttlSec?`、`delete?`、`exportWith?`、`importWith?`、`backup?` | 会话密钥读写删与加密备份（PBKDF2+AES-256-GCM） |
+| `protocol_spec` | `spec`（协议描述对象） | 新增/更新配置化协议描述并热注册 |
+| `protocol_dataplane` | `enabled?`、`tcpListen?`、`udpListen?`、`quic?` | 配置 TCP/UDP 透明数据面与 QUIC 策略（默认关闭） |
+| `protocol_crypto` | `op`、`algo`、`data`、`dataEnc?`、`key?`、`keyEnc?`、`iv?`、`ivEnc?`、`outEnc?` | 纯计算加解密诊断 |
+
+对应的 REST 端点全部在 `/api/protocol/*`（16 组路由，含内置管理页 `/api/protocol/ui`），
+完整字段、DSL 规范与开发接入示例见 **[protocol-platform.md](protocol-platform.md)**。
+
+> 注意：以上工具仅在运行时 **v1.7.3.1+** 的引擎上可用；旧版（如 1.7.2.50）MCP 工具集不含 `protocol_*`。
