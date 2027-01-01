@@ -112,37 +112,59 @@ var rawFetch=window.fetch;
 window.__METACUBEXD_CONFIG__={defaultBackendURL:backend,githubToken:""};
 window.__IKUAI_OPENCLASH_PANEL_VERSION__=panelVersion;
 try{localStorage.setItem("endpointList",JSON.stringify([{id:id,url:backend,secret:"",label:"iKuai OpenClash"}]));localStorage.setItem("selectedEndpoint",id);}catch(e){}
-/* v1.0.17: MetaCubeXD 自带版本检查直连 api.github.com, 在路由器页面上必定失败/
-   被限流, 表现为「一直提示有更新但点更新不成功」。它还查 repos/MetaCubeX/mihomo
-   检查内核版本, 两个仓库共用一套 release 解析。这里对全部 GitHub 仓库版本查询
-   返回空发布列表 —— isUpdateAvailable 恒为 false, 既不弹提示、不触发必失败的
-   upgradeUI/upgradeBackend, 也不会因伪造 release 缺 published_at 抛校验错误。
-   面板更新统一由插件「高级→面板在线更新」(软件源 CDN, 已可装 ipk 即必可达) 负责。 */
+/* v1.0.35: MetaCubeXD v1.281.1 自带「面板版本 / 内核版本」在线检查与升级按钮，
+   但默认直连 api.github.com 与 mihomo /upgrade/ui，在路由器页面上会被限流、
+   且下载面板到 mihomo 外部目录与插件面板目录冲突。这里把这两条链路桥接到
+   插件自身的 /api/dashboard（软件源 CDN 优先、GitHub 回退、SHA256 校验、
+   原子换入 <DataDir>/webui/mxd），使 metacubexd 面板内的在线更新按钮真正可用。
+   内核版本更新仍由插件管理页统一维护，面板内核按钮不触发危险的二进制替换。 */
 (function(){
   var nativeFetch=window.fetch;
   if(typeof nativeFetch!=="function")return;
+  var root=location.origin+%q;
+  var infoPromise=null;
+  function dashInfo(){
+    if(!infoPromise){
+      infoPromise=nativeFetch(root+"/api/dashboard",{cache:"no-store"})
+        .then(function(r){return r.json()}).catch(function(){return {}});
+    }
+    return infoPromise;
+  }
+  function isGithubRelease(u){
+    return /^https:\/\/api\.github\.com\/repos\/MetaCubeX\/metacubexd\/releases(\?|\/|$)/i.test(u);
+  }
+  function isUpgradeUI(u,init){
+    var m=(init&&init.method||"GET").toUpperCase();
+    return m==="POST" && (u===backend+"/upgrade/ui" || u.indexOf(backend+"/upgrade/ui?")===0);
+  }
   window.fetch=function(input,init){
     var u=(typeof input==="string")?input:((input&&input.url)||"");
-    if(/api\.github\.com\/repos\//i.test(u)){
+    var m=(init&&init.method||(input&&input.method)||"GET").toUpperCase();
+    if(isGithubRelease(u)){
+      return dashInfo().then(function(d){
+        var tag=d&&d.latest?String(d.latest):"";
+        if(!tag)return new Response("[]",{status:200,headers:{"Content-Type":"application/json"}});
+        if(tag.charAt(0)!=="v")tag="v"+tag;
+        var rel={tag_name:tag,body:"MetaCubeXD 面板在线更新（插件软件源 CDN / GitHub 双通道）",
+          published_at:new Date().toISOString(),draft:false,prerelease:false,
+          assets:[{name:"compressed-dist.tgz",browser_download_url:d.download_url||""}]};
+        return new Response(JSON.stringify([rel]),{status:200,headers:{"Content-Type":"application/json"}});
+      });
+    }
+    if(/^https:\/\/api\.github\.com\/repos\//i.test(u)){
       return Promise.resolve(new Response("[]",{status:200,headers:{"Content-Type":"application/json"}}));
+    }
+    if(isUpgradeUI(u,init)){
+      return nativeFetch(root+"/api/dashboard/update",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})
+        .then(function(r){return r.json().then(function(d){return {ok:!!d.ok,status:r.status,body:d}})})
+        .then(function(d){
+          if(!d.ok)return new Response(JSON.stringify({message:(d.body&&d.body.error)||"面板更新失败"}),{status:502,headers:{"Content-Type":"application/json"}});
+          return new Response(JSON.stringify({ok:true}),{status:200,headers:{"Content-Type":"application/json"}});
+        });
     }
     return nativeFetch.apply(this,arguments);
   };
 })();
-/* v1.0.17: 规则页要拉取十万条规则, 整页卡顿。上游面板(含外部在线更新版)一律隐藏
-   规则入口; 直接敲 /rules 地址也送回概览, 避免任何组件触发 /rules 全量请求。 */
-function hideRules(){
-  var as=document.querySelectorAll('a[href]');
-  for(var i=0;i<as.length;i++){
-    var h=as[i].getAttribute('href')||'';
-    if(h==='/rules'||/\/rules$/.test(h)){as[i].style.setProperty('display','none','important');}
-  }
-}
-if(/\/(rules)(\/|\?|$)/.test(location.pathname)){location.replace(location.pathname.replace(/\/(rules)(\/|\?|$)/,'/overview')+location.search);}
-hideRules();
-if(window.MutationObserver){new MutationObserver(hideRules).observe(document.documentElement,{childList:true,subtree:true});}
-document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(a&&/\/rules$/.test(a.getAttribute('href')||'')){e.preventDefault();}},true);
-if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){if(r.scope.indexOf(%q)>=0)r.update();});}).catch(function(){});}
 /* v1.0.21 [面板与内核解耦] 面板由 Go 引擎静态提供, 不依赖 mihomo。内核未运行时
    面板照样加载, 这里给一条常驻可点的恢复条: 轮询 /api/health, 内核掉线就显示
    「启动 / 重启内核」按钮, POST /api/core/restart(Stop 在停机态是 no-op, 再 Start)。

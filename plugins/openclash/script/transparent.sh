@@ -10,7 +10,9 @@
 #  - 不写固件目录：把固件 64 个原有扩展 + 本插件 3 个合并进插件数据目录，
 #    经 XTABLES_LIBDIR 指过去（iptables 1.8.3 libxtables 支持该环境变量），
 #    因此 /usr/lib/iptables 只读也能用
-#  - nftables 加不了：内核无 nf_tables 子系统，如实标注，不造假
+#  - v1.0.35 起内核已内置 nf_tables + nft_* 模块与 /usr/sbin/nft v1.0.6：
+#    优先走 nftables 原生后端 transparent_nft.sh，iptables-legacy 作为回退；
+#    可用 OC_FW_BACKEND=iptables|nftables|auto 覆盖（默认 auto）。
 set -u
 
 OC_DATA_DIR="${OC_DATA_DIR:-${EXT_PLUGIN_CONFIG_DIR:-/tmp}/openclash}"
@@ -585,6 +587,22 @@ do_status(){
   dns_port_listening 53 && dnsconf=1
   jout "{\"ok\":true,\"action\":\"status\",\"dns_owner_conflict\":$dnsconf,\"iptables\":\"legacy\",\"ext_deployed\":$ec,\"libdir_ready\":$libready,\"tun_device\":$tundev,\"tun_enable\":$tunen,\"tun_auto_route\":$autoroute,\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$guard_tcp,\"port_forward_guard_udp\":$guard_udp,\"reply_exclude_udp\":$reply_exclude,\"nftables\":\"unsupported\",\"nftables_note\":\"内核无 nf_tables 子系统，补 nft 工具也无效\",\"wan_guard\":$wg,\"wan_guard_drop\":$wgn}"
 }
+
+# ---- nftables 原生后端分派（内核支持且用户态可用时优先）----
+NFT_BIN="${OC_NFT:-/usr/sbin/nft}"
+nft_available(){
+  [ "${OC_FW_BACKEND:-auto}" = "iptables" ] && return 1
+  [ "${OC_FW_BACKEND:-auto}" = "nftables" ] || [ -x "$NFT_BIN" ] || return 1
+  grep -q "^nf_tables " /proc/modules && return 0
+  local m
+  for m in nf_tables nft_chain_nat nft_nat nft_redir nft_tproxy nft_socket nft_ct nft_compat; do
+    insmod "/lib/modules/5.10.194/nft/$m.ko" 2>/dev/null
+  done
+  grep -q "^nf_tables " /proc/modules
+}
+if [ "${OC_FW_BACKEND:-auto}" = "nftables" ] || nft_available; then
+  exec /bin/bash "$(cd "$(dirname "$0")" && pwd)/transparent_nft.sh" "$@"
+fi
 
 ACTION="${1:-status}"
 case "$ACTION" in

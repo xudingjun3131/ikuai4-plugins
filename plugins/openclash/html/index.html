@@ -169,9 +169,9 @@
     <div class="card">
       <h2>可用的流量引导方式</h2>
       <p class="hint">1. 显式代理：客户端代理设置为 iKuai LAN IP:7890（HTTP/SOCKS 混合）或 7891（SOCKS5）。</p>
-      <p class="hint">2. iptables 透明代理：在「流量接管」页应用 REDIRECT（TCP）与 TPROXY（UDP）规则。</p>
+      <p class="hint">2. 透明代理：内核已支持 nftables，优先用 nftables 原生表 `ip openclash` 下发 DNAT/REDIRECT（TCP）与 TPROXY（UDP）；旧内核自动回退 iptables-legacy。</p>
       <p class="hint">3. TUN：在 MetaCubeXD 配置页启用 tun.enable、auto-route、dns-hijack。</p>
-      <p class="hint">iptables 与 TUN 只选一种；使用前需导入节点并配置代理规则。</p>
+      <p class="hint">透明代理与 TUN 只选一种；使用前需导入节点并配置代理规则。</p>
     </div>
   </div>
 
@@ -188,7 +188,7 @@
         <div class="kv"><div class="k">/dev/net/tun</div><div class="v">{{ tp.tun_device ? '存在' : '缺失' }}</div></div>
         <div class="kv"><div class="k">TUN · auto-route</div><div class="v">{{ tp.tun_auto_route ? '开启（会改默认路由）' : '关闭' }}</div></div>
         <div class="kv"><div class="k">策略路由 ip rule</div><div class="v">{{ tp.ip_rule ? '存在' : '无' }}</div></div>
-        <div class="kv"><div class="k">nftables</div><div class="v">不可用（内核无 nf_tables）</div></div>
+        <div class="kv"><div class="k">防火墙后端</div><div class="v">{{ tp.firewall_backend || (tp.nftables === "supported" ? "nftables" : "iptables-legacy") }}<template v-if="tp.nft_rules !== undefined"> · {{ tp.nft_rules }} 条规则</template></div></div>
       </div>
       <div class="row" style="margin-top:16px">
         <button class="btn primary" :disabled="tpBusy" @click="tpAct('apply')">应用透明规则</button>
@@ -388,7 +388,7 @@
   <div v-show="tab==='adv'">
     <div class="card">
       <h2>MetaCubeXD 面板在线更新</h2>
-      <p class="hint">面板是第三方项目（MetaCubeX/metacubexd），有独立版本迭代。更新优先从本插件软件源 CDN 拉取（与安装 ipk 同一通道，设备能装插件即可达），失败自动回退 GitHub Release；下载包经 SHA256 校验后解压到存储卷，插件升级不丢。内嵌版本 {{ dashInfo.embedded_version || '-' }} 作为回退。</p>
+      <p class="hint">面板是第三方项目（MetaCubeX/metacubexd），有独立版本迭代。更新优先从本插件软件源 CDN 拉取（与安装 ipk 同一通道，设备能装插件即可达），失败自动回退 GitHub Release；下载包经 SHA256 校验后解压到存储卷，插件升级不丢。内嵌版本 {{ dashInfo.embedded_version || '-' }} 作为回退；MetaCubeXD 面板顶部「面板版本」按钮也已桥接到本更新通道，可在面板里直接点击更新。</p>
       <div class="row">
         <button class="btn" @click="loadDashInfo">查询版本</button>
         <button class="btn go" @click="updateDashboard" :disabled="dashBusy">更新到最新版</button>

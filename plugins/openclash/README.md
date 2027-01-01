@@ -68,3 +68,9 @@ python3 build.py .verify-oneplug .verify-out    # 单插件打包（第一个参
 - 1.0.8 — 只保留 MetaCubeXD；面板配置写回 config.yaml、面板在线更新、自定义规则、概览按钮状态互斥、流量引导说明。前端撤销独立控制面板 tab，概览跳转。
 - 1.0.0 — 首个版本：`mihomo v1.19.34` + `MetaCubeXD v1.278.0` + `YACD v0.3.8`，x86_64。
 - 仅 `arch: ["x86_64"]`；arm64 / mipsle 需要对应架构的 mihomo 静态二进制与 `bin` 映射后另行发布。
+
+## v1.0.35.0 — nftables 原生适配 + MetaCubeXD v1.281.1
+
+- `script/transparent_nft.sh`：内核已支持 nf_tables + nft_* 模块与 `/usr/sbin/nft v1.0.6`，优先用 `table ip openclash` 下发 NAT PREROUTING(-100) / FILTER PREROUTING(-150) 链，实现 DNAT/REDIRECT、TPROXY+mark、socket transparent/wildcard 回程排除、LAN 源与 BYPASS 收敛、WAN/自身 IP guard；自动加载 `/lib/modules/5.10.194/nft/*.ko`，旧内核自动回退 iptables-legacy，可用 `OC_FW_BACKEND=iptables|nftables|auto` 覆盖。状态输出 `firewall_backend`、`nft_rules`。
+- MetaCubeXD 内嵌升级到上游最新 `v1.281.1`（`go/webui/mxd`），`dashboardBootstrap` 把面板顶部「面板版本」在线检查/升级按钮桥接到插件 `/api/dashboard` 与 `/api/dashboard/update`（CDN 优先、GitHub 回退、SHA256 校验、原子换入 `<DataDir>/webui/mxd`），解决过去拦截 GitHub API 导致面板内无在线更新的问题；内核版本按钮保持不触发危险二进制替换。
+- 管理页「流量接管」显示真实防火墙后端，面板在线更新说明同步更新。

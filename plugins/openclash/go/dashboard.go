@@ -24,7 +24,7 @@ import (
 // CI 每次发布把上游最新面板放 <repo>/dashboard/(mxd.json 清单 + mxd.tgz 资产,
 // 约 2.5MB); CDN 未发布/不可达时回退 GitHub Release 的 compressed-dist.tgz 直链。
 const (
-	dashboardEmbeddedFallback = "1.277.1"
+	dashboardEmbeddedFallback = "1.281.1"
 	dashboardRepo             = "MetaCubeX/metacubexd"
 	dashboardAsset            = "compressed-dist.tgz"
 )
