@@ -33,16 +33,17 @@ type ProxyHooks interface {
 
 // HookSlots holds the three hook stages. A nil slot is a no-op.
 //
-// OnRequest order:  Rules → Script → Breakpoint
-// OnResponse order: Breakpoint → Script → Rules
+// OnRequest order:  Native → Rules → Script → Breakpoint
+// OnResponse order: Breakpoint → Script → Rules → Native
 type HookSlots struct {
+	Native     ProxyHooks
 	Rules      ProxyHooks
 	Script     ProxyHooks
 	Breakpoint ProxyHooks
 }
 
 func (h HookSlots) runRequest(req *http.Request) (*http.Request, *http.Response) {
-	for _, hook := range []ProxyHooks{h.Rules, h.Script, h.Breakpoint} {
+	for _, hook := range []ProxyHooks{h.Native, h.Rules, h.Script, h.Breakpoint} {
 		if hook == nil {
 			continue
 		}
@@ -67,7 +68,7 @@ func (h HookSlots) runResponse(resp *http.Response) *http.Response {
 		return nil
 	}
 	req := resp.Request
-	for _, hook := range []ProxyHooks{h.Breakpoint, h.Script, h.Rules} {
+	for _, hook := range []ProxyHooks{h.Breakpoint, h.Script, h.Rules, h.Native} {
 		if hook == nil {
 			continue
 		}

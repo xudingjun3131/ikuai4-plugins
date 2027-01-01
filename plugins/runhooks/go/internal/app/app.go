@@ -136,6 +136,7 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 		Sink:      sink,
 		MaxBody:   cfg.MaxBody,
 		Hooks: proxy.HookSlots{
+			Native:     proxy.WasuUPM,
 			Rules:      chain,
 			Script:     scr,
 			Breakpoint: bp,
