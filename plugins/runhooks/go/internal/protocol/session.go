@@ -4,7 +4,14 @@ package protocol
 // 支持版本轮换与持久化，避免「动态学习错密钥」导致全量鉴权失败。
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"crypto/sha256"
+	"errors"
+	"golang.org/x/crypto/pbkdf2"
 	"os"
 	"path/filepath"
 	"sync"
@@ -88,4 +95,55 @@ func (k *KeyStore) save() {
 		return
 	}
 	_ = os.WriteFile(k.file, b, 0600)
+}
+
+// ExportEncrypted 将密钥仓库导出为 AES-256-GCM + PBKDF2 加密备份。
+func (k *KeyStore) ExportEncrypted(passphrase string) (string, error) {
+	k.mu.RLock()
+	b, err := json.Marshal(k.data)
+	k.mu.RUnlock()
+	if err != nil { return "", err }
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil { return "", err }
+	key := pbkdf2.Key([]byte(passphrase), salt, 100000, 32, sha256.New)
+	block, err := aes.NewCipher(key)
+	if err != nil { return "", err }
+	gcm, err := cipher.NewGCM(block)
+	if err != nil { return "", err }
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil { return "", err }
+	ct := append(append([]byte(nil), salt...), gcm.Seal(nonce, nonce, b, salt)...)
+	out := map[string]string{
+		"format": "netloom-keys-v1", "kdf": "pbkdf2-sha256", "iterations": "100000",
+		"cipher": "aes-256-gcm", "payload": base64.StdEncoding.EncodeToString(ct),
+	}
+	jb, _ := json.Marshal(out)
+	return string(jb), nil
+}
+
+// ImportEncrypted 解密并合并加密备份（同名 key 按备份版本覆盖）。
+func (k *KeyStore) ImportEncrypted(passphrase, blob string) error {
+	var env struct {
+		Format string `json:"format"`
+		Payload string `json:"payload"`
+	}
+	if err := json.Unmarshal([]byte(blob), &env); err != nil { return err }
+	if env.Format != "netloom-keys-v1" { return errors.New("unsupported key backup format") }
+	ct, err := base64.StdEncoding.DecodeString(env.Payload)
+	if err != nil || len(ct) < 16+12 { return errors.New("invalid encrypted payload") }
+	salt, nonce, data := ct[:16], ct[16:28], ct[28:]
+	key := pbkdf2.Key([]byte(passphrase), salt, 100000, 32, sha256.New)
+	block, err := aes.NewCipher(key)
+	if err != nil { return err }
+	gcm, err := cipher.NewGCM(block)
+	if err != nil { return err }
+	plain, err := gcm.Open(nil, nonce, data, salt)
+	if err != nil { return err }
+	var incoming map[string]KeyEntry
+	if err := json.Unmarshal(plain, &incoming); err != nil { return err }
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for keyID, e := range incoming { k.data[keyID] = e }
+	k.save()
+	return nil
 }

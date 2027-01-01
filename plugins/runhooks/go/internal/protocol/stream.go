@@ -205,7 +205,10 @@ type QUICPolicy struct {
 }
 
 type StreamConfig struct {
-	QUIC     QUICPolicy        `json:"quic"`
+	Enabled   bool              `json:"enabled"`              // 是否启用 TCP/UDP 透明数据面
+	TCPListen string            `json:"tcpListen,omitempty"`  // TCP 透明监听地址，如 0.0.0.0:18070
+	UDPListen string            `json:"udpListen,omitempty"`  // UDP 透明监听地址，如 0.0.0.0:18071
+	QUIC      QUICPolicy        `json:"quic"`
 	Upstreams map[string]string `json:"upstreams,omitempty"` // "tcp:host:port" -> "host:port"
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"io"
 	"crypto/rsa"
 	"crypto/x509"
 	"net"
@@ -216,4 +217,84 @@ func mustB64(s string) []byte {
 		panic(err)
 	}
 	return b
+}
+
+type dummyQUIC struct{ on bool; hits int }
+func (d *dummyQUIC) Name() string { return "dummy-quic" }
+func (d *dummyQUIC) Enabled() bool { return d.on }
+func (d *dummyQUIC) SetEnabled(v bool) { d.on = v }
+func (d *dummyQUIC) Match(host string, port int) bool { return port == 443 }
+func (d *dummyQUIC) OnPacket(ctx context.Context, pc net.PacketConn, from net.Addr, packet []byte, dst string) error { d.hits++; return nil }
+
+func TestExtensionPointsAndDataplane(t *testing.T) {
+	dir := t.TempDir()
+	ks := NewKeyStore(dir)
+	q := NewQUICRegistry()
+	dq := &dummyQUIC{on: true}
+	q.Register(dq)
+	if q.Match("", 443) == nil { t.Fatal("quic handler not matched") }
+	q.Record("dummy-quic", nil)
+	if len(q.Stats()) != 1 || q.Stats()[0].Hits != 1 { t.Fatal("quic stats") }
+
+	ext := NewExtensionRegistry()
+	reg := NewRegistry()
+	dp := NewDataPlane(dir, NewStreamRegistry(), q)
+	man := NewManager(dir, reg, ks, dp.Streams, q, ext, dp)
+	if man == nil { t.Fatal("manager") }
+	cfg := DataPlaneConfig{Enabled: true, TCPListen: "127.0.0.1:0", UDPListen: "127.0.0.1:0", QUIC: QUICPolicy{Enabled: true, Block: true}}
+	if err := dp.SetConfig(cfg); err != nil { t.Fatal(err) }
+	if !dp.Config().Enabled || !dp.Config().QUIC.Block { t.Fatal("dataplane config not persisted") }
+	dp.Stop()
+
+	// key encrypted backup round-trip
+	ks.Set("dev", "k", "secret-value", 0)
+	blob, err := ks.ExportEncrypted("pass123")
+	if err != nil { t.Fatal(err) }
+	ks.Delete("dev", "k")
+	if err := ks.ImportEncrypted("pass123", blob); err != nil { t.Fatal(err) }
+	if e, ok := ks.Get("dev", "k"); !ok || e.Value != "secret-value" { t.Fatal("key backup restore failed") }
+	if err := ks.ImportEncrypted("wrong", blob); err == nil { t.Fatal("wrong passphrase accepted") }
+
+	// rate limit
+	reg.Register(protocolHandlerForLimit(t))
+	if !reg.SetLimits("limit-dummy", 1, 1) { t.Fatal("set limits") }
+	req, _ := http.NewRequest("POST", "http://example.com/x", strings.NewReader("{}"))
+	reg.OnRequest(req)
+	reg.OnRequest(req)
+	if st := reg.Stats(); len(st) > 0 {
+		found := false
+		for _, s := range st { if s.Name == "limit-dummy" && s.Rejected > 0 { found = true } }
+		if !found { t.Fatal("rate limit not enforced") }
+	}
+}
+
+type limitHandler struct{}
+func (limitHandler) Name() string { return "limit-dummy" }
+func (limitHandler) Priority() int { return 1 }
+func (limitHandler) Enabled() bool { return true }
+func (limitHandler) SetEnabled(bool) {}
+func (limitHandler) Match(*http.Request) bool { return true }
+func (limitHandler) OnRequest(r *http.Request) (*http.Request, *http.Response, RequestAction) { return r, nil, RequestContinue }
+func (limitHandler) OnResponse(r *http.Response) (*http.Response, ResponseAction) { return r, ResponseContinue }
+func protocolHandlerForLimit(t *testing.T) Handler { return limitHandler{} }
+
+func TestDSLScriptHookAndExtractKey(t *testing.T) {
+	dir := t.TempDir()
+	ks := NewKeyStore(dir)
+	ext := NewExtensionRegistry()
+	spec := Spec{
+		Name: "hook-demo", Enabled: true, Phase: "both",
+		Match: MatchSpec{Hosts: []string{"example.com"}},
+		ScriptHook: `body = body.replace("free", "vip");`,
+		ExtractKey: &ExtractKey{Scope: "dev", Name: "token", Field: "token"},
+	}
+	h := NewSpecHandler(spec, ks)
+	h.SetExtensions(ext)
+	req, _ := http.NewRequest("POST", "http://example.com/a", strings.NewReader(`{"x":"free"}`))
+	nreq, _, _ := h.OnRequest(req)
+	b, _ := io.ReadAll(nreq.Body)
+	if !strings.Contains(string(b), `"vip"`) { t.Fatalf("script hook failed: %s", b) }
+	resp := &http.Response{Request: req, Body: io.NopCloser(strings.NewReader(`{"token":"abc"}`)), Header: http.Header{}}
+	_, _ = h.OnResponse(resp)
+	if e, ok := ks.Get("dev", "token"); !ok || e.Value != "abc" { t.Fatal("extractKey failed") }
 }

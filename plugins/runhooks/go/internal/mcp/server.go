@@ -13,6 +13,7 @@ import (
 	"github.com/GitterBois/runhooks/internal/capture"
 	"github.com/GitterBois/runhooks/internal/gitsync"
 	"github.com/GitterBois/runhooks/internal/groups"
+	"github.com/GitterBois/runhooks/internal/protocol"
 	"github.com/GitterBois/runhooks/internal/rest"
 	"github.com/GitterBois/runhooks/internal/rules"
 	"github.com/GitterBois/runhooks/internal/script"
@@ -33,6 +34,7 @@ type Deps struct {
 	Groups *groups.Store
 	// [v1.7.2.32] GitSync 需求组 Git 仓库同步服务(配置读写 + 立即同步)。
 	GitSync *gitsync.Service
+	Protocol *protocol.Manager
 	// OnRulesChange / OnScriptChange notify the engine of out-of-band rule /
 	// script changes made via MCP (reverse proxy listeners, script reload).
 	OnRulesChange  func()
@@ -366,6 +368,7 @@ func registerTools(ms *mcp.Server, deps Deps) {
 	registerMaintenanceTools(ms, deps)
 	registerGroupTools(ms, deps)
 	registerGitSyncTools(ms, deps)
+	registerProtocolTools(ms, deps)
 	_ = strings.Builder{} // keep import if needed
 }
 

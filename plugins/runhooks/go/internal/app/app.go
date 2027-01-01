@@ -134,12 +134,18 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	pkeys := protocol.NewKeyStore(cfg.DataDir)
 	preg := protocol.NewRegistry()
 	preg.Register(protocol.NewUPMHandler())
+	pstreams := protocol.NewStreamRegistry()
+	pquic := protocol.NewQUICRegistry()
+	ptext := protocol.NewExtensionRegistry()
+	pdp := protocol.NewDataPlane(cfg.DataDir, pstreams, pquic)
+	if err := pdp.Start(); err != nil {
+		log.Warn("protocol dataplane start", "err", err)
+	}
 	specDir := filepath.Join(cfg.DataDir, "protocol", "specs")
-	if _, err := protocol.LoadSpecs(specDir, preg, pkeys); err != nil {
+	if _, err := protocol.LoadSpecs(specDir, preg, pkeys, ptext); err != nil {
 		log.Warn("protocol: load specs", "err", err)
 	}
-	pstreams := protocol.NewStreamRegistry()
-	pman := protocol.NewManager(cfg.DataDir, preg, pkeys, pstreams)
+	pman := protocol.NewManager(cfg.DataDir, preg, pkeys, pstreams, pquic, ptext, pdp)
 
 	scope := proxy.NewScopeStore(cfg.ScopeFile, filepath.Join(cfg.DataDir, "geoip.csv"))
 	eng, err := proxy.NewEngine(proxy.EngineConfig{
@@ -276,7 +282,7 @@ func New(cfg config.Config, log *slog.Logger, version string) (*App, error) {
 	mcpSrv := mcp.New(mcp.Deps{
 		Store: sink, REST: restSvc, Rules: chain,
 		Capture: capturePolicy, Subs: subs, Version: version,
-		Scripts: gallery, Groups: groupsStore, GitSync: gitSyncSvc,
+		Scripts: gallery, Groups: groupsStore, GitSync: gitSyncSvc, Protocol: pman,
 		OnRulesChange: func() {
 			eng.SetRulesSlot(chain)
 			eng.SetPolicy(chain)

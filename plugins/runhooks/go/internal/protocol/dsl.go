@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"github.com/dop251/goja"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,6 +26,7 @@ type CodecSpec struct {
 	IVEncoding string `json:"ivEncoding,omitempty"`
 	KeyFrom    *KeyRef `json:"keyFrom,omitempty"`
 	Cipher     string `json:"cipher,omitempty"` // aes-cbc/aes-ecb/aes-gcm/des-cbc/3des-cbc/sm4-cbc/sm4-ecb/rc4/xor
+	Plugin     string `json:"plugin,omitempty"` // 自定义 CodecPlugin 名称
 }
 
 type KeyRef struct {
@@ -57,17 +59,31 @@ type Spec struct {
 	Decode   *CodecSpec  `json:"decode,omitempty"`
 	Mutate   *MutateSpec `json:"mutate,omitempty"`
 	Encode   *CodecSpec  `json:"encode,omitempty"`
-	Resign   *ResignSpec `json:"resign,omitempty"`
+	Resign      *ResignSpec `json:"resign,omitempty"`
+	Signer      string      `json:"signer,omitempty"`     // 已注册 Signer 插件名
+	KeyProvider string      `json:"keyProvider,omitempty"` // 已注册 KeyProvider 插件名
+	ExtractKey  *ExtractKey `json:"extractKey,omitempty"`  // 从响应 JSON 字段提取会话密钥入 KeyStore
+	ScriptHook  string      `json:"scriptHook,omitempty"`  // Goja 受限 JS body 变换（可使用 crypto 原语）
+}
+
+// ExtractKey 支持多轮握手/动态密钥：从响应 JSON 的指定字段提取密钥写入 KeyStore。
+type ExtractKey struct {
+	Scope string `json:"scope"`
+	Name  string `json:"name"`
+	Field string `json:"field"`
 }
 
 type SpecHandler struct {
 	spec Spec
 	ks   *KeyStore
+	ext *ExtensionRegistry
 }
 
 func NewSpecHandler(spec Spec, ks *KeyStore) *SpecHandler {
 	return &SpecHandler{spec: spec, ks: ks}
 }
+
+func (s *SpecHandler) SetExtensions(ext *ExtensionRegistry) { s.ext = ext }
 
 func (s *SpecHandler) Name() string                  { return s.spec.Name }
 func (s *SpecHandler) Priority() int                 { return s.spec.Priority }
@@ -170,7 +186,14 @@ func (s *SpecHandler) mutate(body []byte) ([]byte, bool, error) {
 	return body, !bytes.Equal(orig, body), nil
 }
 
-func (s *SpecHandler) resign(body []byte, headers http.Header) error {
+func (s *SpecHandler) resign(body []byte, headers http.Header, target *http.Request) error {
+	if s.spec.Signer != "" && s.ext != nil {
+		if signer := s.ext.MatchSigner(target.URL.Hostname(), target.URL.Path); signer != nil {
+			if err := signer.Sign(body, headers, s.ks); err != nil {
+				return err
+			}
+		}
+	}
 	r := s.spec.Resign
 	if r == nil || r.Header == "" {
 		return nil
@@ -196,7 +219,26 @@ func (s *SpecHandler) resign(body []byte, headers http.Header) error {
 	return nil
 }
 
-func (s *SpecHandler) handle(body []byte, headers http.Header) ([]byte, bool, error) {
+func (s *SpecHandler) runScriptHook(body []byte, headers http.Header) ([]byte, error) {
+	vm := goja.New()
+	if err := InstallJS(vm); err != nil { return nil, err }
+	_ = vm.Set("body", string(body))
+	_ = vm.Set("headers", headers)
+	if _, err := vm.RunString("var __nlHook = function(body, headers){" + s.spec.ScriptHook + "\nreturn body;}; body = __nlHook(body, headers);"); err != nil { return nil, err }
+	return []byte(vm.Get("body").String()), nil
+}
+
+func (s *SpecHandler) extractKey(body []byte) {
+	e := s.spec.ExtractKey
+	if e == nil || e.Field == "" || s.ks == nil { return }
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil { return }
+	if v, ok := obj[e.Field]; ok && v != nil {
+		s.ks.Set(e.Scope, e.Name, fmt.Sprint(v), 0)
+	}
+}
+
+func (s *SpecHandler) handle(body []byte, headers http.Header, target *http.Request) ([]byte, bool, error) {
 	plain, err := s.applyBody(body, s.spec.Decode, true)
 	if err != nil {
 		return body, false, err
@@ -212,10 +254,17 @@ func (s *SpecHandler) handle(body []byte, headers http.Header) ([]byte, bool, er
 	if err != nil {
 		return body, false, err
 	}
-	if err := s.resign(out, headers); err != nil {
+	if s.spec.ScriptHook != "" {
+		var err error
+		out, err = s.runScriptHook(out, headers)
+		if err != nil {
+			return body, false, err
+		}
+	}
+	if err := s.resign(out, headers, target); err != nil {
 		return body, false, err
 	}
-	return out, changed, nil
+	return out, changed || !bytes.Equal(body, out), nil
 }
 
 func (s *SpecHandler) OnRequest(req *http.Request) (*http.Request, *http.Response, RequestAction) {
@@ -230,7 +279,7 @@ func (s *SpecHandler) OnRequest(req *http.Request) (*http.Request, *http.Respons
 	if err != nil || len(body) == 0 {
 		return req, nil, RequestContinue
 	}
-	out, changed, err := s.handle(body, req.Header)
+	out, changed, err := s.handle(body, req.Header, req)
 	if err != nil || !changed {
 		req.Body = io.NopCloser(bytes.NewReader(body))
 		req.ContentLength = int64(len(body))
@@ -254,7 +303,8 @@ func (s *SpecHandler) OnResponse(resp *http.Response) (*http.Response, ResponseA
 	if err != nil || len(body) == 0 {
 		return resp, ResponseContinue
 	}
-	out, changed, err := s.handle(body, resp.Header)
+	s.extractKey(body)
+	out, changed, err := s.handle(body, resp.Header, resp.Request)
 	if err != nil || !changed {
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		resp.ContentLength = int64(len(body))
@@ -268,7 +318,7 @@ func (s *SpecHandler) OnResponse(resp *http.Response) (*http.Response, ResponseA
 }
 
 // LoadSpecs 从目录加载所有 *.json 协议描述并注册到注册表。
-func LoadSpecs(dir string, reg *Registry, ks *KeyStore) ([]string, error) {
+func LoadSpecs(dir string, reg *Registry, ks *KeyStore, ext *ExtensionRegistry) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, nil
@@ -286,7 +336,7 @@ func LoadSpecs(dir string, reg *Registry, ks *KeyStore) ([]string, error) {
 		if err := json.Unmarshal(b, &spec); err != nil || spec.Name == "" {
 			continue
 		}
-		reg.Register(NewSpecHandler(spec, ks))
+		h := NewSpecHandler(spec, ks); h.SetExtensions(ext); reg.Register(h)
 		loaded = append(loaded, spec.Name)
 	}
 	return loaded, nil

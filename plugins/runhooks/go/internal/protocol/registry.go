@@ -53,7 +53,19 @@ type Stat struct {
 	LastHit      time.Time `json:"lastHit,omitempty"`
 	LastError    string    `json:"lastError,omitempty"`
 	AvgLatencyMs float64   `json:"avgLatencyMs"`
+	MaxRPS       int       `json:"maxRps,omitempty"`
+	MaxInFlight  int       `json:"maxInFlight,omitempty"`
+	Rejected     uint64    `json:"rejected"`
 	totalLatency int64
+}
+
+type handlerLimit struct {
+	maxRPS      int
+	maxInFlight int
+	count       int
+	window      time.Time
+	inFlight    int
+	rejected    uint64
 }
 
 type circuit struct {
@@ -69,6 +81,7 @@ type Registry struct {
 	circuits map[string]*circuit
 	errorLimit int
 	cooldown   time.Duration
+	limits     map[string]*handlerLimit
 }
 
 func NewRegistry() *Registry {
@@ -158,6 +171,55 @@ func (r *Registry) ResetStats(name string) {
 	delete(r.circuits, name)
 }
 
+// SetLimits 为单个处理器设置配额（0 表示不限制），防止重型加解密吃满 CPU。
+func (r *Registry) SetLimits(name string, maxRPS, maxInFlight int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	found := false
+	for _, h := range r.handlers {
+		if h.Name() == name { found = true; break }
+	}
+	if !found { return false }
+	if r.limits == nil { r.limits = map[string]*handlerLimit{} }
+	l := r.limits[name]
+	if l == nil { l = &handlerLimit{}; r.limits[name] = l }
+	l.maxRPS, l.maxInFlight = maxRPS, maxInFlight
+	if st := r.stats[name]; st != nil { st.MaxRPS, st.MaxInFlight = maxRPS, maxInFlight }
+	return true
+}
+
+// allow 做令牌桶 + 并发配额检查；通过时占用 inFlight，调用方必须 release。
+func (r *Registry) allow(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.limits[name]
+	if l == nil || (l.maxRPS <= 0 && l.maxInFlight <= 0) { return true }
+	now := time.Now()
+	if l.maxRPS > 0 {
+		if now.Sub(l.window) >= time.Second { l.window, l.count = now, 0 }
+		if l.count >= l.maxRPS {
+			l.rejected++
+			if st := r.stats[name]; st != nil { st.Rejected++ }
+			return false
+		}
+		l.count++
+	}
+	if l.maxInFlight > 0 && l.inFlight >= l.maxInFlight {
+		l.rejected++
+		if st := r.stats[name]; st != nil { st.Rejected++ }
+		if l.maxRPS > 0 { l.count-- }
+		return false
+	}
+	l.inFlight++
+	return true
+}
+
+func (r *Registry) release(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if l := r.limits[name]; l != nil && l.inFlight > 0 { l.inFlight-- }
+}
+
 func (r *Registry) circuitOpen(name string) bool {
 	r.mu.RLock()
 	c := r.circuits[name]
@@ -229,6 +291,7 @@ func (r *Registry) OnRequest(req *http.Request) (*http.Request, *http.Response, 
 		return req, nil, RequestContinue
 	}
 	for _, h := range r.matching(req) {
+		if !r.allow(h.Name()) { continue }
 		start := time.Now()
 		mutated := false
 		var err error
@@ -249,6 +312,7 @@ func (r *Registry) OnRequest(req *http.Request) (*http.Request, *http.Response, 
 				mutated = true
 			}
 		}()
+		r.release(h.Name())
 		r.record(h.Name(), start, mutated, err, panicked)
 	}
 	return req, nil, RequestContinue
@@ -262,6 +326,7 @@ func (r *Registry) OnResponse(resp *http.Response) (*http.Response, ResponseActi
 	hs := r.matching(resp.Request)
 	for i := len(hs) - 1; i >= 0; i-- {
 		h := hs[i]
+		if !r.allow(h.Name()) { continue }
 		start := time.Now()
 		mutated := false
 		var err error
@@ -282,6 +347,7 @@ func (r *Registry) OnResponse(resp *http.Response) (*http.Response, ResponseActi
 				mutated = true
 			}
 		}()
+		r.release(h.Name())
 		r.record(h.Name(), start, mutated, err, panicked)
 	}
 	return resp, ResponseContinue
