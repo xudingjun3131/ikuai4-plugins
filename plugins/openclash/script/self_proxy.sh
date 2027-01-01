@@ -67,6 +67,12 @@ FAKEIP_DEFAULT="198.18.0.0/16"   # mihomo fake-ip-range 默认段
 BYPASS="0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4"
 EXT_NAMES="libipt_REDIRECT.so libxt_TPROXY.so libxt_socket.so"
 
+# ---- nftables 原生后端分派（与 transparent.sh 同口径）----
+NFT_BIN="${OC_NFT:-/usr/sbin/nft}"
+if [ "${OC_FW_BACKEND:-auto}" = "nftables" ] || { [ "${OC_FW_BACKEND:-auto}" != "iptables" ] && [ -x "$NFT_BIN" ] && grep -q "^nf_tables " /proc/modules; }; then
+  exec /bin/bash "$(cd "$(dirname "$0")" && pwd)/self_proxy_nft.sh" "$@"
+fi
+
 ACTION="${1:-status}"
 mkdir -p "$OC_DATA_DIR/logs" 2>/dev/null
 log(){ printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null; }

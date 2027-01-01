@@ -2,14 +2,14 @@
   "name": "openclash",
   "alias": "OpenClash",
   "manufacturer": "iKuai",
-  "version": "1.0.35.0",
+  "version": "1.0.35.1",
   "type": "external",
   "upgradetype": "upgrade",
   "include": [
     "ext"
   ],
   "description": "OpenClash for iKuai OS V4: 内置 Mihomo(Clash.Meta) 内核与 MetaCubeXD 面板。借鉴 OpenWrt OpenClash 的 DNS 重定向/透明代理/TUN 互斥机制，订阅导入与开机自动重建引流；规则/全局/直连三模式、fake-ip 与 redir-host 可切换、TUN 配置消毒；面板在线更新走软件源 CDN 并可回退 GitHub。面板由 Go 引擎静态提供，不依赖内核是否运行。管理口只绑本机回环，页面经固件同源代理访问并校验登录会话与插件权限。",
-  "releasenotes": "v1.0.35.0 内核 nftables 原生适配 + MetaCubeXD v1.281.1 全量对齐: 新增 transparent_nft.sh(table ip openclash, DNAT/REDIRECT/TPROXY/socket, 自动加载 nf_tables 模块并保留 iptables-legacy 回退); 内嵌面板升级到 v1.281.1, 面板顶部版本按钮桥接到插件 CDN/GitHub 在线更新通道, 保留配置消毒与安全绑定; 管理页显示真实防火墙后端",
+  "releasenotes": "v1.0.35.1 设备自身代理也切换到 nftables 原生后端: 新增 self_proxy_nft.sh(独立表 ip openclash_self, nat OUTPUT priority -100, fake-ip 段 DNAT + 上游 DNS/lo/BYPASS/自身端口排除), 与透明链解耦, 状态回读 output_jumps/chain_rules 准确; 旧内核继续回退 iptables-legacy",
   "arch": [
     "x86_64"
   ],
