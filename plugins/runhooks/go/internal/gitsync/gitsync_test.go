@@ -756,3 +756,64 @@ func TestSyncImportsAndPrunesRuleDefinitions(t *testing.T) {
 		t.Fatalf("rule should be pruned after ownership dropped")
 	}
 }
+
+// [v1.7.2.39] 一一对应口径: 每条自定义规则一个 <规则id>.json 文件,
+// 每个已选脚本一个 <脚本名>.js 文件; 删掉某个 .json 且组不再归属 → 规则库清理。
+func TestSyncPerRuleJSONFiles(t *testing.T) {
+	e := newTestEnv(t)
+	e.repo.write("组P/group.json", `{
+  "id": "grp-files123",
+  "name": "组P",
+  "enabled": true,
+  "rule_ids": ["grp-p-r1", "grp-p-r2"],
+  "custom_rule_ids": ["grp-p-r1", "grp-p-r2"],
+  "scripts": ["p.js"],
+  "custom_scripts": ["p.js"],
+  "domain_mode": "only",
+  "domains": ["*.p.example.com"]
+}`)
+	e.repo.write("组P/p.js", "// p script\n")
+	e.repo.write("组P/grp-p-r1.json", `{"id":"grp-p-r1","enabled":true,"type":"header","description":"r1","match":{"host":"a.test"}}`)
+	e.repo.write("组P/grp-p-r2.json", `{"id":"grp-p-r2","enabled":true,"type":"header","description":"r2","match":{"host":"b.test"}}`)
+	e.repo.commit("init")
+
+	e.configure(AuthNone)
+	res, err := e.svc.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	assertStrings(t, "RulesUpserted", res.RulesUpserted, []string{"grp-p-r1", "grp-p-r2"})
+	assertStrings(t, "ScriptsWritten", res.ScriptsWritten, []string{"p.js"})
+	if got := len(e.gallery.ListGroupInstalled("grp-files123")); got != 1 {
+		t.Fatalf("private scripts = %d, want 1", got)
+	}
+	if len(e.gallery.ListInstalled()) != 0 {
+		t.Fatalf("public scripts should stay empty, got %v", e.gallery.ListInstalled())
+	}
+	for _, rid := range []string{"grp-p-r1", "grp-p-r2"} {
+		if _, found := findRule(e.rules.List(), rid); !found {
+			t.Fatalf("rule %s missing from chain", rid)
+		}
+	}
+
+	// 删除 grp-p-r2.json 且从归属移除 → 规则库清理第二条, 第一条保留
+	e.repo.remove("组P/grp-p-r2.json")
+	e.repo.write("组P/group.json", `{
+  "id": "grp-files123", "name": "组P", "enabled": true,
+  "rule_ids": ["grp-p-r1"], "custom_rule_ids": ["grp-p-r1"],
+  "scripts": ["p.js"], "custom_scripts": ["p.js"],
+  "domain_mode": "only", "domains": ["*.p.example.com"]
+}`)
+	e.repo.commit("remove-r2")
+	res2, err := e.svc.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("second Sync: %v", err)
+	}
+	assertStrings(t, "RulesRemoved", res2.RulesRemoved, []string{"grp-p-r2"})
+	if _, found := findRule(e.rules.List(), "grp-p-r1"); !found {
+		t.Fatalf("grp-p-r1 should be kept")
+	}
+	if _, found := findRule(e.rules.List(), "grp-p-r2"); found {
+		t.Fatalf("grp-p-r2 should be removed")
+	}
+}

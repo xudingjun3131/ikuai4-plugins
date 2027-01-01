@@ -1319,3 +1319,11 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
 - **回归**：TestSyncImportsAndPrunesRuleDefinitions（导入/幂等/内容变化重导入/rules.json 缺失保持现状/归属与定义同时删除才清理）；testEnv.rules。
 - **构建**：go test 全绿；make build-go 1.7.2.38（md5 0a1fb3ddbfb3cf87531ae91035b45e44）；ipk 9,712,261 字节。
 - **首次上线预期**：产线 50 条自定义规则定义与仓库镜像内容一致，首次同步 rules_upserted=0（仅登记账本），后续仓库改动才产生导入/清理。
+
+
+### 2026-01-01 NetLoom(runhooks) v1.7.2.39 仓库一一对应(不汇总不拆分)
+
+- **用户口径**：「我要的是一一对应，不是乱拆分乱合并」——产线需求组有多少条自定义规则、多少个已选脚本，仓库组文件夹就放多少个独立文件，不合并成 rules.json，也不把一项拆成多份。
+- **仓库格式**：每组 `group.json` + 每条自定义规则一个 `<规则id>.json` + 每个已选脚本一个 `<脚本名>.js`；小伴龙svip = 2 个 js + 6 个规则 json + group.json = 9 文件，与产线「已选脚本 2 / 自定义规则 6」逐条对应。
+- **修法**：`internal/gitsync/gitsync.go` scanRepo 解析每组除 group.json 外的 `*.json` 为单条规则定义(兼容旧 rules.json)，双向同步按此导入/清理；`/Users/xudingjun/ai/netloom` 的 sync.py 与 README 同步改为一一对应格式(已推送 gitea e90ac7c，50 个规则 json + 36 个脚本 js)。新增 `TestSyncPerRuleJSONFiles`。
+- **构建**：`go test -count=1 ./...` 全绿；`make build-go` 1.7.2.39（md5 `e5414bdf84b73ae7576012a22dcdb0a8`）；ipk `plugin-runhooks-x86_64-v1.7.2.39-Build202701010019.ipk`（9,845,761 字节）。

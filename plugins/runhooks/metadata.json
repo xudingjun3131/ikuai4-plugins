@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.7.2.38",
+  "version": "1.7.2.39",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.7.2.38 需求组 Git 仓库双向同步补全规则方向: 各组 rules.json 的自定义规则定义在同步时导入规则库(按 id 幂等 upsert, 导入后 Enabled=false 激活统一由组勾选管理; sub-* 订阅命名空间与未登记归属的定义跳过; 未归属本组的既有规则不覆盖), 从 rules.json 与 custom_rule_ids 同时删除的规则随同步从规则库清理(仍有归属则保留); 账本新增 managed_rules; 同步结果新增 导入规则/移除规则 统计并在页面展示。",
+  "releasenotes": "v1.7.2.39 需求组仓库一一对应口径: 每条自定义规则独立保存为 <规则id>.json(不再合并到 rules.json), 每个已选脚本独立保存为 <脚本名>.js, 不做汇总也不拆分; git-sync 双向同步按此口径读取/导入/清理组规则定义(兼容旧 rules.json)。",
   "arch": [
     "x86_64"
   ],

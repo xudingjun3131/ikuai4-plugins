@@ -497,8 +497,8 @@ func scanRepo(root string) ([]repoGroup, []string, error) {
 		if len(declaredCustom) > 0 && !sameStringSet(declaredCustom, fileNames) {
 			warnings = append(warnings, fmt.Sprintf("%s/group.json 的 custom_scripts 与文件夹内实际脚本不一致，以文件夹为准(未声明的文件一并写入组私有脚本)", folder))
 		}
-		// [v1.7.2.38] 双向同步: rules.json = 该组自定义规则定义(与 group.json 的
-		// custom_rule_ids 对应), 缺失/为空表示该组没有自定义规则。
+		// [v1.7.2.39] 一一对应口径: 每条自定义规则 = 一个 <规则id>.json 文件,
+		// 每个已选脚本 = 一个 <脚本名>.js 文件(不汇总、不拆分)。兼容旧版 rules.json。
 		var ruleDefs []rules.Rule
 		if rb, err := os.ReadFile(filepath.Join(dir, "rules.json")); err == nil {
 			var doc struct {
@@ -507,9 +507,34 @@ func scanRepo(root string) ([]repoGroup, []string, error) {
 			if err := json.Unmarshal(rb, &doc); err != nil {
 				return nil, nil, fmt.Errorf("%s/rules.json 解析失败: %w", folder, err)
 			}
-			ruleDefs = doc.Rules
+			ruleDefs = append(ruleDefs, doc.Rules...)
 		} else if !os.IsNotExist(err) {
 			return nil, nil, err
+		}
+		var ruleFiles []string
+		for _, se := range sub {
+			if se.IsDir() || se.Name() == "group.json" || se.Name() == "rules.json" || strings.HasPrefix(se.Name(), ".") {
+				continue
+			}
+			if !strings.HasSuffix(strings.ToLower(se.Name()), ".json") {
+				continue
+			}
+			ruleFiles = append(ruleFiles, se.Name())
+		}
+		sort.Strings(ruleFiles)
+		for _, rf := range ruleFiles {
+			rb, err := os.ReadFile(filepath.Join(dir, rf))
+			if err != nil {
+				return nil, nil, err
+			}
+			var rd rules.Rule
+			if err := json.Unmarshal(rb, &rd); err != nil {
+				return nil, nil, fmt.Errorf("%s/%s 解析失败: %w", folder, rf, err)
+			}
+			if strings.TrimSpace(rd.ID) == "" {
+				rd.ID = strings.TrimSuffix(rf, filepath.Ext(rf))
+			}
+			ruleDefs = append(ruleDefs, rd)
 		}
 		out = append(out, repoGroup{folder: folder, meta: meta, scripts: scripts, ruleDefs: ruleDefs})
 	}
@@ -642,7 +667,7 @@ func (s *Service) Sync(ctx context.Context) (Result, error) {
 		// 再更新组(组的勾选激活 SetActiveRules 才找得到规则定义)。
 		if s.rules != nil && len(rg.ruleDefs) == 0 {
 			if allowedRuleIDList(rg) != "" {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("%s/rules.json 缺失: 该组声明了自定义规则但无定义文件，规则库保持现状", rg.folder))
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s/ 缺少 <规则id>.json 定义文件: 该组声明了自定义规则但无定义文件，规则库保持现状", rg.folder))
 			}
 		}
 		if s.rules != nil && len(rg.ruleDefs) > 0 {
