@@ -350,10 +350,12 @@ func (w *wasuUPM) OnRequest(req *http.Request) (*http.Request, *http.Response, R
 	converted, err := w.requestToServer(body)
 	if err != nil {
 		// 兼容老缓存/明文，原样转发
+		req.Header.Set("X-Wasu-UPM-Diag", "err:"+strings.ReplaceAll(err.Error(), "\n", " "))
 		req.Body = io.NopCloser(bytes.NewReader(body))
 		req.ContentLength = int64(len(body))
 		return req, nil, RequestContinue
 	}
+	req.Header.Set("X-Wasu-UPM-Diag", "ok")
 	req.Body = io.NopCloser(bytes.NewReader(converted))
 	req.ContentLength = int64(len(converted))
 	req.Header.Set("Content-Length", strconv.Itoa(len(converted)))
