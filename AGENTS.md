@@ -1310,3 +1310,12 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
 - **修法**（`internal/gitsync/gitsync.go`）：① `scanRepo` 文件夹顺序按 group.json 的 `custom_scripts` 声明排定（未声明文件按字母序补尾，声明与文件夹不一致时告警）；② `buildGroup` 的 `Scripts`= group.json 的 `scripts` 绑定清单（可引用公共/订阅脚本，不再被文件夹内容覆盖；未声明才回退文件夹），`CustomScripts`= 文件夹文件（排除 `sub-*` 订阅命名）；③ 新增回归 `TestSyncBindingKeepsPublicScriptReference`（绑定引用公共脚本、文件夹无该文件时不落任何库）。
 - **构建**：`go test -count=1 ./...` 全绿；`make build-go` 1.7.2.37（md5 `92a12420165a4c83e1a5c66983181ba9`）；ipk `plugin-runhooks-x86_64-v1.7.2.37-Build202612312345.ipk`（9,702,870 字节）。
 - **配套**：本地镜像仓库 `/Users/xudingjun/ai/netloom`（gitea devops/netloom）已改为「每组 rules.json 镜像该组自定义规则 + 文件夹 js 仅镜像该组自定义脚本（custom_scripts 一一对应）」，公共/订阅脚本不再落仓库；该仓库为后续产线 git 同步的唯一权威源。
+
+
+### 2026-01-01 NetLoom(runhooks) v1.7.2.38 Git 仓库双向同步补全规则方向
+
+- **用户口径**：「需要，这是一个双向的」——本地镜像仓库(gitea devops/netloom)每组 rules.json 里的自定义规则定义，要能在 git 到产线同步时导入规则库，与脚本方向对等。
+- **修法**（internal/gitsync/gitsync.go）：scanRepo 解析每组 rules.json 进 repoGroup.ruleDefs；同步时先导入规则定义再更新组：按 id 幂等 upsert（rules.Chain.UpsertRules），导入后 Enabled=false（激活统一由组勾选管理），内容一致（忽略 Enabled, reflect.DeepEqual）则跳过；sub-* 订阅命名空间、未登记归属(custom_rule_ids)的定义跳过并告警；未归属本组的既有规则(含 builtin/公共)不覆盖；账本新增 managed_rules：仓库删除的规则定义在无任何组归属时随同步从规则库清理，仅删 rules.json 而组仍登记归属则保留规则并告警 rules.json 缺失；同步结果新增 rules_upserted/rules_removed，页面 GitSyncResult 展示并在完成提示计数；NewService 签名加 chain/onRulesChange（变更后热更新引擎规则 slot）。
+- **回归**：TestSyncImportsAndPrunesRuleDefinitions（导入/幂等/内容变化重导入/rules.json 缺失保持现状/归属与定义同时删除才清理）；testEnv.rules。
+- **构建**：go test 全绿；make build-go 1.7.2.38（md5 0a1fb3ddbfb3cf87531ae91035b45e44）；ipk 9,712,261 字节。
+- **首次上线预期**：产线 50 条自定义规则定义与仓库镜像内容一致，首次同步 rules_upserted=0（仅登记账本），后续仓库改动才产生导入/清理。
