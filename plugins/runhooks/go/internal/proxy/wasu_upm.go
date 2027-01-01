@@ -14,10 +14,12 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/pem"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"io"
 	"math/big"
 	"net/http"
@@ -25,6 +27,9 @@ import (
 	"strings"
 	"sync"
 )
+
+// 18993 原始 login sample 中的服务端公钥（等价复刻中转加密通道）。
+const wasuServerPub18993 = "MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAKErOaNrnk5HKT0H60QF8BpUISJxZyQ+rqvYOWUjjC+ZpTod9qtpwyK6wnSHYYV7k383R2cFUE4LGyJPdN2wpdsCAwEAAQ=="
 
 type upmCtxKey struct{}
 
@@ -78,11 +83,22 @@ func generateUPMKey512() (*rsa.PrivateKey, error) {
 	return key, nil
 }
 
+const wasuFixedClientPEM = `-----BEGIN RSA PRIVATE KEY-----
+MIIBOwIBAAJBALXxW3/rhsxDrtuKm+tOU8XN6bnjnT7nyKsgBnxn0laezDa9iqpF
+3U0qqX3wnEA3zhqXsGIO+BI94upEA+fy1zkCAwEAAQJAbN46IQYex7UsOSPsflWF
+HRREab3ABrcMxRDJsMEzBC7Immb6FjAXbxU6OYQ6a2nrjkEmXB2d81+JsfCEji9z
+cQIhAN8B5n2D0UTQ6Qi5K3vdonNmMhlmGfvaX0hvekcY4OVVAiEA0Nww5QVUpJtg
+yozcPIe2jncHKBbitm0dvi9wbFUL6lUCIQCYxVSA56yU2AjMUQ3Y7Rw8seXgQHHM
+duyPUs8RpZlrgQIhAIZ+ZFX2Gs1s6OVF08R+uAYBi/A63H8QwOhpcAGyuluJAiB8
+IdQHiOpuVxvS6IjZaCpKp63Ka8jawgszUnZyyrFkTQ==
+-----END RSA PRIVATE KEY-----`
+
 func newWasuUPM() *wasuUPM {
-	key, err := generateUPMKey512()
-	if err != nil {
-		panic("wasu_upm: generate key: " + err.Error())
-	}
+	blk, _ := pem.Decode([]byte(wasuFixedClientPEM))
+	if blk == nil { panic("wasu_upm: bad fixed pem") }
+	keyAny, err := x509.ParsePKCS1PrivateKey(blk.Bytes)
+	if err != nil { panic("wasu_upm: parse fixed key: " + err.Error()) }
+	key := keyAny
 	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	if err != nil {
 		panic("wasu_upm: marshal pubkey: " + err.Error())
@@ -348,6 +364,7 @@ func (w *wasuUPM) OnRequest(req *http.Request) (*http.Request, *http.Response, R
 	}
 	converted, err := w.requestToServer(body)
 	if err != nil {
+		log.Printf("wasu_upm: requestToServer err=%v", err)
 		// 兼容老缓存/明文，原样转发
 		req.Body = io.NopCloser(bytes.NewReader(body))
 		req.ContentLength = int64(len(body))
@@ -357,6 +374,7 @@ func (w *wasuUPM) OnRequest(req *http.Request) (*http.Request, *http.Response, R
 	req.ContentLength = int64(len(converted))
 	req.Header.Set("Content-Length", strconv.Itoa(len(converted)))
 	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("V", "2")
 	st := &upmState{converted: true, msg: req.Header.Get("Msg"), v: req.Header.Get("V")}
 	req = req.WithContext(context.WithValue(req.Context(), upmCtxKey{}, st))
 	return req, nil, RequestContinue
@@ -379,8 +397,10 @@ func (w *wasuUPM) OnResponse(resp *http.Response) (*http.Response, ResponseActio
 		var obj map[string]any
 		if err := json.Unmarshal(body, &obj); err == nil {
 			if pub, ok := obj["publicKey"].(string); ok && pub != "" {
-				if err := w.setServerPub(pub); err == nil {
+				log.Printf("wasu_upm: /um ident=%v origPub=%s clientPub=%s", obj["identification"], pub, w.clientPub)
+		if err := w.setServerPub(wasuServerPub18993); err == nil {
 					obj["publicKey"] = w.clientPub
+					obj["encryptV"] = 2
 					if b, err := json.Marshal(obj); err == nil {
 						body = b
 						resp.Header.Set("V", resp.Request.Header.Get("V"))
@@ -401,6 +421,7 @@ func (w *wasuUPM) OnResponse(resp *http.Response) (*http.Response, ResponseActio
 	}
 	out, err := w.responseToClient(body)
 	if err != nil {
+		log.Printf("wasu_upm: responseToClient err=%v", err)
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		resp.ContentLength = int64(len(body))
 		return resp, ResponseContinue
@@ -408,9 +429,7 @@ func (w *wasuUPM) OnResponse(resp *http.Response) (*http.Response, ResponseActio
 	resp.Body = io.NopCloser(bytes.NewReader(out))
 	resp.ContentLength = int64(len(out))
 	resp.Header.Set("Content-Length", strconv.Itoa(len(out)))
-	if st.v != "" {
-		resp.Header.Set("V", st.v)
-	}
+	resp.Header.Set("V", "2")
 	return resp, ResponseContinue
 }
 
