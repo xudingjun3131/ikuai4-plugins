@@ -31,12 +31,12 @@ func TestWasuUPMRoundTrip(t *testing.T) {
 		}
 		encReq.Write(b)
 	}
-	clientBody := []byte(base64.StdEncoding.EncodeToString(encReq.Bytes()))
+	clientBody := encReq.Bytes()
 	upBody, err := w.requestToServer(clientBody)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := upmB64Decode(string(upBody))
+	raw := upBody
 	var gotReq bytes.Buffer
 	for _, blk := range upmChunks(raw, w.keyBytes) {
 		dec, err := upmDecryptPKCS1(serverKey, blk)
@@ -60,13 +60,13 @@ func TestWasuUPMRoundTrip(t *testing.T) {
 		sig := new(big.Int).Exp(new(big.Int).SetBytes(em), d, n).FillBytes(make([]byte, w.keyBytes))
 		upResp.Write(sig)
 	}
-	upRespBody := []byte(base64.StdEncoding.EncodeToString(upResp.Bytes()))
+	upRespBody := upResp.Bytes()
 	clientRespBody, err := w.responseToClient(upRespBody)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 客户端用注入公钥验证
-	raw2, _ := upmB64Decode(string(clientRespBody))
+	raw2 := clientRespBody
 	var gotResp bytes.Buffer
 	for _, blk := range upmChunks(raw2, w.keyBytes) {
 		m := new(big.Int).Exp(new(big.Int).SetBytes(blk), big.NewInt(int64(w.clientKey.PublicKey.E)), w.clientKey.N)

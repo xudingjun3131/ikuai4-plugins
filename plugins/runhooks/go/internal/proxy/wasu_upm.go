@@ -13,7 +13,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -211,9 +210,9 @@ func upmUnpad(em []byte) ([]byte, error) {
 
 // 客户端→服务端：用引擎私钥解密，再用服务端公钥加密
 func (w *wasuUPM) requestToServer(body []byte) ([]byte, error) {
-	raw, err := upmB64Decode(string(body))
-	if err != nil || len(raw) == 0 || len(raw)%w.keyBytes != 0 {
-		return nil, errors.New("bad request ciphertext")
+	raw := body
+	if len(raw) == 0 || len(raw)%w.keyBytes != 0 {
+		return nil, fmt.Errorf("len:%d/kb:%d", len(raw), w.keyBytes)
 	}
 	serverPub := w.getServerPub()
 	if serverPub == nil {
@@ -235,14 +234,14 @@ func (w *wasuUPM) requestToServer(body []byte) ([]byte, error) {
 		}
 		out.Write(enc)
 	}
-	return []byte(base64.StdEncoding.EncodeToString(out.Bytes())), nil
+	return out.Bytes(), nil
 }
 
 // 服务端→客户端：用服务端公钥做公开指数幂解出明文，再用引擎私钥签名式加密
 func (w *wasuUPM) responseToClient(body []byte) ([]byte, error) {
-	raw, err := upmB64Decode(string(body))
-	if err != nil || len(raw) == 0 || len(raw)%w.keyBytes != 0 {
-		return nil, errors.New("bad response ciphertext")
+	raw := body
+	if len(raw) == 0 || len(raw)%w.keyBytes != 0 {
+		return nil, fmt.Errorf("resp len:%d/kb:%d", len(raw), w.keyBytes)
 	}
 	serverPub := w.getServerPub()
 	if serverPub == nil {
@@ -284,7 +283,7 @@ func (w *wasuUPM) responseToClient(body []byte) ([]byte, error) {
 		}
 		out.Write(sig)
 	}
-	return []byte(base64.StdEncoding.EncodeToString(out.Bytes())), nil
+	return out.Bytes(), nil
 }
 
 func (w *wasuUPM) modifyPrice(obj map[string]any) bool {
@@ -350,12 +349,10 @@ func (w *wasuUPM) OnRequest(req *http.Request) (*http.Request, *http.Response, R
 	converted, err := w.requestToServer(body)
 	if err != nil {
 		// 兼容老缓存/明文，原样转发
-		req.Header.Set("X-Wasu-UPM-Diag", "err:"+strings.ReplaceAll(err.Error(), "\n", " "))
 		req.Body = io.NopCloser(bytes.NewReader(body))
 		req.ContentLength = int64(len(body))
 		return req, nil, RequestContinue
 	}
-	req.Header.Set("X-Wasu-UPM-Diag", "ok")
 	req.Body = io.NopCloser(bytes.NewReader(converted))
 	req.ContentLength = int64(len(converted))
 	req.Header.Set("Content-Length", strconv.Itoa(len(converted)))
@@ -417,5 +414,3 @@ func (w *wasuUPM) OnResponse(resp *http.Response) (*http.Response, ResponseActio
 	return resp, ResponseContinue
 }
 
-var _ = fmt.Sprintf
-var _ = sha256.Size
