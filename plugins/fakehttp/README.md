@@ -14,3 +14,13 @@ FakeHTTP v0.9.18 —— 将 TCP 连接伪装成 HTTP 流量以规避 DPI。
 - 依赖内核 NFQUEUE 支持（nft_queue / nfnetlink_queue）与 nft >= 0.9.6
 - 不能同时运行多个 fakehttp 实例
 - 日志写入 log/run.log，可用 -s 静默模式避免写满存储
+
+内置场景预设（即插即用，页面一键套用，不修改网卡接口）：
+- 国内通用（推荐）：www.baidu.com，IPv4，入站+出站
+- 国内仅出站：www.qq.com，IPv4，仅出站（副作用最小）
+- 国内 IPv4+IPv6：www.baidu.com，IPv4+IPv6，入站+出站
+- 海外/国际通用：www.microsoft.com，IPv4，仅出站
+- 海外 IPv4+IPv6：www.microsoft.com，IPv4+IPv6，仅出站
+- 代理/隧道伴随：www.cloudflare.com，IPv4，仅出站（配合 TCP 代理/隧道）
+- 下载/PT：www.aliyun.com，IPv4，入站+出站
+- 游戏/主机联机：www.qq.com，IPv4，仅出站

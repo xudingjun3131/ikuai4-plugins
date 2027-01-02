@@ -177,6 +177,50 @@ set_config() {
     return 0
 }
 
+# [presets 1.0.0.3] 内置即插即用场景预设：id|name|host|ipv4|ipv6|inbound|outbound|use_iptables|desc
+# 只写伪装域名与协议/方向/防火墙参数，不修改用户已配置的网卡接口(FAKEHTTP_IFACE)与 SKIP_FW。
+__preset_list() {
+    cat <<'PRESETS'
+cn_common|国内通用（推荐）|www.baidu.com|1|0|1|1|0|家宽/国内线路通用伪装，握手表现为访问百度 HTTPS，IPv4 入站+出站
+cn_outbound|国内仅出站|www.qq.com|1|0|0|1|0|只处理本机/内网主动发起的出站连接，不处理外网入站，副作用最小
+cn_ipv6|国内 IPv4+IPv6|www.baidu.com|1|1|1|1|0|宽带已开 IPv6 时双栈同时伪装，适合 IPv6 线路限速或识别场景
+intl_common|海外/国际通用|www.microsoft.com|1|0|0|1|0|国际出口/海外线路常用 HTTPS 伪装域名，仅出站
+intl_ipv6|海外 IPv4+IPv6|www.microsoft.com|1|1|0|1|0|海外双栈线路，仅出站并同时处理 IPv6
+proxy_tunnel|代理/隧道伴随|www.cloudflare.com|1|0|0|1|0|配合 OpenVPN-TCP/SSH/Trojan 等 TCP 代理或隧道的出站握手伪装
+download_pt|下载/PT|www.aliyun.com|1|0|1|1|0|BT/PT/大文件下载场景，伪装成国内云厂商 HTTPS，入站+出站
+game_console|游戏/主机联机|www.qq.com|1|0|0|1|0|游戏主机/联机出站连接，仅出站，减少入站额外握手处理
+PRESETS
+}
+
+__preset_get() {
+    local id="$1"
+    case "$id" in ''|*[!A-Za-z0-9_]*) return 1 ;; esac
+    __preset_list | grep -m1 "^${id}|"
+}
+
+# apply_preset: param {preset:<id>, launch:"1"|"0"}；launch=1 时保存后立即启动，
+# 引擎已运行且 launch!=1 时自动重启使新参数生效；未运行且 launch!=1 仅保存不启动。
+apply_preset() {
+    local id="${preset:-}"
+    local rec
+    rec=$(__preset_get "$id") || { echo "无效或未知的预设: $id" >&2; return 1; }
+    local _id _name _host _v4 _v6 _in _out _ipt _desc
+    IFS='|' read -r _id _name _host _v4 _v6 _in _out _ipt _desc <<< "$rec"
+    [ -n "$_host" ] || return 1
+    mkdir -p "$DATA_DIR" 2>/dev/null
+    [ -f "$CONFIG" ] || __default_config
+    sed -i "s|^FAKEHTTP_HOST=.*|FAKEHTTP_HOST=${_host}|; s|^FAKEHTTP_IPV4=.*|FAKEHTTP_IPV4=${_v4}|; s|^FAKEHTTP_IPV6=.*|FAKEHTTP_IPV6=${_v6}|; s|^FAKEHTTP_INBOUND=.*|FAKEHTTP_INBOUND=${_in}|; s|^FAKEHTTP_OUTBOUND=.*|FAKEHTTP_OUTBOUND=${_out}|; s|^FAKEHTTP_USE_IPTABLES=.*|FAKEHTTP_USE_IPTABLES=${_ipt}|" "$CONFIG"
+    local do_launch="${launch:-0}"
+    if [ "$do_launch" = "1" ] || [ "$do_launch" = "true" ]; then
+        stop >/dev/null 2>&1
+        start || return 1
+    elif __pid >/dev/null; then
+        stop
+        start || return 1
+    fi
+    return 0
+}
+
 __json_escape() { printf '%s' "$1" | tr -d '\n\r\t' | sed 's/\\/_/g; s/"/_/g'; }
 
 __show_data() {
@@ -196,7 +240,16 @@ __show_data() {
     nftver=$(__json_escape "$nftver")
     rules=$(__json_escape "$rules")
     logtail=$(__json_escape "$logtail")
-    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"pid\":$pid,\"host\":\"$(__read_cfg FAKEHTTP_HOST www.example.com)\",\"iface\":\"$(__read_cfg FAKEHTTP_IFACE '')\",\"ipv4\":\"$(__read_cfg FAKEHTTP_IPV4 1)\",\"ipv6\":\"$(__read_cfg FAKEHTTP_IPV6 0)\",\"inbound\":\"$(__read_cfg FAKEHTTP_INBOUND 1)\",\"outbound\":\"$(__read_cfg FAKEHTTP_OUTBOUND 1)\",\"use_iptables\":\"$(__read_cfg FAKEHTTP_USE_IPTABLES 0)\",\"nftver\":\"$nftver\",\"rules\":\"$rules\",\"log\":\"$logtail\"}"
+    local presets_json="" rec _id _name _host _v4 _v6 _in _out _ipt _desc
+    while IFS= read -r rec; do
+        [ -n "$rec" ] || continue
+        IFS='|' read -r _id _name _host _v4 _v6 _in _out _ipt _desc <<< "$rec"
+        presets_json="${presets_json:+$presets_json,}{\"id\":\"$_id\",\"name\":\"$(__json_escape "$_name")\",\"desc\":\"$(__json_escape "$_desc")\",\"host\":\"$_host\",\"ipv4\":\"$_v4\",\"ipv6\":\"$_v6\",\"inbound\":\"$_in\",\"outbound\":\"$_out\",\"use_iptables\":\"$_ipt\"}"
+    done <<PRESETS
+$(__preset_list)
+PRESETS
+    presets_json="[$presets_json]"
+    __json_result__="{\"status\":$status,\"autostart\":$autostart,\"pid\":$pid,\"host\":\"$(__read_cfg FAKEHTTP_HOST www.example.com)\",\"iface\":\"$(__read_cfg FAKEHTTP_IFACE '')\",\"ipv4\":\"$(__read_cfg FAKEHTTP_IPV4 1)\",\"ipv6\":\"$(__read_cfg FAKEHTTP_IPV6 0)\",\"inbound\":\"$(__read_cfg FAKEHTTP_INBOUND 1)\",\"outbound\":\"$(__read_cfg FAKEHTTP_OUTBOUND 1)\",\"use_iptables\":\"$(__read_cfg FAKEHTTP_USE_IPTABLES 0)\",\"nftver\":\"$nftver\",\"rules\":\"$rules\",\"log\":\"$logtail\",\"presets\":$presets_json}"
     return 0
 }
 

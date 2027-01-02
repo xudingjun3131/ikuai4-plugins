@@ -29,6 +29,13 @@ body{background:#f4f7fb!important;margin:0!important;padding:16px!important;colo
 .hint{color:#8a95a6;font-size:12px;line-height:1.7;background:#f4f7fb;border-radius:6px;padding:9px 12px;margin-top:10px;}
 pre{background:#f7f9fc;border:1px solid #e5eaf1;border-radius:6px;padding:10px;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:12px;margin:8px 0 0;}
 h3{font-size:14px;margin:0 0 10px;}
+.preset_grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;}
+.preset{border:1px solid #e5eaf1;border-radius:8px;padding:12px;background:#fafcff;display:flex;flex-direction:column;gap:6px;}
+.preset_title{font-weight:600;font-size:13px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+.preset_host{font-weight:400;font-size:12px;color:#2f6fed;background:#eef4ff;border-radius:999px;padding:1px 8px;}
+.preset_desc{color:#576273;font-size:12px;line-height:1.6;}
+.preset_meta{color:#8a95a6;font-size:12px;}
+.preset .btn{height:28px;line-height:26px;padding:0 10px;margin-right:6px;}
 </style>
 </head>
 <body>
@@ -47,6 +54,22 @@ h3{font-size:14px;margin:0 0 10px;}
       </label>
     </div>
     <div class="hint">新装默认不启动；启动后会通过 nft 创建 table ip fakehttp 并把 WAN 口 SYN 包送入 NFQUEUE。请确认已升级到含 nftables 的固件（/usr/sbin/nft 可用），且不要同时运行多个 fakehttp 实例。</div>
+  </div>
+
+  <div class="card">
+    <h3>场景预设（即插即用）</h3>
+    <div class="preset_grid">
+      <div class="preset" v-for="p in presets" :key="p.id">
+        <div class="preset_title">{{p.name}} <span class="preset_host">{{p.host}}</span></div>
+        <div class="preset_desc">{{p.desc}}</div>
+        <div class="preset_meta">IPv4 {{p.ipv4==='1'?'开':'关'}} · IPv6 {{p.ipv6==='1'?'开':'关'}} · 入站 {{p.inbound==='1'?'开':'关'}} · 出站 {{p.outbound==='1'?'开':'关'}} · {{p.use_iptables==='1'?'iptables':'nftables'}}</div>
+        <div>
+          <button class="btn btn_green" @click="applyPreset(p.id, true)">应用并启动</button>
+          <button class="btn" @click="applyPreset(p.id, false)">仅套用参数</button>
+        </div>
+      </div>
+    </div>
+    <div class="hint">选择一个常见场景一键套用伪装域名/协议/方向/防火墙参数；不会改动已配置的网卡接口，套用后仍可手动微调再保存。点「应用并启动」会保存并（重新）启动引擎。</div>
   </div>
 
   <div class="card">
@@ -83,7 +106,7 @@ function call(action, param, cb) {
 var app = new Vue({
     el:'#app',
     data:{
-        status:0, autostart:false, pid:0, nftver:'', rules:'', log:'',
+        status:0, autostart:false, pid:0, nftver:'', rules:'', log:'', presets:[],
         host:'www.example.com', iface:'', ipv4:'1', ipv6:'0', inbound:'1', outbound:'1', use_iptables:'0'
     },
     computed:{
@@ -96,11 +119,15 @@ var app = new Vue({
                 if (!d) return;
                 app.status=d.status||0; app.autostart=(d.autostart===1); app.pid=d.pid||0;
                 app.nftver=d.nftver||''; app.rules=d.rules||''; app.log=d.log||'';
+                app.presets=Array.isArray(d.presets)?d.presets:[];
                 app.host=d.host||'www.example.com'; app.iface=d.iface||'';
                 app.ipv4=String(d.ipv4||'1'); app.ipv6=String(d.ipv6||'0');
                 app.inbound=String(d.inbound||'1'); app.outbound=String(d.outbound||'1');
                 app.use_iptables=String(d.use_iptables||'0');
             });
+        },
+        applyPreset:function(id, launch){
+            call('apply_preset', {preset:id, launch: launch?'1':'0'}, function(d){app.refresh();});
         },
         toggle:function(){
             call(this.status===1?'stop':'start', {}, function(){app.refresh();});
