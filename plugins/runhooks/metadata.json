@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.7.4.5",
+  "version": "1.7.4.6",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.7.4.5 修复华数TV UPM 通道重启后 470 CRYPT_FAIL：固定服务端公钥改为进程启动即初始化，不再依赖先收到 /um 响应；v1.7.4.4 修复出口伪装联动自检 netloom_quic_block 误判；v1.7.4.3 新增出口伪装联动",
+  "releasenotes": "v1.7.4.6 修复升级后仍跑旧引擎进程(stop/start 按二进制路径清理遗留 runhooks 进程)，确保升级生效；v1.7.4.5 修复华数TV UPM 重启后 470 CRYPT_FAIL(固定服务端公钥启动即生效)；v1.7.4.4 修复出口伪装联动自检 QUIC 误判；v1.7.4.3 新增出口伪装联动",
   "arch": [
     "x86_64"
   ],

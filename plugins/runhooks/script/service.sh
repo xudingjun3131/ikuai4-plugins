@@ -639,6 +639,41 @@ __discover_bypass_proxy()
 	return 0
 }
 
+# [v1.7.4.6 stale-proc-fix] 枚举所有 runhooks 引擎进程（含升级后仍跑旧 inode/旧路径的遗留进程）。
+# 旧 stop() 只 kill PIDFILE 里的 pid：升级竞态/两次 start 或旧版本路径残留时，遗留引擎仍占着
+# 18060/18061/18062，新二进制 bind 失败退出，而 start() 的健康探测打到旧进程竟返回成功 →
+# 升级后 /api/health 仍报旧版本（实际踩中：1.7.4.4 升 1.7.4.5 后 stop 返回成功但 18061 仍在跑 1.7.4.4）。
+__all_runhooks_pids(){
+	local exe target p
+	for exe in /proc/[0-9]*/exe; do
+		target=$(readlink "$exe" 2>/dev/null) || continue
+		target="${target% (deleted)}"
+		if [ "$target" = "$BIN" ]; then
+			p=${exe#/proc/}; printf '%s\n' "${p%/exe}"
+		else
+			case "$target" in
+				*/runhooks/bins/runhooks-x86_64) p=${exe#/proc/}; printf '%s\n' "${p%/exe}" ;;
+			esac
+		fi
+	done | awk 'NF && !seen[$1]++'
+}
+
+__kill_all_runhooks(){
+	local p i=0
+	for p in $(__all_runhooks_pids); do
+		kill "$p" 2>/dev/null
+	done
+	while [ $i -lt 50 ]; do
+		[ -z "$(__all_runhooks_pids)" ] && break
+		sleep 0.1
+		i=$((i+1))
+	done
+	for p in $(__all_runhooks_pids); do
+		kill -9 "$p" 2>/dev/null
+	done
+	return 0
+}
+
 __spawn_engine()
 {
 	mkdir -p $DATADIR $DATA_DIR $LOGDIR $GROUPS_DIR
@@ -733,6 +768,8 @@ start()
 		fi
 	else
 		touch $RUNNING_FLAG
+		# 清掉任何未被 PIDFILE 跟踪的遗留引擎，避免新进程 bind 失败而健康探测误命中旧进程
+		__kill_all_runhooks
 		__spawn_engine || { rm -f $RUNNING_FLAG; return 1; }
 		if ! kill -0 $(cat $PIDFILE) 2>/dev/null; then
 			echo "引擎启动失败, 日志尾部:"
@@ -764,12 +801,12 @@ stop()
 	if [ -f $PIDFILE ]; then
 		local __p=$(cat $PIDFILE)
 		kill $__p 2>/dev/null
-		local __i=0
-		while kill -0 $__p 2>/dev/null && [ $__i -lt 50 ]; do
-			sleep 0.1
-			__i=$((__i+1))
-		done
-		kill -9 $__p 2>/dev/null
+	fi
+	# [v1.7.4.6] 不论 PIDFILE 是否存在/pid 是否正确，按二进制路径清干净所有 runhooks 引擎进程
+	__kill_all_runhooks
+	if [ -f $PIDFILE ]; then
+		local __p2=$(cat $PIDFILE)
+		kill -9 $__p2 2>/dev/null
 	fi
 	rm -f $PIDFILE
 	iptables_del
