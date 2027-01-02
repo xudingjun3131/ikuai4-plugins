@@ -354,6 +354,9 @@ nft_add(){
 		[ -z "$match" ] && [ -n "$ip" ] && [ "$ip" != "null" ] && match="ip saddr $ip"
 		[ -z "$match" ] && continue
 		nat_rules="${nat_rules}    ${match} tcp dport {${portlist}} counter redirect to :${TRANSPARENT_PORT}\n"
+		if [ -n "$ip" ] && [ "$ip" != "null" ]; then
+			nat_rules="${nat_rules}    ip saddr ${ip} tcp dport {${portlist}} counter redirect to :${TRANSPARENT_PORT}\n"
+		fi
 		# [coexist] 不再常驻 drop UDP443：QUIC 让其直连，避免 OpenClash 关闭后 UDP443 黑洞
 		count=$((count+1))
 	done < <(echo "$devs" | jq -c '.[]' 2>/dev/null)
@@ -395,8 +398,38 @@ nft_add(){
 
 # 从 devices.json 读设备列表, 生成 nat REDIRECT 规则(每设备一条)
 # 匹配优先级: MAC 优先(DHCP 换 IP 不失效), 无 MAC 用 -s IP
+
+# [coexist] 联动 OpenClash 重应用引流；OpenClash 是唯一 NAT 归属时由它把
+# NetLoom 设备转到透明端口；NetLoom 关抓包/关设备后也立刻让 OpenClash 收回。
+oc_reapply(){
+  local oc_root oc_script oc_data
+  oc_root=$(dirname "$EXT_PLUGIN_INSTALL_DIR" 2>/dev/null)
+  for oc_script in "$oc_root/openclash/script/transparent.sh"                    "$EXT_PLUGIN_INSTALL_DIR/../openclash/script/transparent.sh"; do
+    [ -f "$oc_script" ] || continue
+    oc_data="$DATADIR/../openclash"
+    OC_DATA_DIR="$oc_data" OC_INSTALL_DIR="$(dirname "$oc_script")/.."       /bin/bash "$oc_script" apply >/dev/null 2>&1 &
+    return 0
+  done
+  return 1
+}
+
+oc_owns_nat(){
+  command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || return 1
+  local nftb=/usr/sbin/nft; [ -x "$nftb" ] || nftb=nft
+  "$nftb" list tables 2>/dev/null | grep -q '^table ip openclash'
+}
+
 iptables_add()
 {
+	if oc_owns_nat; then
+		nft_del
+		iptables -t nat -F RUNHOOKS_REDIRECT 2>/dev/null
+		iptables -t mangle -F RUNHOOKS_QUIC 2>/dev/null
+		touch "$RULES_FLAG"
+		oc_reapply
+		echo "规则由 OpenClash 统一引流(NetLoom 设备直转 $TRANSPARENT_PORT)"
+		return 0
+	fi
 	if nft_supported; then
 		nft_del
 		nft_add
@@ -450,6 +483,7 @@ iptables_add()
 		[ -z "$match" ] && [ -n "$ip" ] && [ "$ip" != "null" ] && match="-s $ip"
 		[ -z "$match" ] && continue
 		iptables -t nat -A RUNHOOKS_REDIRECT $ifm -p tcp -m multiport --dports $ports $match -j REDIRECT --to-ports $TRANSPARENT_PORT
+		[ -n "$ip" ] && [ "$ip" != "null" ] && iptables -t nat -A RUNHOOKS_REDIRECT $ifm -p tcp -m multiport --dports $ports -s "$ip" -j REDIRECT --to-ports $TRANSPARENT_PORT
 		# QUIC(UDP443) 阻断, 强制浏览器回退 TCP(否则 HTTP/3 绕过 MITM)
 		# [coexist] 不再常驻 drop UDP443，避免单方停用时造成断网
 		count=$((count+1))
@@ -465,6 +499,7 @@ iptables_add()
 iptables_del()
 {
 	nft_del
+	oc_reapply
 	iptables -t nat -D PREROUTING -j RUNHOOKS_REDIRECT 2>/dev/null
 	iptables -t nat -F RUNHOOKS_REDIRECT 2>/dev/null
 	iptables -t nat -X RUNHOOKS_REDIRECT 2>/dev/null

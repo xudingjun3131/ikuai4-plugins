@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.7.3.9",
+  "version": "1.7.4.1",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.7.3.9 与 OpenClash 并存协调：去掉常驻 UDP443 DROP，避免 OpenClash 关闭后 UDP443 黑洞；保留 nftables 高优先级表与退出清理",
+  "releasenotes": "v1.7.4.1 与 OpenClash 协同：设备 IP+MAC 双匹配，防随机 MAC 失配",
   "arch": [
     "x86_64"
   ],

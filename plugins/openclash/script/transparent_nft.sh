@@ -131,24 +131,46 @@ dns_port_listening(){
 
 nft_set(){ printf '%s\n' "$1"; }
 
-# [coexist] 让行 NetLoom 勾选设备：只读同配置目录下的 runhooks/devices.json，
-# 这些设备的 80/443(TCP) 与 UDP443 完全交给 NetLoom，OpenClash 不 REDIRECT/TPROXY。
-netloom_bypass_macs(){
-  local nl_dir; nl_dir="$(dirname "$OC_DATA_DIR")/runhooks"
-  [ -f "$nl_dir/devices.json" ] || return 0
-  jq -r '.[] | .mac // empty' "$nl_dir/devices.json" 2>/dev/null | grep -E '^[0-9a-fA-F:]{17}$' || true
+# [coexist] 单一 NAT 归属：OpenClash 统一生成引流；NetLoom 抓包开启时，
+# 其勾选设备直接 REDIRECT 到 NetLoom 透明端口，其余设备走 OpenClash。
+# 停掉任一方时由对应脚本联动重应用，确保永不留下指向死端口的规则。
+netloom_data_dir(){ printf '%s' "$(dirname "$OC_DATA_DIR")/runhooks"; }
+
+netloom_active(){
+  local d; d=$(netloom_data_dir)
+  [ -f "$d/capture_on" ] && [ -f "$d/devices.json" ] || return 1
+  return 0
 }
 
+netloom_port(){
+  local d; d=$(netloom_data_dir)
+  local p
+  p=$(grep '^TRANSPARENT_PORT=' "$d/ports.conf" 2>/dev/null | head -1 | cut -d= -f2)
+  case "$p" in ''|*[!0-9]*) p=18062;; esac
+  printf '%s' "$p"
+}
 
-# 生成完整 nftables 规则集（validate 用 -c -f 只校验不落规则）
+netloom_bypass_macs(){
+  netloom_active || return 0
+  jq -r '.[] | (.ip // ""), (.mac // "")' "$(netloom_data_dir)/devices.json" 2>/dev/null | \
+    grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9a-fA-F:]{17}$' | sort -u || true
+}
+netloom_selector(){
+  case "$1" in
+    *:*) printf 'ether saddr %s' "$1" ;;
+    *)   printf 'ip saddr %s' "$1" ;;
+  esac
+}
+
 gen_rules(){
   local redir="$1" tproxy="$2" dns="$3" bind x d s nl_mac
   bind=$(cfg_dnat_bind)
   {
     printf 'table ip openclash {\n'
     printf '  chain nat_prerouting {\n    type nat hook prerouting priority -100; policy accept;\n'
+    local nl_port; nl_port=$(netloom_port)
     for nl_mac in $(netloom_bypass_macs); do
-      printf '    ether saddr %s tcp dport { 80, 443 } return\n' "$nl_mac"
+      printf '    %s tcp dport { 80, 443 } counter redirect to :%s\n' "$(netloom_selector "$nl_mac")" "$nl_port"
     done
     printf '    ip saddr { %s } ip protocol tcp jump %s\n' "$(echo "$LAN_SRC" | tr ' ' ',')" "$TCP_CHAIN"
     printf '    ip saddr { %s } udp dport 53 jump %s\n' "$(echo "$LAN_SRC" | tr ' ' ',')" "$DNS_CHAIN"
@@ -162,7 +184,7 @@ gen_rules(){
     for d in $(wan_devs); do printf '    iifname "%s" return\n' "$d"; done
     for d in $BYPASS; do printf '    ip daddr %s return\n' "$d"; done
     for nl_mac in $(netloom_bypass_macs); do
-      printf '    ether saddr %s return\n' "$nl_mac"
+      printf '    %s return\n' "$(netloom_selector "$nl_mac")"
     done
     if [ "$redir" != "0" ]; then
       if [ -n "$bind" ]; then
@@ -192,7 +214,7 @@ gen_rules(){
     for d in $(wan_devs); do printf '    iifname "%s" return\n' "$d"; done
     for d in $BYPASS; do printf '    ip daddr %s return\n' "$d"; done
     for nl_mac in $(netloom_bypass_macs); do
-      printf '    ether saddr %s return\n' "$nl_mac"
+      printf '    %s return\n' "$(netloom_selector "$nl_mac")"
     done
     if [ "$tproxy" != "0" ]; then
       local onip="0.0.0.0"; [ -n "$bind" ] && onip="$bind"
@@ -259,11 +281,12 @@ do_status(){
   nft_rules=$("$NFT" list table ip openclash 2>/dev/null | grep -c '^\s*ip \|^\s*udp \|^\s*tcp \|^\s*socket ')
   nl_bypass=$(netloom_bypass_macs | wc -l)
   nl_rules=$(grep -c "ether saddr .* return" "$RULES" 2>/dev/null || true)
+  nl_hits=$("$NFT" list table ip openclash 2>/dev/null | grep "redirect to :$(netloom_port)" | head -3 | tr "\n" ";" | tr -d "\"\\\r\t")
   [ -n "$nl_rules" ] || nl_rules=0
   [ -f "$DNS_CONFLICT_STATE" ] && dnsconf=1
   [ -n "$(dns_foreign_rules)" ] && dnsconf=1
   dns_port_listening 53 && dnsconf=1
-  jout "{\"ok\":true,\"action\":\"status\",\"dns_owner_conflict\":$dnsconf,\"firewall_backend\":\"nftables\",\"iptables\":\"nft-compat\",\"nftables\":\"supported\",\"nft_rules\":$nft_rules,\"ext_deployed\":3,\"libdir_ready\":1,\"tun_device\":$tundev,\"tun_enable\":${tunen:-0},\"tun_auto_route\":${autoroute:-0},\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$(own_ipv4s|wc -l),\"port_forward_guard_udp\":$(own_ipv4s|wc -l),\"reply_exclude_udp\":1,\"wan_guard\":0,\"wan_guard_drop\":0,\"netloom_bypass_macs\":$nl_bypass,\"netloom_bypass_rules\":$nl_rules}"
+  jout "{\"ok\":true,\"action\":\"status\",\"dns_owner_conflict\":$dnsconf,\"firewall_backend\":\"nftables\",\"iptables\":\"nft-compat\",\"nftables\":\"supported\",\"nft_rules\":$nft_rules,\"ext_deployed\":3,\"libdir_ready\":1,\"tun_device\":$tundev,\"tun_enable\":${tunen:-0},\"tun_auto_route\":${autoroute:-0},\"redir_port\":$redir,\"tproxy_port\":$tproxy,\"rules_active\":$active,\"ip_rule\":$iprule,\"ip_route\":$iproute,\"port_forward_guard\":$(own_ipv4s|wc -l),\"port_forward_guard_udp\":$(own_ipv4s|wc -l),\"reply_exclude_udp\":1,\"wan_guard\":0,\"wan_guard_drop\":0,\"netloom_bypass_macs\":$nl_bypass,\"netloom_bypass_rules\":$nl_rules,\"netloom_redirect_hits\":\"$nl_hits\",\"netloom_port\":\"$(netloom_port)\"}"
 }
 
 do_dns53_reconcile(){

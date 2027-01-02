@@ -241,11 +241,28 @@ ext_count(){
 }
 
 
-# [coexist] NetLoom 勾选设备让行 MAC 列表
+# [coexist] 单一 NAT 归属：NetLoom 抓包开启时其设备由 OpenClash 转到 NetLoom 透明端口
+netloom_data_dir(){ printf '%s' "$(dirname "$OC_DATA_DIR")/runhooks"; }
+netloom_active(){
+  local d; d=$(netloom_data_dir)
+  [ -f "$d/capture_on" ] && [ -f "$d/devices.json" ] || return 1
+}
+netloom_port(){
+  local d p; d=$(netloom_data_dir)
+  p=$(grep '^TRANSPARENT_PORT=' "$d/ports.conf" 2>/dev/null | head -1 | cut -d= -f2)
+  case "$p" in ''|*[!0-9]*) p=18062;; esac
+  printf '%s' "$p"
+}
 netloom_bypass_macs(){
-  local nl_dir; nl_dir="$(dirname "$OC_DATA_DIR")/runhooks"
-  [ -f "$nl_dir/devices.json" ] || return 0
-  jq -r '.[] | .mac // empty' "$nl_dir/devices.json" 2>/dev/null | grep -E '^[0-9a-fA-F:]{17}$' || true
+  netloom_active || return 0
+  jq -r '.[] | (.ip // ""), (.mac // "")' "$(netloom_data_dir)/devices.json" 2>/dev/null | \
+    grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9a-fA-F:]{17}$' | sort -u || true
+}
+netloom_selector(){
+  case "$1" in
+    *:*) printf 'ether saddr %s' "$1" ;;
+    *)   printf 'ip saddr %s' "$1" ;;
+  esac
 }
 
 # ---- 生成待校验规则集（iptables-restore --test 用，不落规则）----
@@ -270,7 +287,12 @@ gen_rules(){
       fi
     fi
     for nl_mac in $(netloom_bypass_macs); do
-      printf -- '-A %s -m mac --mac-source %s -p tcp -m multiport --dports 80,443 -j RETURN\n' "$TCP_CHAIN" "$nl_mac"
+      local sel
+        case "$nl_mac" in
+          *:*) sel="-m mac --mac-source $nl_mac" ;;
+          *)   sel="-s $nl_mac" ;;
+        esac
+        printf -- '-A %s %s -p tcp -m multiport --dports 80,443 -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$sel" "$(netloom_port)"
     done
     guard_lines "$TCP_CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
@@ -293,7 +315,12 @@ gen_rules(){
     # -i <wan_dev> RETURN 承担(1.0.22 已在链上, 可复验)。
     printf -- '-A %s -m socket --nowildcard -j RETURN\n' "$UDP_CHAIN"
     for nl_mac in $(netloom_bypass_macs); do
-      printf -- '-A %s -m mac --mac-source %s -j RETURN\n' "$UDP_CHAIN" "$nl_mac"
+      local sel
+        case "$nl_mac" in
+          *:*) sel="-m mac --mac-source $nl_mac" ;;
+          *)   sel="-s $nl_mac" ;;
+        esac
+        printf -- '-A %s %s -j RETURN\n' "$UDP_CHAIN" "$sel"
     done
     guard_lines "$UDP_CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
@@ -362,7 +389,12 @@ gen_live_rules(){
       printf -- ':%s - [0:0]\n-F %s\n' "$TCP_CHAIN" "$TCP_CHAIN"
       if [ "$redir" != "0" ]; then
         for nl_mac in $(netloom_bypass_macs); do
-          printf -- '-A %s -m mac --mac-source %s -p tcp -m multiport --dports 80,443 -j RETURN\n' "$TCP_CHAIN" "$nl_mac"
+          local sel
+        case "$nl_mac" in
+          *:*) sel="-m mac --mac-source $nl_mac" ;;
+          *)   sel="-s $nl_mac" ;;
+        esac
+        printf -- '-A %s %s -p tcp -m multiport --dports 80,443 -j REDIRECT --to-ports %s\n' "$TCP_CHAIN" "$sel" "$(netloom_port)"
         done
         guard_lines "$TCP_CHAIN"
         for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
@@ -398,7 +430,12 @@ gen_live_rules(){
         printf -- '-A %s -m socket --transparent -j RETURN\n' "$UDP_CHAIN"
         printf -- '-A %s -m socket --nowildcard -j RETURN\n' "$UDP_CHAIN"
         for nl_mac in $(netloom_bypass_macs); do
-          printf -- '-A %s -m mac --mac-source %s -j RETURN\n' "$UDP_CHAIN" "$nl_mac"
+          local sel
+        case "$nl_mac" in
+          *:*) sel="-m mac --mac-source $nl_mac" ;;
+          *)   sel="-s $nl_mac" ;;
+        esac
+        printf -- '-A %s %s -j RETURN\n' "$UDP_CHAIN" "$sel"
         done
         guard_lines "$UDP_CHAIN"
         for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
