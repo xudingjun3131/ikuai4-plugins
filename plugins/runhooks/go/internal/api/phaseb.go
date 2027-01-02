@@ -14,6 +14,7 @@ import (
 	"github.com/GitterBois/runhooks/internal/netcond"
 	"github.com/GitterBois/runhooks/internal/proxyterm"
 	"github.com/GitterBois/runhooks/internal/rest"
+	"github.com/GitterBois/runhooks/internal/groups"
 	"github.com/GitterBois/runhooks/internal/script"
 	"github.com/GitterBois/runhooks/internal/session"
 	"github.com/GitterBois/runhooks/internal/store"
@@ -24,7 +25,7 @@ func registerPhaseB(mux *http.ServeMux, d Deps) {
 		mux.HandleFunc("/api/scripts/templates", scriptTemplatesHandler(d.Scripts, d.OnScriptChange))
 		mux.HandleFunc("/api/scripts", scriptListHandler(d.Scripts))
 		// [unified-rules v1.4] 脚本上传/删除 REST 化: 统一规则页「脚本」类型用。
-		mux.HandleFunc("/api/scripts/import", scriptUploadHandler(d.Scripts, d.OnScriptChange))
+		mux.HandleFunc("/api/scripts/import", scriptUploadHandler(d.Scripts, d.Groups, d.OnScriptChange))
 		mux.HandleFunc("/api/scripts/", scriptDeleteHandler(d.Scripts, d.OnScriptChange))
 	}
 	if d.Sessions != nil {
@@ -106,7 +107,7 @@ func scriptListHandler(g *script.Gallery) http.HandlerFunc {
 // [unified-rules v1.4] POST /api/scripts/import: 直接上传脚本内容 {name, content, group?}。
 // [v1.7.2.34] 带 group 时写入该需求组私有脚本目录(.groups/<groupID>/)，否则写公共脚本库。
 // DELETE /api/scripts/<name>?group=<gid>: 删除脚本文件(私有脚本必须带归属组校验)。
-func scriptUploadHandler(g *script.Gallery, onApply func()) http.HandlerFunc {
+func scriptUploadHandler(g *script.Gallery, gs *groups.Store, onApply func()) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if g == nil {
 			http.Error(w, "scripts unavailable", http.StatusServiceUnavailable)
@@ -133,6 +134,21 @@ func scriptUploadHandler(g *script.Gallery, onApply func()) http.HandlerFunc {
 			if strings.TrimSpace(body.Group) != "" {
 				name, err = g.AddGroup(strings.TrimSpace(body.Group), body.Name, body.Content)
 			} else {
+				// 组私有脚本名禁止在公共目录重建，避免 Runner.Reload 同名公共优先覆盖私有版。
+				if owner := g.PrivateOwner(body.Name); owner != "" {
+					http.Error(w, "script belongs to group "+owner+"; pass group="+owner, http.StatusConflict)
+					return
+				}
+				if gs != nil {
+					for _, grp := range gs.List() {
+						for _, owned := range grp.CustomScripts {
+							if strings.EqualFold(scriptNameNormalized(owned), scriptNameNormalized(body.Name)) {
+								http.Error(w, "script belongs to group "+grp.ID+"; pass group="+grp.ID, http.StatusConflict)
+								return
+							}
+						}
+					}
+				}
 				name, err = g.Add(body.Name, body.Content)
 			}
 			if err != nil {
@@ -544,4 +560,12 @@ func osReadDir(dir string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+func scriptNameNormalized(name string) string {
+	name = strings.TrimSpace(name)
+	if !strings.HasSuffix(strings.ToLower(name), ".js") {
+		name += ".js"
+	}
+	return strings.ToLower(name)
 }

@@ -65,9 +65,36 @@ func groupsItem(s *groups.Store) http.HandlerFunc {
 				return
 			}
 			writeJSON(w, http.StatusOK, g)
-		case http.MethodPut:
+		case http.MethodPut, http.MethodPatch:
+			// [v1.7.4.2] PATCH 语义：只传的字段生效，省略字段保留原值。
+			// 旧版 PUT 直接把请求体解码成 Group，只传 {"devices":...} 会把
+			// enabled/domains/rule_ids/scripts 全部清零，导致整组失效。
+			cur, ok := s.Get(id)
+			if !ok {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			base, err := json.Marshal(cur)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			var merged map[string]json.RawMessage
+			if err := json.Unmarshal(base, &merged); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			var patch map[string]json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch == nil {
+				http.Error(w, "invalid json", http.StatusBadRequest)
+				return
+			}
+			for k, v := range patch {
+				merged[k] = v
+			}
+			body, _ := json.Marshal(merged)
 			var in groups.Group
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			if err := json.Unmarshal(body, &in); err != nil {
 				http.Error(w, "invalid json", http.StatusBadRequest)
 				return
 			}

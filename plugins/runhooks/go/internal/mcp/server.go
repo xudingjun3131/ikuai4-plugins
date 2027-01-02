@@ -590,10 +590,11 @@ func registerMaintenanceTools(ms *mcp.Server, deps Deps) {
 		type scriptIn struct {
 			Name    string `json:"name" jsonschema:"script file name (.js appended if missing)"`
 			Content string `json:"content" jsonschema:"script source; define function onRequest(flow) and/or onResponse(flow) and mutate the flow object"`
+			Group   string `json:"group,omitempty" jsonschema:"需求组 ID; 传入则写入该组私有脚本目录 .groups/<groupID>/，组私有脚本必须带此参数"`
 		}
 		mcp.AddTool(ms, &mcp.Tool{
 			Name:        "add_script",
-			Description: "Write a custom JS hook script into the engine scripts dir (goja sandbox: flow.request/response mutatable)",
+			Description: "Write a custom JS hook script. Pass group=<groupID> for group-private scripts (recommended); public scripts cannot override a group-private script name.",
 		}, func(ctx context.Context, _ *mcp.CallToolRequest, in scriptIn) (*mcp.CallToolResult, any, error) {
 			if deps.Scripts == nil {
 				return nil, nil, fmt.Errorf("scripts not configured")
@@ -601,14 +602,34 @@ func registerMaintenanceTools(ms *mcp.Server, deps Deps) {
 			if strings.TrimSpace(in.Content) == "" {
 				return nil, nil, fmt.Errorf("content required")
 			}
-			name, err := deps.Scripts.Add(in.Name, in.Content)
+			var (
+				name string
+				err  error
+			)
+			if gid := strings.TrimSpace(in.Group); gid != "" {
+				name, err = deps.Scripts.AddGroup(gid, in.Name, in.Content)
+			} else {
+				if owner := deps.Scripts.PrivateOwner(in.Name); owner != "" {
+					return nil, nil, fmt.Errorf("script %q belongs to group %q; pass group=%q to update it", in.Name, owner, owner)
+				}
+				if deps.Groups != nil {
+					for _, grp := range deps.Groups.List() {
+						for _, owned := range grp.CustomScripts {
+							if strings.EqualFold(mcpScriptName(owned), mcpScriptName(in.Name)) {
+								return nil, nil, fmt.Errorf("script %q belongs to group %q; pass group=%q to update it", in.Name, grp.ID, grp.ID)
+							}
+						}
+					}
+				}
+				name, err = deps.Scripts.Add(in.Name, in.Content)
+			}
 			if err != nil {
 				return nil, nil, err
 			}
 			if deps.OnScriptChange != nil {
 				deps.OnScriptChange()
 			}
-			out := map[string]any{"ok": true, "file": name}
+			out := map[string]any{"ok": true, "file": name, "group": strings.TrimSpace(in.Group)}
 			b, _ := json.MarshalIndent(out, "", "  ")
 			return textResult(string(b)), out, nil
 		})
@@ -630,7 +651,8 @@ func registerMaintenanceTools(ms *mcp.Server, deps Deps) {
 		})
 
 		type nameIn struct {
-			Name string `json:"name" jsonschema:"script file name"`
+			Name  string `json:"name" jsonschema:"script file name"`
+			Group string `json:"group,omitempty" jsonschema:"需求组 ID; 组私有脚本删除时必须带归属组 ID"`
 		}
 		mcp.AddTool(ms, &mcp.Tool{
 			Name:        "get_script",
@@ -655,6 +677,11 @@ func registerMaintenanceTools(ms *mcp.Server, deps Deps) {
 			if deps.Scripts == nil {
 				return nil, nil, fmt.Errorf("scripts not configured")
 			}
+			if owner := deps.Scripts.PrivateOwner(in.Name); owner != "" {
+				if strings.TrimSpace(in.Group) != owner {
+					return nil, nil, fmt.Errorf("script %q is private to group %q; pass group=%q", in.Name, owner, owner)
+				}
+			}
 			if err := deps.Scripts.RemoveAny(in.Name); err != nil {
 				return nil, nil, err
 			}
@@ -674,4 +701,12 @@ func textResult(s string) *mcp.CallToolResult {
 			&mcp.TextContent{Text: s},
 		},
 	}
+}
+
+func mcpScriptName(name string) string {
+	name = strings.TrimSpace(name)
+	if !strings.HasSuffix(strings.ToLower(name), ".js") {
+		name += ".js"
+	}
+	return strings.ToLower(name)
 }
