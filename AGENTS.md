@@ -1342,3 +1342,21 @@ admin「tvbox 这个开机自启动开关勾选没有作用，下次进来还是
 - **用户口径**：「是 netloom 的运维工具里面的使用说明也要写详细清楚」。
 - **改动**：`plugins/runhooks/go/web/src/components/settings-panel.tsx` 的 `section === "help"` 新增 7 个卡片（全功能解密改写平台总览 / 管理页+REST+MCP 入口 / 原生处理器与 UPM 案例 / DSL 与 Goja crypto / TCP-UDP 数据面与 QUIC / 会话密钥与加密备份 / 故障排查），并在「观测步骤」末尾引导至新平台；hint 改为「观测步骤、CA 安装与全功能解密改写平台」。
 - **构建/实测**：`npm run build`（tsc -b && vite build）通过，新 bundle `index-Brg3M79_.js`；`make build-go` 1.7.3.2，静态门禁 STATIC_OK；ipk `plugin-runhooks-x86_64-v1.7.3.2-Build202701011341.ipk`（9,841,396 字节）；已升级 `192.168.9.1` 至 1.7.3.2，`#tool=help` 实际渲染核对 7 个新卡片完整、无乱码/截断/重叠。
+
+### 2027-01-02 产线配置事故与错误操作复盘（必读，避免重犯）
+
+本轮在产线（`i.itgank.com / 10.10.10.1`）排障与恢复中发生了多次人为错误操作，全部已修复并同步到 `/Users/xudingjun/ai/netloom`（gitea `f0fe0ca` + `STATE.json` + `AGENTS.md`）。以下逐条记录根因、后果与正确做法：
+
+1. **`PUT /api/groups/{id}` 当局部更新用**（最严重）：只传 `{"devices":...}` → 整组替换把 9 个组的 `enabled` 置 false、`domains`/`rule_ids`/`scripts` 清空，`effective` 只剩 1 组 1 域名，华数TV 等全部失效。
+   - 正确：先 `GET /api/groups/{id}` 取完整对象，改目标字段后**整对象 PUT**；或用 MCP `update_group`。改完 `GET /api/groups` 核对 `effective` 组数/域名数/规则数/启用状态。
+2. **`set_capture` 传 `capture=on`**：服务脚本只认 `capture=true`，其它值走 else 分支执行 `iptables_del` + `__engine_capture 0`，导致两台设备全部停止抓包（`capture=0 / enginePaused=1 / rulesOn=0`）。
+   - 正确：`plugin_runhooks set_capture {"capture":"true"}`（关闭 `"false"`）；回读 `show TYPE=data` 的 `capture=1` 与 `/api/capture` 的 `paused=false`。
+3. **关闭设备 Wi-Fi / 改 Wi-Fi MAC**（越界）：`svc wifi disable; sleep 2; svc wifi enable` → ADB 立即断线、后续 enable 未执行；再 `su -c "ip link set wlan0 address aa:dc:57:17:d2:16"` 使平板彻底离线，需用户物理重启恢复。随机 MAC 变化还导致网关 ARP 缓存指向旧 MAC，设备能 ping 同网段 10.10.11.12 但 ping 不通网关 10.10.11.1、DNS 失败。
+   - 正确：**绝不关设备 Wi-Fi、绝不改设备 MAC**。随机 MAC 变化在 netloom 侧把设备改为按 IP 匹配（已固化：10.10.11.10 仅 IP）；网关 ARP 陈旧时只 `su -c "ip neigh del 10.10.11.1 dev wlan0"` 触发重新 ARP。
+4. **nftables 同优先级 hook 抢占**：OpenClash `table ip openclash` 与 NetLoom `table ip runhooks` 各自在 nat prerouting 下发 80/443 REDIRECT，同优先级内核只挂先注册者，NetLoom 计数器恒 0。
+   - 正确：单一 NAT 归属（已落地 OpenClash 1.0.36.0 / NetLoom 1.7.4.1）：OpenClash 统一生成引流，按 netloom `devices.json` 的 IP+MAC 直转 `:18062`，其余走 OpenClash；NetLoom 不再自建竞争表。
+5. **UPM 动态学习服务端公钥 / 静态密文替换**：动态学 `/um` 公钥在清 `httpcache` 后与固定服务端公钥不一致 → 全量 `470 CRYPT_FAIL`；静态替换 `/e` `/p` 密文 → `0299.UPM0014`。
+   - 正确：固定服务端公钥 + 内嵌固定客户端密钥对 + `encryptV=2 / V=2`（`internal/protocol/upm.go`），零外部中转。
+6. **WebView 坏进程标记**：`SandboxedProcessService: process is bad` 导致 H5 白屏/转圈，`force-stop` 清不掉；正确做法是**重启整个平板**，别反复改端口/缓存。
+
+**产线现状基线**：NetLoom 1.7.4.1 / OpenClash 1.0.36.0；9 组全启用、33 域名 54 规则 37 脚本；`capture=true / paused=false`；10.10.11.10 按 IP 匹配；华数TV `wasu-vip.js` 空 VAST 去广告 + UPM 原生通道；洪恩数学 `hen-math.js` + 3 条 H5 缓存规则；`STATE.json` 与镜像仓库均为最新。
