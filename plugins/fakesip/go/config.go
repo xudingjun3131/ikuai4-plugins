@@ -23,6 +23,10 @@ type Config struct {
 	SIPURI      string   `json:"sip_uri"`      // 空 = 随机 sip:user@203.0.113.x
 	PayloadFile string   `json:"payload_file"` // 非空 = 用文件二进制当 UDP payload（对齐 -b）
 	LogLevel    string   `json:"log_level"`    // info / debug
+	// [quic-split 1.0.7.8] 源或目的端口命中此列表的 UDP 流不注入。
+	// 典型用法 exclude_ports=[443]：UDP/443(QUIC) 交给 NetLoom 的 QUIC block 逼回 TCP/TLS，
+	// 其余 UDP 仍由 FakeSIP 伪装成 SIP，实现两条腿分流。
+	ExcludePorts []int `json:"exclude_ports"`
 }
 
 func DefaultConfig() Config {
@@ -66,7 +70,22 @@ func (c *Config) Validate() error {
 	for i := range c.Interfaces {
 		c.Interfaces[i] = strings.TrimSpace(c.Interfaces[i])
 	}
+	for _, p := range c.ExcludePorts {
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("exclude_ports 端口必须在 1..65535, 得到 %d", p)
+		}
+	}
 	return nil
+}
+
+// PortExcluded 源或目的端口命中排除列表时返回 true。
+func (c Config) PortExcluded(sport, dport uint16) bool {
+	for _, p := range c.ExcludePorts {
+		if p == int(sport) || p == int(dport) {
+			return true
+		}
+	}
+	return false
 }
 
 func LoadConfig(path string) (Config, error) {

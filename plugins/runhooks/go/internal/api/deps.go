@@ -44,4 +44,5 @@ type Deps struct {
 	Groups         *groups.Store
 	GitSync        *gitsync.Service
 	Protocol       *protocol.Manager
+	Camo           *CamoService
 }

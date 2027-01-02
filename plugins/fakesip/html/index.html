@@ -215,6 +215,10 @@ body{background:#fff!important;padding:0!important;margin:0!important;color:var(
         <span class="fs-hint">对齐上游 ct packets 1-5, 默认 5</span>
       </div>
       <div class="fs-row">
+        <label>排除端口</label><input type="text" v-model="excludeText" placeholder="如 443（多条逗号分隔，留空=不排除）">
+        <span class="fs-hint">命中源/目的端口的 UDP 流不注入；填 443 可把 QUIC 留给 NetLoom QUIC 降级</span>
+      </div>
+      <div class="fs-row">
         <label>SIP URI</label><input type="text" v-model="cfg.sip_uri" placeholder="留空则随机 sip:user@203.0.113.x">
       </div>
       <div class="fs-row">
@@ -323,8 +327,8 @@ function call(action, param){
 }
 new Vue({
   el:'#fs-app',
-  data:{tab:'config',
-    cfg:{enabled:false,interfaces:['all'],direction:'both',ipv4:true,ipv6:true,ttl:3,repeat:2,max_packets:5,sip_uri:'',payload_file:'',log_level:'info'},
+  data:{tab:'config',excludeText:'',
+    cfg:{enabled:false,interfaces:['all'],direction:'both',ipv4:true,ipv6:true,ttl:3,repeat:2,max_packets:5,exclude_ports:[],sip_uri:'',payload_file:'',log_level:'info'},
     st:{},ifaces:[],logs:'',msg:'',msgType:'ok',busy:false,apiUp:false,autostart:0,procStatus:0,procVersion:''},
   computed:{ isAll:function(){ return this.cfg.interfaces.length===0 || this.cfg.interfaces.indexOf('all')>=0; } },
   created:function(){ this.loadAll(); var self=this; setInterval(function(){ self.loadStatus(); if(self.apiUp)self.loadLogs(); },15000); },
@@ -354,7 +358,7 @@ new Vue({
         s.autostart=old; e.target.checked=old===1; s.show('开机自启保存失败: '+e.message,'err');
       }).then(function(){ s.busy=false; });
     },
-    loadConfig:function(){ var s=this; return req('/config').then(function(d){ s.cfg=d; }).catch(function(e){ s.show('配置读取失败: '+e.message,'err'); }); },
+    loadConfig:function(){ var s=this; return req('/config').then(function(d){ s.cfg=d; s.excludeText=(d.exclude_ports||[]).join(','); }).catch(function(e){ s.show('配置读取失败: '+e.message,'err'); }); },
     loadIfaces:function(){ var s=this; return req('/ifaces').then(function(d){ s.ifaces=d.interfaces||[]; }).catch(function(e){ s.ifaces=[]; s.show('接口列表读取失败: '+e.message,'err'); }); },
     loadStatus:function(){
       var s=this;
@@ -365,7 +369,16 @@ new Vue({
     loadLogs:function(){ var s=this; return req('/logs?lines=120').then(function(d){ s.logs=(d.lines||[]).join('\n'); }).catch(function(e){ s.logs='日志读取失败: '+e.message; }); },
     show:function(m,t){ this.msg=m; this.msgType=t; var s=this; setTimeout(function(){s.msg='';},6000); },
     save:function(){
-      var s=this; s.busy=true;
+      var s=this;
+      var parts=String(s.excludeText||'').split(/[,，\s]+/).filter(function(x){return x!=='';});
+      var ports=[];
+      for(var i=0;i<parts.length;i++){
+        if(!/^[0-9]+$/.test(parts[i])){ s.show('排除端口必须是数字: '+parts[i],'err'); return; }
+        var n=parseInt(parts[i],10);
+        if(n<1||n>65535){ s.show('排除端口必须在 1..65535: '+parts[i],'err'); return; }
+        if(ports.indexOf(n)<0) ports.push(n);
+      }
+      s.cfg.exclude_ports=ports; s.busy=true;
       req('/config','PUT',s.cfg).then(function(){ s.show('已保存并热重载','ok'); s.loadAll(); })
         .catch(function(e){ s.show('保存失败: '+e.message,'err'); }).then(function(){ s.busy=false; });
     },

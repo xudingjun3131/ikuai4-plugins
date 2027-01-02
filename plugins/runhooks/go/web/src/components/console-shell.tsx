@@ -11,7 +11,7 @@ export type ViewId = "overview" | "devices" | "sessions" | "insights" | "rules" 
 export type ToolId =
   | "rules" | "subs" | "rest" | "explorer" | "scripts" | "rewrite"
   | "service" | "help" | "devices" | "network" | "decrypt" | "record"
-  | "apikey"
+  | "apikey" | "camo"
   | "rulecenter" | "conditions"
 
 const VIEWS: { id: ViewId; label: string; hint: string }[] = [
@@ -30,6 +30,7 @@ const VIEWS: { id: ViewId; label: string; hint: string }[] = [
 const TOOLS: { id: ToolId; label: string }[] = [
   { id: "apikey", label: "API 密钥" },
   { id: "service", label: "设置" },
+  { id: "camo", label: "出口伪装" },
   { id: "help", label: "使用说明" },
 ]
 

@@ -86,8 +86,8 @@ func (e *Engine) start() error {
 	e.stopCh = stopCh
 	e.running = true
 	e.lastErr = ""
-	e.log.Infof("引擎启动: ifaces=%v dir=%s ipv4=%v ipv6=%v ttl=%d repeat=%d max_packets=%d",
-		cfg.Interfaces, cfg.Direction, cfg.IPv4, cfg.IPv6, cfg.TTL, cfg.Repeat, cfg.MaxPackets)
+	e.log.Infof("引擎启动: ifaces=%v dir=%s ipv4=%v ipv6=%v ttl=%d repeat=%d max_packets=%d exclude_ports=%v",
+		cfg.Interfaces, cfg.Direction, cfg.IPv4, cfg.IPv6, cfg.TTL, cfg.Repeat, cfg.MaxPackets, cfg.ExcludePorts)
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -212,6 +212,11 @@ func (e *Engine) handle(frame []byte, pkttype uint8, ifindex int) {
 	}
 	e.udp.Add(1)
 
+	// [quic-split 1.0.7.8] 排除端口（如 UDP/443 留给 NetLoom QUIC 降级）不触发注入。
+	if cfg.PortExcluded(p.SrcPort, p.DstPort) {
+		return
+	}
+
 	// 上游只处理 PACKET_HOST(入站) / PACKET_OUTGOING(出站)。
 	var inbound bool
 	switch pkttype {
@@ -273,22 +278,23 @@ func (e *Engine) Status() map[string]any {
 		flows = flow.Len()
 	}
 	return map[string]any{
-		"running":      running,
-		"enabled":      cfg.Enabled,
-		"version":      Version,
-		"interfaces":   cfg.Interfaces,
-		"direction":    cfg.Direction,
-		"ipv4":         cfg.IPv4,
-		"ipv6":         cfg.IPv6,
-		"ttl":          cfg.TTL,
-		"repeat":       cfg.Repeat,
-		"max_packets":  cfg.MaxPackets,
-		"last_error":   lastErr,
-		"packets_seen": e.seen.Load(),
-		"udp_packets":  e.udp.Load(),
-		"injected":     e.injected.Load(),
-		"errors":       e.errs.Load(),
-		"flows":        flows,
+		"running":       running,
+		"enabled":       cfg.Enabled,
+		"version":       Version,
+		"interfaces":    cfg.Interfaces,
+		"direction":     cfg.Direction,
+		"ipv4":          cfg.IPv4,
+		"ipv6":          cfg.IPv6,
+		"ttl":           cfg.TTL,
+		"repeat":        cfg.Repeat,
+		"max_packets":   cfg.MaxPackets,
+		"exclude_ports": cfg.ExcludePorts,
+		"last_error":    lastErr,
+		"packets_seen":  e.seen.Load(),
+		"udp_packets":   e.udp.Load(),
+		"injected":      e.injected.Load(),
+		"errors":        e.errs.Load(),
+		"flows":         flows,
 	}
 }
 

@@ -201,3 +201,9 @@ API（只绑回环 127.0.0.1:19092，经固件 `/plugin_proxy/fakesip/api/...` �
   引擎返回的接口列表、以及从 Vue 实例读回的 `ttl=3` / `repeat=2` / `direction=both` / `running=true`。
 - **未在 iKuai 真机刷入验证**：AF_PACKET 权限、接口名、实际解锁效果都需真机确认；
   引擎启动失败不会拖垮管理页（页面会显示 `last_error`）。
+
+### 3.7 排除端口（v1.0.7.8）
+配置项 `exclude_ports`（如 `[443]`）：源或目的端口命中列表的 UDP 流不注入 SIP 伪包。
+与 NetLoom 的 QUIC 策略配合做「两条腿分流」：UDP/443 交给 NetLoom `quic.block`
+丢首包逼回 TCP/TLS 进入 CA MITM/协议改写，其余 UDP（游戏/语音/普通 UDP）仍由
+FakeSIP 伪装成 SIP；两条流表按端口隔离，互不打架。

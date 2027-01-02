@@ -17,6 +17,7 @@ import { RewritePanel } from "@/components/rewrite-panel"
 import { SessionsPanel } from "@/components/sessions"
 import { SettingsPanel } from "@/components/settings-panel"
 import { ApiKeysPanel } from "@/components/apikeys-panel"
+import { CamoPanel } from "@/components/camo-panel"
 import { RuleLibraryPanel } from "@/components/rule-library"
 import { GroupsPanel } from "@/components/groups"
 import { TrafficDetail } from "@/components/traffic-detail"
@@ -45,6 +46,7 @@ const TOOL_HASH: Record<string, { view?: ViewId; tool?: ToolId }> = {
   help: { tool: "help" },
   devices: { tool: "devices" },
   apikey: { tool: "apikey" },
+  camo: { tool: "camo" },
 }
 
 function toolFromHash(): { tool: ToolId; view: ViewId } | null {
@@ -179,6 +181,11 @@ function App() {
               {tool === "apikey" ? (
                 <div className="nl-tool-grid nl-tool-grid--full">
                   <ApiKeysPanel />
+                </div>
+              ) : null}
+              {tool === "camo" ? (
+                <div className="nl-tool-grid nl-tool-grid--full" data-testid="view-camo">
+                  <CamoPanel />
                 </div>
               ) : null}
               {(tool === "service" || tool === "help" || tool === "devices") ? (

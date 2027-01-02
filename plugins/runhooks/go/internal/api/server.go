@@ -69,6 +69,15 @@ func NewMux(d Deps) *http.ServeMux {
 	if d.Protocol != nil {
 		d.Protocol.RegisterRoutes(mux)
 	}
+	// [egress-camo 1.7.4.3] 出口伪装联动（FakeHTTP/FakeSIP/NetLoom QUIC 协调与自检）。
+	// 不新增监听端口：走既有 API 通道与本地 plugin_* 调用。
+	camo := d.Camo
+	if camo == nil {
+		camo = NewCamoService()
+	}
+	mux.HandleFunc("/api/egress-camo", camo.statusHandler(d.Protocol))
+	mux.HandleFunc("/api/egress-camo/apply", camo.applyHandler(d.Protocol))
+	mux.HandleFunc("/api/egress-camo/verify", camo.verifyHandler(d.Protocol))
 	mux.Handle("/", spaHandler())
 	return mux
 }
