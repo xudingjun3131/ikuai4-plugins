@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/GitterBois/runhooks/internal/protocol"
 )
 
 type camoCall struct {
@@ -290,5 +292,20 @@ func TestEgressCamoVerifyDetectsNoInjection(t *testing.T) {
 	}
 	if len(failed) != 1 || failed[0] != "fakesip_injected" {
 		t.Fatalf("failed checks want [fakesip_injected], got %v", failed)
+	}
+}
+
+func TestQuicPolicyFlags(t *testing.T) {
+	e, b := quicPolicyFlags(protocol.QUICPolicy{Enabled: true, Block: true})
+	if !e || !b {
+		t.Fatalf("struct flags=%v,%v", e, b)
+	}
+	e, b = quicPolicyFlags(map[string]any{"enabled": true, "block": false})
+	if !e || b {
+		t.Fatalf("map flags=%v,%v", e, b)
+	}
+	e, b = quicPolicyFlags(nil)
+	if e || b {
+		t.Fatalf("nil flags=%v,%v", e, b)
 	}
 }

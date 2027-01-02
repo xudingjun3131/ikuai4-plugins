@@ -2,11 +2,11 @@
   "name": "runhooks",
   "alias": "NetLoom",
   "manufacturer": "iKuai",
-  "version": "1.7.4.3",
+  "version": "1.7.4.4",
   "type": "external",
   "upgradetype": "upgrade",
   "description": "NetLoom 局域网流量观测台, 抓包解密与统计全在网关本地完成: 设备画像、会话瀑布、域名洞察、HTTPS 解密、规则订阅。自带 Go 静态引擎, 首次使用需安装并信任 CA 证书。各平台 CA 证书安装说明位于运维工具箱的使用说明页。",
-  "releasenotes": "v1.7.4.3 运维工具箱新增出口伪装联动：统一协调 FakeHTTP(TCP)/FakeSIP(UDP) 与 QUIC 分流，支持场景预设套用、一键启停与观测自检，控制面复用既有 API 零新增监听端口不影响 WAN",
+  "releasenotes": "v1.7.4.4 修复出口伪装联动自检 netloom_quic_block 误判(结构体类型断言失败)；v1.7.4.3 运维工具箱新增出口伪装联动：统一协调 FakeHTTP(TCP)/FakeSIP(UDP) 与 QUIC 分流，支持预设套用、一键启停与观测自检，零新增监听端口不影响 WAN",
   "arch": [
     "x86_64"
   ],

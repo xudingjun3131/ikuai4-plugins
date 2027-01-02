@@ -698,9 +698,7 @@ func (c *CamoService) verify(ctx context.Context, proto *protocol.Manager) camoV
 	}
 	// 4) NetLoom QUIC
 	if st.Quic != nil {
-		qc, _ := st.Quic["config"].(map[string]any)
-		qb, _ := boolField(qc, "block")
-		qe, _ := boolField(qc, "enabled")
+		qe, qb := quicPolicyFlags(st.Quic["config"])
 		add("netloom_quic_block", "NetLoom QUIC 降级策略可用", qe && qb, "optional",
 			fmt.Sprintf("quic.enabled=%v block=%v dataplaneEnabled=%v udpListen=%v", qe, qb, st.Quic["dataplaneEnabled"], st.Quic["udpListen"]))
 	}
@@ -714,6 +712,20 @@ func (c *CamoService) verify(ctx context.Context, proto *protocol.Manager) camoV
 		}
 	}
 	return camoVerifyResp{OK: ok, Checks: checks, Status: &st}
+}
+
+// quicPolicyFlags 兼容 protocol.QUICPolicy 结构体（进程内直接调用 verify）与
+// 反序列化后的 map（测试/JSON 场景），避免类型断言失败导致误判 FAIL。
+func quicPolicyFlags(v any) (enabled, block bool) {
+	switch q := v.(type) {
+	case protocol.QUICPolicy:
+		return q.Enabled, q.Block
+	case map[string]any:
+		e, _ := boolField(q, "enabled")
+		b, _ := boolField(q, "block")
+		return e, b
+	}
+	return false, false
 }
 
 func errDetail(m map[string]any) string {
