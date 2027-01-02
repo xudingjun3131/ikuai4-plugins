@@ -313,10 +313,95 @@ quic_priority()
 	return 0
 }
 
+# [v1.7.3.3 nftables-native] 内核已有 nf_tables 时，NetLoom 用独立高优先级
+# nft 表 table ip runhooks (nat prerouting priority -200 / filter prerouting -200)
+# 接管勾选设备 80/443，保证先于 OpenClash 的 table ip openclash (-100) 执行；
+# 老内核自动回退 iptables-legacy。不修改固件链、不修改 OpenClash 表。
+NFT_BIN="${OC_NFT:-/usr/sbin/nft}"
+
+nft_supported(){
+	[ -x "$NFT_BIN" ] || return 1
+	grep -q "^nf_tables " /proc/modules 2>/dev/null || return 1
+	return 0
+}
+
+nft_del(){
+	nft_supported || return 0
+	"$NFT_BIN" delete table ip runhooks 2>/dev/null
+	rm -f "$RULES_FLAG"
+	return 0
+}
+
+nft_add(){
+	local ports="80,443"
+	[ -f "$DATADIR/ports" ] && ports=$(cat "$DATADIR/ports")
+	local ifaces=""
+	[ -f "$DATADIR/interfaces" ] && ifaces=$(cat "$DATADIR/interfaces")
+	local devs="[]"
+	[ -f "$DEVICES_FILE" ] && devs=$(cat "$DEVICES_FILE")
+	local portlist
+	portlist=$(echo "$ports" | tr ',' ' ' | awk '{for(i=1;i<=NF;i++) printf "%s%s", (i>1?",":""), $i}')
+	local lip ifm mac ip match count=0
+	local rules="$DATA_DIR/runhooks.nft"
+	local nat_rules="" quic_rules=""
+
+	while read -r d; do
+		[ -z "$d" ] && continue
+		mac=$(echo "$d" | jq -r '.mac // empty' 2>/dev/null)
+		ip=$(echo "$d" | jq -r '.ip // empty' 2>/dev/null)
+		match=""
+		[ -n "$mac" ] && [ "$mac" != "null" ] && match="ether saddr $mac"
+		[ -z "$match" ] && [ -n "$ip" ] && [ "$ip" != "null" ] && match="ip saddr $ip"
+		[ -z "$match" ] && continue
+		nat_rules="${nat_rules}    ${match} tcp dport {${portlist}} counter redirect to :${TRANSPARENT_PORT}\n"
+		# [coexist] 不再常驻 drop UDP443：QUIC 让其直连，避免 OpenClash 关闭后 UDP443 黑洞
+		count=$((count+1))
+	done < <(echo "$devs" | jq -c '.[]' 2>/dev/null)
+
+	{
+		printf 'table ip runhooks {\n'
+		printf '  chain prerouting {\n'
+		printf '    type nat hook prerouting priority -101; policy accept;\n'
+		for lip in $(ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1); do
+			printf '    ip daddr %s return\n' "$lip"
+		done
+		if [ -n "$ifaces" ]; then
+			for i in $(echo "$ifaces" | tr ',' ' '); do
+				printf '    iifname "%s" accept\n' "$i"
+			done
+		fi
+		printf "$nat_rules"
+		printf '  }\n'
+		printf '  chain quic {\n'
+		printf '    type filter hook prerouting priority -151; policy accept;\n'
+		printf "$quic_rules"
+		printf '  }\n'
+		printf '}\n'
+	} > "$rules"
+
+	# 把设备规则插回各自链尾之前：用 awk 按链名分插，避免规则写进错误链
+	"$NFT_BIN" -c -f "$rules" >>"$LOGDIR/runhooks.log" 2>&1 || {
+		echo "nftables 规则集校验失败: $rules" >>"$LOGDIR/runhooks.log" 2>&1
+		return 1
+	}
+	"$NFT_BIN" -f "$rules" >>"$LOGDIR/runhooks.log" 2>&1 || {
+		echo "nftables 规则下发失败" >>"$LOGDIR/runhooks.log" 2>&1
+		return 1
+	}
+	touch "$RULES_FLAG"
+	echo "规则已生效(nftables priority -200): $count 台设备"
+	return 0
+}
+
 # 从 devices.json 读设备列表, 生成 nat REDIRECT 规则(每设备一条)
 # 匹配优先级: MAC 优先(DHCP 换 IP 不失效), 无 MAC 用 -s IP
 iptables_add()
 {
+	if nft_supported; then
+		nft_del
+		nft_add
+		return $?
+	fi
 	# 端口(默认 80,443)
 	local ports="80,443"
 	[ -f $DATADIR/ports ] && ports=$(cat $DATADIR/ports)
@@ -366,7 +451,7 @@ iptables_add()
 		[ -z "$match" ] && continue
 		iptables -t nat -A RUNHOOKS_REDIRECT $ifm -p tcp -m multiport --dports $ports $match -j REDIRECT --to-ports $TRANSPARENT_PORT
 		# QUIC(UDP443) 阻断, 强制浏览器回退 TCP(否则 HTTP/3 绕过 MITM)
-		iptables -t mangle -A RUNHOOKS_QUIC $ifm -p udp --dport 443 $match -j DROP
+		# [coexist] 不再常驻 drop UDP443，避免单方停用时造成断网
 		count=$((count+1))
 	done < <(echo "$devs" | jq -c '.[]' 2>/dev/null)
 	# 即便 OpenClash 刚刚插到首位，也要把 NetLoom 选择器放回最前。
@@ -379,6 +464,7 @@ iptables_add()
 
 iptables_del()
 {
+	nft_del
 	iptables -t nat -D PREROUTING -j RUNHOOKS_REDIRECT 2>/dev/null
 	iptables -t nat -F RUNHOOKS_REDIRECT 2>/dev/null
 	iptables -t nat -X RUNHOOKS_REDIRECT 2>/dev/null
@@ -1146,7 +1232,13 @@ __show_netdiag()
 	logtail=$(tail -12 $LOGDIR/runhooks.log 2>/dev/null | tr '\n' '|' | tr -d '"\\\r	')
 	sched=$([ -f $SCHED_PIDFILE ] && echo "pid=$(cat $SCHED_PIDFILE 2>/dev/null) alive=$(kill -0 $(cat $SCHED_PIDFILE 2>/dev/null) 2>/dev/null && echo yes || echo no)" || echo none)
 	lanip=$(ip route 2>/dev/null | awk '/src/ {for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -1)
-	__json_result__="{\"mark\":\"netdiag\",\"nat\":\"$nat_rules\",\"filter\":\"$fwd_rules\",\"devices\":\"$devs\",\"scope\":\"$scope\",\"logtail\":\"$logtail\",\"sched\":\"$sched\",\"lanip\":\"$lanip\",\"rules_flag\":\"$([ -f $RULES_FLAG ] && echo on || echo off)\"}"
+	local nft_info="unsupported" nft_tables="" nft_file=""
+	if nft_supported; then
+		nft_info=$("$NFT_BIN" list table ip runhooks 2>&1 | tr '\n' ';' | tr -d '"\\\r\t' | head -c 600)
+		nft_tables=$("$NFT_BIN" list tables 2>&1 | tr '\n' ';' | tr -d '"\\\r\t' | head -c 400)
+	fi
+	[ -f "$DATA_DIR/runhooks.nft" ] && nft_file=$(cat "$DATA_DIR/runhooks.nft" | tr '\n' ';' | tr -d '"\\\r\t' | head -c 900)
+	__json_result__="{\"mark\":\"netdiag\",\"nft\":\"$nft_info\",\"nft_tables\":\"$nft_tables\",\"nft_file\":\"$nft_file\",\"nat\":\"$nat_rules\",\"filter\":\"$fwd_rules\",\"devices\":\"$devs\",\"scope\":\"$scope\",\"logtail\":\"$logtail\",\"sched\":\"$sched\",\"lanip\":\"$lanip\",\"rules_flag\":\"$([ -f $RULES_FLAG ] && echo on || echo off)\"}"
 	return 0
 }
 

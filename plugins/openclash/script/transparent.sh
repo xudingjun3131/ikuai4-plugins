@@ -240,6 +240,14 @@ ext_count(){
   printf '%s' "$n"
 }
 
+
+# [coexist] NetLoom 勾选设备让行 MAC 列表
+netloom_bypass_macs(){
+  local nl_dir; nl_dir="$(dirname "$OC_DATA_DIR")/runhooks"
+  [ -f "$nl_dir/devices.json" ] || return 0
+  jq -r '.[] | .mac // empty' "$nl_dir/devices.json" 2>/dev/null | grep -E '^[0-9a-fA-F:]{17}$' || true
+}
+
 # ---- 生成待校验规则集（iptables-restore --test 用，不落规则）----
 gen_rules(){
   local redir="$1" tproxy="$2" dns="$3" d s p
@@ -261,6 +269,9 @@ gen_rules(){
         printf -- '-A %s -p tcp --dport 53 -j REDIRECT --to-ports %s\n' "$DNS_CHAIN" "$dns"
       fi
     fi
+    for nl_mac in $(netloom_bypass_macs); do
+      printf -- '-A %s -m mac --mac-source %s -p tcp -m multiport --dports 80,443 -j RETURN\n' "$TCP_CHAIN" "$nl_mac"
+    done
     guard_lines "$TCP_CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
     if [ "$redir" != "0" ]; then
@@ -281,6 +292,9 @@ gen_rules(){
     # RETURN, 避免被二次 TPROXY; 接口级回程排除由下方 guard 的
     # -i <wan_dev> RETURN 承担(1.0.22 已在链上, 可复验)。
     printf -- '-A %s -m socket --nowildcard -j RETURN\n' "$UDP_CHAIN"
+    for nl_mac in $(netloom_bypass_macs); do
+      printf -- '-A %s -m mac --mac-source %s -j RETURN\n' "$UDP_CHAIN" "$nl_mac"
+    done
     guard_lines "$UDP_CHAIN"
     for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
     if [ "$tproxy" != "0" ]; then
@@ -347,6 +361,9 @@ gen_live_rules(){
     if [ "$tcp_live" = 1 ]; then
       printf -- ':%s - [0:0]\n-F %s\n' "$TCP_CHAIN" "$TCP_CHAIN"
       if [ "$redir" != "0" ]; then
+        for nl_mac in $(netloom_bypass_macs); do
+          printf -- '-A %s -m mac --mac-source %s -p tcp -m multiport --dports 80,443 -j RETURN\n' "$TCP_CHAIN" "$nl_mac"
+        done
         guard_lines "$TCP_CHAIN"
         for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$TCP_CHAIN" "$d"; done
         if [ -n "$bind" ]; then
@@ -380,6 +397,9 @@ gen_live_rules(){
       if [ "$tproxy" != "0" ]; then
         printf -- '-A %s -m socket --transparent -j RETURN\n' "$UDP_CHAIN"
         printf -- '-A %s -m socket --nowildcard -j RETURN\n' "$UDP_CHAIN"
+        for nl_mac in $(netloom_bypass_macs); do
+          printf -- '-A %s -m mac --mac-source %s -j RETURN\n' "$UDP_CHAIN" "$nl_mac"
+        done
         guard_lines "$UDP_CHAIN"
         for d in $BYPASS; do printf -- '-A %s -d %s -j RETURN\n' "$UDP_CHAIN" "$d"; done
         local onip="0.0.0.0"; [ -n "$bind" ] && onip="$bind"
