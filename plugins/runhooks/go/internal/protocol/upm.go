@@ -14,13 +14,13 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
-	"encoding/pem"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
-	"log"
 	"io"
+	"log"
 	"math/big"
 	"net/http"
 	"strconv"
@@ -40,21 +40,21 @@ type upmState struct {
 }
 
 type wasuUPM struct {
-	clientKey  *rsa.PrivateKey
-	clientPub  string
-	mu         sync.RWMutex
-	serverPub  *rsa.PublicKey
-	keyBytes   int
-	maxPlain   int
-	enabled    bool
+	clientKey *rsa.PrivateKey
+	clientPub string
+	mu        sync.RWMutex
+	serverPub *rsa.PublicKey
+	keyBytes  int
+	maxPlain  int
+	enabled   bool
 }
 
 // NewUPMHandler 返回华数TV UPM 原生协议处理器实例（经注册表接入引擎）。
 func NewUPMHandler() *wasuUPM { return newWasuUPM() }
 
-func (w *wasuUPM) Name() string { return "wasu-upm-native" }
-func (w *wasuUPM) Priority() int { return 100 }
-func (w *wasuUPM) Enabled() bool { return w.enabled }
+func (w *wasuUPM) Name() string      { return "wasu-upm-native" }
+func (w *wasuUPM) Priority() int     { return 100 }
+func (w *wasuUPM) Enabled() bool     { return w.enabled }
 func (w *wasuUPM) SetEnabled(v bool) { w.enabled = v }
 func (w *wasuUPM) Match(req *http.Request) bool {
 	return req != nil && req.URL != nil && isWasuUPMHost(req.URL.Hostname())
@@ -105,21 +105,34 @@ IdQHiOpuVxvS6IjZaCpKp63Ka8jawgszUnZyyrFkTQ==
 
 func newWasuUPM() *wasuUPM {
 	blk, _ := pem.Decode([]byte(wasuFixedClientPEM))
-	if blk == nil { panic("wasu_upm: bad fixed pem") }
+	if blk == nil {
+		panic("wasu_upm: bad fixed pem")
+	}
 	keyAny, err := x509.ParsePKCS1PrivateKey(blk.Bytes)
-	if err != nil { panic("wasu_upm: parse fixed key: " + err.Error()) }
+	if err != nil {
+		panic("wasu_upm: parse fixed key: " + err.Error())
+	}
 	key := keyAny
 	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	if err != nil {
 		panic("wasu_upm: marshal pubkey: " + err.Error())
 	}
-	return &wasuUPM{
+	h := &wasuUPM{
 		clientKey: key,
 		clientPub: base64.StdEncoding.EncodeToString(der),
 		keyBytes:  key.Size(),
 		maxPlain:  key.Size() - 11,
 		enabled:   true,
 	}
+	// [v1.7.4.5] 固定服务端公钥必须在进程启动时就绪：旧实现只在对 /um 响应
+	// 改写时 setServerPub，引擎重启/升级后客户端复用缓存的 /um 密钥不再发 /um，
+	// 后续 /e、/p 的 requestToServer 因 serverPub=nil 失败并原样透传，服务端
+	// 无法解密 → 全量 470 CRYPT_FAIL（华数TV 会员/接口失效）。这里启动即固定，
+	// 与 /um 响应里强制写回的 wasuServerPub18993 保持一致。
+	if err := h.setServerPub(wasuServerPub18993); err != nil {
+		panic("wasu_upm: bad fixed server pub: " + err.Error())
+	}
+	return h
 }
 
 func (w *wasuUPM) setServerPub(b64 string) error {
@@ -150,7 +163,6 @@ func (w *wasuUPM) getServerPub() *rsa.PublicKey {
 func upmB64Decode(s string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(strings.Join(strings.Fields(s), ""))
 }
-
 
 // Go 1.24+ rsa.EncryptPKCS1v15/DecryptPKCS1v15 也拒绝 512 位密钥；
 // UPM 协议限定 512 位，按 PKCS#1 v1.5 手工加解密。
@@ -409,7 +421,7 @@ func (w *wasuUPM) OnResponse(resp *http.Response) (*http.Response, ResponseActio
 		if err := json.Unmarshal(body, &obj); err == nil {
 			if pub, ok := obj["publicKey"].(string); ok && pub != "" {
 				log.Printf("wasu_upm: /um ident=%v origPub=%s clientPub=%s", obj["identification"], pub, w.clientPub)
-		if err := w.setServerPub(wasuServerPub18993); err == nil {
+				if err := w.setServerPub(wasuServerPub18993); err == nil {
 					obj["publicKey"] = w.clientPub
 					obj["encryptV"] = 2
 					if b, err := json.Marshal(obj); err == nil {
@@ -443,4 +455,3 @@ func (w *wasuUPM) OnResponse(resp *http.Response) (*http.Response, ResponseActio
 	resp.Header.Set("V", "2")
 	return resp, ResponseContinue
 }
-
